@@ -1,0 +1,22 @@
+{
+  "name": "verdict-document-sharing-example",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "scripts": {
+    "catalog": "verdict generate catalog policy.vd --output verdict.catalog.json",
+    "start": "node app.mjs",
+    "test": "verdict test policy.vd"
+  },
+  "dependencies": {
+    "@useverdict/postgres": "^0.1.0",
+    "@useverdict/verdict": "^0.1.0",
+    "pg": "^8.16.3"
+  },
+  "devDependencies": {
+    "@useverdict/cli": "^0.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

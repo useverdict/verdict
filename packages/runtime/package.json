@@ -1,0 +1,66 @@
+{
+  "name": "@useverdict/runtime",
+  "version": "0.1.0",
+  "description": "In-memory execution runtime and vdrt runner for Verdict programs and inline tests",
+  "keywords": [
+    "authorization",
+    "policy",
+    "runtime",
+    "testing",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict.git",
+    "directory": "packages/runtime"
+  },
+  "bin": {
+    "vdrt": "./dist/cli.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    },
+    "./node": {
+      "types": "./dist/node.d.mts",
+      "import": "./dist/node.mjs"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run --maxWorkers=2",
+    "check:package": "node ../../scripts/check-package.mjs",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module esnext --moduleResolution bundler --esModuleInterop src/index.ts"
+  },
+  "dependencies": {
+    "@useverdict/engine": "workspace:*",
+    "@useverdict/language": "workspace:*",
+    "@useverdict/values": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "tsdown": "^0.21.4",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

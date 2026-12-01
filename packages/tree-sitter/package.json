@@ -1,0 +1,54 @@
+{
+  "name": "@useverdict/tree-sitter",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar and WebAssembly parser for the Verdict policy language",
+  "keywords": [
+    "grammar",
+    "parser",
+    "tree-sitter",
+    "verdict",
+    "wasm"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict.git",
+    "directory": "packages/tree-sitter"
+  },
+  "files": [
+    "tree-sitter-verdict.wasm",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "exports": {
+    "./wasm": "./tree-sitter-verdict.wasm"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "build:wasm": "tree-sitter build --wasm --docker",
+    "test": "tree-sitter test",
+    "parse": "tree-sitter parse",
+    "check:package": "node ../../scripts/check-package.mjs"
+  },
+  "devDependencies": {
+    "tree-sitter-cli": "^0.25"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "tree-sitter": [
+    {
+      "scope": "source.verdict",
+      "injection-regex": "^verdict$"
+    }
+  ]
+}

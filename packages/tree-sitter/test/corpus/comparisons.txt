@@ -1,0 +1,213 @@
+================================================================================
+Equality comparison
+================================================================================
+
+allow(x) if status(x, s) and s = "active"
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (string))))))
+
+================================================================================
+Inequality comparison
+================================================================================
+
+allow(x) if status(x, s) and s != "banned"
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (string))))))
+
+================================================================================
+Greater than with integer
+================================================================================
+
+allow(x, item) if budget(item, n) and n > 1000
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (integer))))))
+
+================================================================================
+Less than
+================================================================================
+
+check(x) if age(x, a) and a < 18
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (integer))))))
+
+================================================================================
+Less than or equal
+================================================================================
+
+check(x) if score(x, s) and s <= 100
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (integer))))))
+
+================================================================================
+Greater than or equal
+================================================================================
+
+check(x) if score(x, s) and s >= 50
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (integer))))))
+
+================================================================================
+Comparison with identity
+================================================================================
+
+check(x) if owner(x, o) and o = User:alice
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (identity
+            (type_name)
+            (ident_value)))))))

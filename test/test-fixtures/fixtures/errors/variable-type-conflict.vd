@@ -1,0 +1,6 @@
+// A variable cannot have conflicting type qualifiers within the same rule.
+
+owns(User:alice, Document:readme);
+// Head has actor:User but body uses actor:Document — conflict.
+allow(actor:User, "view", resource) if owns(actor:Document, resource);
+//^ error: Variable 'actor' has conflicting type qualifiers: 'User' and 'Document'

@@ -1,0 +1,8 @@
+// Comparisons that are always true are likely mistakes.
+
+has_role(User:alice, "viewer");
+allow(user, "view") if has_role(user, "viewer") and user = user;
+//^ warning: Tautological comparison: both sides are identical
+
+allow(user, "view") if has_role(user, "viewer") and "admin" = "admin";
+//^ warning: Tautological comparison: both sides are identical

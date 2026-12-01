@@ -1,0 +1,509 @@
+import type { Node as SyntaxNode } from "web-tree-sitter";
+
+/**
+ * Format a parsed Verdict program CST into canonical style.
+ *
+ * Walks the tree-sitter CST and re-emits the source with canonical spacing,
+ * trailing operators, semicolons, and blank lines between statements. Comments
+ * are preserved at their structural positions.
+ */
+export function formatTree(tree: { rootNode: SyntaxNode }): string {
+  const root = tree.rootNode;
+  if (root.type !== "program") {
+    throw new Error(`Expected program root node, got ${root.type}`);
+  }
+  return formatProgram(root);
+}
+
+// ---------------------------------------------------------------------------
+// Program: top-level statements separated by blank lines, with
+// comments interspersed.
+// ---------------------------------------------------------------------------
+
+function formatProgram(node: SyntaxNode): string {
+  const parts: string[] = [];
+  let lastStatementEndRow = -1;
+
+  // Track which comment indices have been consumed as inline comments
+  const consumedComments = new Set<number>();
+
+  // First pass: identify inline comments (on the same line as a preceding statement)
+  for (let i = 0; i < node.childCount; i++) {
+    if (
+      node.child(i)!.type === "clause" ||
+      node.child(i)!.type === "query_statement" ||
+      node.child(i)!.type === "assertion_statement" ||
+      node.child(i)!.type === "commit_block" ||
+      node.child(i)!.type === "query_block" ||
+      node.child(i)!.type === "delete_statement" ||
+      node.child(i)!.type === "test_block" ||
+      node.child(i)!.type === "fact_declaration"
+    ) {
+      const inlineIdx = findInlineCommentIndex(node, i);
+      if (inlineIdx >= 0) consumedComments.add(inlineIdx);
+    }
+  }
+
+  for (let i = 0; i < node.childCount; i++) {
+    const child = node.child(i)!;
+
+    if (child.type === "comment") {
+      // Skip comments already consumed as inline
+      if (consumedComments.has(i)) continue;
+
+      // If this comment follows a statement, add a blank line separator
+      if (parts.length > 0 && lastStatementEndRow >= 0) {
+        parts.push("");
+      }
+      parts.push(child.text);
+      continue;
+    }
+
+    if (
+      child.type === "database_directive" ||
+      child.type === "clause" ||
+      child.type === "query_statement" ||
+      child.type === "assertion_statement" ||
+      child.type === "commit_block" ||
+      child.type === "query_block" ||
+      child.type === "delete_statement" ||
+      child.type === "test_block" ||
+      child.type === "fact_declaration"
+    ) {
+      const inlineComment =
+        findInlineCommentIndex(node, i) >= 0 ? node.child(findInlineCommentIndex(node, i))! : null;
+
+      // Blank line between statements (but not before first statement, and not after comment)
+      if (parts.length > 0) {
+        // Don't add blank line if previous part was a comment attached to this statement
+        const prev = parts[parts.length - 1];
+        if (!prev.startsWith("//") || prev.includes("\n")) {
+          parts.push("");
+        }
+      }
+
+      let statementLine = formatStatement(child);
+      if (inlineComment) {
+        statementLine += " " + inlineComment.text;
+      }
+      parts.push(statementLine);
+      lastStatementEndRow = child.endPosition.row;
+      continue;
+    }
+  }
+
+  if (parts.length === 0) return "";
+  return parts.join("\n") + "\n";
+}
+
+function formatFactDeclaration(node: SyntaxNode): string {
+  const annotations = node.namedChildren
+    .filter(isNode)
+    .filter((child) => child.type === "fact_declaration_annotation")
+    .map((child) => child.text);
+  const name = findChildByType(node, "pred_name")!.text;
+  const types = findChildByType(node, "declaration_types");
+  const constraints =
+    types?.namedChildren
+      .filter(isNode)
+      .filter((child) => child.type === "declaration_type")
+      .map((child) => {
+        const term = child.namedChildren.filter(isNode).find((part) => part.type !== "comment");
+        return term ? formatTerm(term) : child.text;
+      }) ?? [];
+  const comments: string[] = [];
+  const collect = (part: SyntaxNode): void => {
+    // Annotation text already retains its nested comments in place.
+    if (part.type === "fact_declaration_annotation") return;
+    if (part.type === "comment") comments.push(part.text);
+    else part.namedChildren.filter(isNode).forEach(collect);
+  };
+  collect(node);
+  return [...comments, ...annotations, `declare ${name}(${constraints.join(", ")});`].join("\n");
+}
+
+/** Format one statement using the same representation at root and in tests. */
+function formatStatement(node: SyntaxNode): string {
+  if (node.type === "database_directive") return node.text;
+  if (node.type === "test_block")
+    return formatBlock(node, `test ${findChildByType(node, "string")!.text}`);
+  if (node.type === "query_block") {
+    const label = findChildByType(node, "label")?.text;
+    return formatBlock(node, `${label === undefined ? "" : `${label}: `}query`);
+  }
+  if (node.type === "commit_block") return formatBlock(node, "commit");
+  if (node.type === "delete_statement") return formatDelete(node);
+  if (node.type === "fact_declaration") return formatFactDeclaration(node);
+  if (node.type === "assertion_statement") return formatAssertion(node);
+  return formatClause(node);
+}
+
+/**
+ * Format block statements without changing mutation order or dropping comments.
+ * @param node Test or commit block containing source statements.
+ * @param header Block keyword and optional test name.
+ * @returns Canonical block source with every local statement indented.
+ */
+function formatBlock(node: SyntaxNode, header: string): string {
+  const lines = [`${header} {`];
+  for (const child of node.namedChildren.filter(isNode)) {
+    if (child.type === "string" || child.type === "label") continue;
+    if (child.type === "comment") {
+      const previous = child.previousSibling;
+      if (
+        previous &&
+        previous.type !== "string" &&
+        previous.endPosition.row === child.startPosition.row
+      ) {
+        lines[lines.length - 1] += ` ${child.text}`;
+      } else {
+        lines.push(`  ${child.text}`);
+      }
+      continue;
+    }
+    lines.push(
+      ...formatStatement(child)
+        .split("\n")
+        .map((line) => `  ${line}`),
+    );
+  }
+  lines.push("}");
+  return lines.join("\n");
+}
+
+/**
+ * Format a structural deletion while retaining comments embedded in its predicate.
+ * @param node Delete statement containing one predicate.
+ * @returns Canonical deletion with embedded comments moved above the statement.
+ */
+function formatDelete(node: SyntaxNode): string {
+  const predicate = findChildByType(node, "predicate")!;
+  const formatted = formatPredicate(predicate);
+  const comments = node.namedChildren
+    .filter(isNode)
+    .filter((child) => child.type === "comment")
+    .map((child) => child.text);
+  return [...comments, ...formatted.hoistedComments, `delete ${formatted.text};`].join("\n");
+}
+
+/**
+ * Format set comparisons and hoist embedded comments without dropping them.
+ * @param node Assertion with an optional comparison and expected predicate set.
+ * @returns Canonical assertion source preceded by any embedded comments.
+ */
+function formatAssertion(node: SyntaxNode): string {
+  const comments: string[] = [];
+  const collect = (part: SyntaxNode): void => {
+    // Annotation text already retains its nested comments in place.
+    if (part.type === "fact_declaration_annotation") return;
+    if (part.type === "comment") comments.push(part.text);
+    else part.namedChildren.filter(isNode).forEach(collect);
+  };
+  collect(node);
+  const predicate = findChildByType(node, "predicate")!;
+  const negated = node.children.filter(isNode).some((part) => part.type === "not");
+  const queried = node.children.filter(isNode).some((part) => part.type === "?");
+  let statement = `assert ${negated ? "not " : ""}${formatPredicate(predicate).text}${queried ? "?" : ""}`;
+  const comparison = findChildByType(node, "set_comparison");
+  if (comparison) {
+    const set = findChildByType(node, "predicate_set")!;
+    const predicates = set.namedChildren.filter(isNode).filter((part) => part.type === "predicate");
+    const values = predicates.map((part) => formatPredicate(part).text);
+    statement += ` ${comparison.text} ${values.length ? `{ ${values.join(", ")} }` : "{}"}`;
+  }
+  return [...comments, statement + ";"].join("\n");
+}
+
+/**
+ * Look for a comment node immediately after the statement at index `statementIndex`
+ * that is on the same line as the statement's end. Returns the child index or -1.
+ */
+function findInlineCommentIndex(parent: SyntaxNode, statementIndex: number): number {
+  const statement = parent.child(statementIndex)!;
+  const next = parent.child(statementIndex + 1);
+  if (next && next.type === "comment" && next.startPosition.row === statement.endPosition.row) {
+    return statementIndex + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------------------
+// Clause: (label ':')? predicate ('if' body)? ';'?
+// ---------------------------------------------------------------------------
+
+function formatClause(node: SyntaxNode): string {
+  let result = "";
+
+  const label = node.childForFieldName("label") ?? findChildByType(node, "label");
+  const predicateNode = findChildByType(node, "predicate")!;
+  const body = findChildByType(node, "body");
+
+  const { text: predicateText, hoistedComments } = formatPredicate(predicateNode);
+  hoistedComments.unshift(
+    ...node.namedChildren
+      .filter(isNode)
+      .filter((part) => part.type === "comment")
+      .map((part) => part.text),
+  );
+
+  // Hoisted comments from inside the predicate's arg list are
+  // prepended as separate lines before the statement.
+  if (hoistedComments.length > 0) {
+    result += hoistedComments.join("\n") + "\n";
+  }
+
+  if (label) {
+    result += label.text + ": ";
+  }
+
+  result += predicateText;
+
+  if (body) {
+    // The body's named child is the expression (or_expr, and_expr, predicate, etc.).
+    // The body may also contain anonymous '(' ')' tokens if the user wrote `if (expr)`.
+    const expr = body.namedChildren.filter(isNode).find((c) => c.type !== "comment")!;
+    const bodyParenWrapped = isParenthesized(body, expr);
+    const formatted = formatExpression(expr, bodyParenWrapped ? 0 : 1);
+    const wrappedFormatted = bodyParenWrapped ? "  (" + formatted + ")" : formatted;
+    result += " if\n" + wrappedFormatted;
+  }
+
+  result += node.type === "query_statement" ? "?;" : ";";
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Body expression: or_expr | and_expr | not_expr | comparison | predicate
+// ---------------------------------------------------------------------------
+
+/**
+ * Format an expression node. For compound expressions at the body level,
+ * each operand goes on its own line with trailing operator.
+ *
+ * @param indent - indentation level (0 = inline, 1+ = multi-line body)
+ */
+function formatExpression(node: SyntaxNode, indent: number): string {
+  const prefix = "  ".repeat(indent);
+
+  switch (node.type) {
+    case "or_expr":
+      return formatBinaryChain(node, "or", indent);
+
+    case "and_expr":
+      return formatBinaryChain(node, "and", indent);
+
+    case "not_expr": {
+      const operand = node.namedChildren.filter(isNode).find((c) => c.type !== "comment")!;
+      const parenWrapped = isParenthesized(node, operand);
+      const inner = formatExpression(operand, 0);
+      return prefix + "not " + (parenWrapped ? "(" + inner + ")" : inner);
+    }
+
+    case "comparison":
+      return prefix + formatComparison(node);
+
+    case "predicate":
+      // In body expressions, hoisted comments from predicates are dropped
+      // (they only make sense at the statement level where formatClause handles them).
+      return prefix + formatPredicate(node).text;
+
+    default:
+      // For any unexpected node types, preserve the source text
+      return prefix + node.text;
+  }
+}
+
+/**
+ * Format an and/or chain. At indent > 0 (multi-line), each operand is on
+ * its own line with the operator trailing the previous operand. At indent 0
+ * (inline), everything stays on one line.
+ *
+ * Nested compound expressions (e.g. and_expr inside or_expr) stay inline
+ * because only the outermost compound triggers multi-line formatting.
+ * Parenthesized sub-expressions are detected by checking if the operand
+ * is preceded by an anonymous '(' token in the parent.
+ */
+function formatBinaryChain(node: SyntaxNode, operator: string, indent: number): string {
+  // Separate operands from comment extras
+  const operands = node.namedChildren.filter(isNode).filter((c) => c.type !== "comment");
+  const prefix = "  ".repeat(indent);
+
+  if (indent === 0) {
+    // Inline: join with spaces, wrapping parenthesized operands.
+    // Comments are dropped in inline mode — there's no good place for them.
+    const parts = operands.map((op) => {
+      const wrapped = isParenthesized(node, op);
+      const text = formatExpression(op, 0);
+      return wrapped ? "(" + text + ")" : text;
+    });
+    return parts.join(` ${operator} `);
+  }
+
+  // Multi-line: trailing operators. Nested compound expressions stay inline.
+  // Comments are emitted between operand lines based on their source position.
+  const comments = node.namedChildren.filter(isNode).filter((c) => c.type === "comment");
+  const lines: string[] = [];
+
+  for (let i = 0; i < operands.length; i++) {
+    const op = operands[i];
+
+    // Emit any comments that appear before this operand (leading comments).
+    // A comment is leading if it starts after the previous operand ends
+    // and before this operand starts.
+    const prevEnd = i > 0 ? operands[i - 1].endPosition.row : -1;
+    for (const comment of comments) {
+      if (comment.startPosition.row > prevEnd && comment.startPosition.row < op.startPosition.row) {
+        lines.push(prefix + comment.text);
+      }
+    }
+
+    const wrapped = isParenthesized(node, op);
+    const isNestedCompound = op.type === "and_expr" || op.type === "or_expr";
+    const inlineNested = wrapped || isNestedCompound;
+    const formatted = formatExpression(op, inlineNested ? 0 : indent);
+    let text = wrapped
+      ? prefix + "(" + formatted + ")"
+      : isNestedCompound
+        ? prefix + formatted
+        : formatted;
+
+    // Check for trailing inline comment on the same row as this operand.
+    const trailingComment = comments.find((c) => c.startPosition.row === op.endPosition.row);
+
+    if (i < operands.length - 1) {
+      text += ` ${operator}`;
+      if (trailingComment) {
+        text += " " + trailingComment.text;
+      }
+      lines.push(text);
+    } else {
+      if (trailingComment) {
+        text += " " + trailingComment.text;
+      }
+      lines.push(text);
+    }
+  }
+  return lines.join("\n");
+}
+
+/**
+ * Check if a named child node is wrapped in parentheses in the source.
+ * In the CST, parenthesized expressions have anonymous '(' and ')' tokens
+ * as siblings of the named expression node.
+ */
+function isParenthesized(parent: SyntaxNode, child: SyntaxNode): boolean {
+  const prev = child.previousSibling;
+  return prev !== null && !prev.isNamed && prev.type === "(";
+}
+
+// ---------------------------------------------------------------------------
+// Predicate: pred_name '(' arg_list? ')'
+// ---------------------------------------------------------------------------
+
+/**
+ * Format result that may include hoisted comments — comments that were
+ * inside a predicate's argument list and need to be moved to a preceding line.
+ */
+type FormatResult = { text: string; hoistedComments: string[] };
+
+function formatPredicate(node: SyntaxNode): FormatResult {
+  const predName = findChildByType(node, "pred_name")!;
+  const argList = findChildByType(node, "arg_list");
+
+  if (!argList) {
+    return { text: predName.text + "()", hoistedComments: [] };
+  }
+
+  const { text, hoistedComments } = formatArgList(argList);
+  return { text: predName.text + "(" + text + ")", hoistedComments };
+}
+
+function formatArgList(node: SyntaxNode): FormatResult {
+  // Comments inside argument lists are hoisted to a preceding line —
+  // they can't stay inline because the canonical format is single-line.
+  const hoistedComments: string[] = [];
+  const terms: string[] = [];
+
+  for (const child of node.namedChildren.filter(isNode)) {
+    if (child.type === "comment") {
+      hoistedComments.push(child.text);
+    } else {
+      terms.push(formatTerm(child));
+    }
+  }
+
+  return { text: terms.join(", "), hoistedComments };
+}
+
+// ---------------------------------------------------------------------------
+// Terms: identity | variable | boolean | string | integer
+// ---------------------------------------------------------------------------
+
+function formatTerm(node: SyntaxNode): string {
+  switch (node.type) {
+    case "demand_variable":
+      return "?" + formatTerm(findChildByType(node, "variable")!);
+    case "property_access":
+      return (
+        formatTerm(findChildByType(node, "variable")!) +
+        "." +
+        findChildByType(node, "property_name")!.text
+      );
+    case "identity": {
+      const typeName = findChildByType(node, "type_name")!;
+      const identValue = findChildByType(node, "ident_value")!;
+      // ident_value may contain a string child or be a bare token
+      const valueText =
+        identValue.namedChildren.filter(isNode).length > 0
+          ? identValue.namedChildren.filter(isNode)[0].text
+          : identValue.text;
+      return typeName.text + ":" + valueText;
+    }
+
+    case "variable": {
+      const varName = findChildByType(node, "var_name")!;
+      const typeName = findChildByType(node, "type_name");
+      if (typeName) {
+        return varName.text + ": " + typeName.text;
+      }
+      return varName.text;
+    }
+
+    case "boolean":
+    case "string":
+    case "integer":
+      return node.text;
+
+    default:
+      return node.text;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Comparison: term comp_op term
+// ---------------------------------------------------------------------------
+
+function formatComparison(node: SyntaxNode): string {
+  // Children: term, comp_op, term (with possible unnamed tokens)
+  const terms = node.namedChildren.filter(isNode).filter((c) => c.type !== "comp_op");
+  const compOp = findChildByType(node, "comp_op")!;
+
+  return formatTerm(terms[0]) + " " + compOp.text + " " + formatTerm(terms[1]);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+function findChildByType(node: SyntaxNode, type: string): SyntaxNode | null {
+  for (let i = 0; i < node.childCount; i++) {
+    const child = node.child(i)!;
+    if (child.type === type) return child;
+  }
+  return null;
+}
+
+/** Narrows nullable tree-sitter child entries before formatting their text and positions. */
+function isNode(node: SyntaxNode | null): node is SyntaxNode {
+  return node !== null;
+}

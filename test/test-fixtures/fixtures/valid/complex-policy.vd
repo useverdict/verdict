@@ -1,0 +1,20 @@
+// A more complex well-formed policy using various language features.
+
+// Ground facts with identities.
+has_role(User:alice, "admin");
+has_role(User:bob, "viewer");
+org_member(User:alice, Org:acme);
+declare banned(User);
+budget(User:alice, 500);
+
+// Rules with boolean operators — all head variables in positive body positions.
+allow(user, "view") if has_role(user, "viewer") or has_role(user, "admin");
+
+// Rules with negation — negated variables are also in positive positions.
+allow(user, "view") if has_role(user, "viewer") and not banned(user);
+
+// Rules with comparisons.
+budget_ok: allow(user, "spend") if budget(user, amount) and amount <= 1000;
+
+// Qualified variables used consistently.
+allow(actor:User, "view") if has_role(actor:User, "viewer");

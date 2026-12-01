@@ -1,0 +1,5 @@
+// Body predicates that never appear as a rule head are likely typos.
+
+has_role(User:alice, "viewer");
+allow(user, "view") if has_rol(user, "viewer");
+//^ error: Predicate has_rol/2 is undefined

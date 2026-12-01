@@ -1,0 +1,81 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { runCli } from "./command-runner.js";
+import { commandRegistry } from "./command-registry.js";
+import { mkdtempSync, rmSync, writeFileSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+afterEach(() => {
+  process.exitCode = 0;
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  vi.unstubAllEnvs();
+});
+
+async function invoke(path: string[], args: string[]) {
+  const writes = vi.spyOn(process.stdout, "write").mockImplementation(() => true);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    await runCli([...path, ...args], commandRegistry, "test");
+  } catch {
+    process.exitCode = 1;
+  }
+  return {
+    stdout: log.mock.calls.map(([value]) => String(value)),
+    rawStdout: writes.mock.calls.map(([value]) => String(value)).join(""),
+    stderr: error.mock.calls,
+    exitCode: process.exitCode ?? 0,
+  };
+}
+
+describe("shared command invocation", () => {
+  it("generates a catalog through stdout or --output and checks saved mappings for drift", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "verdict-catalog-"));
+    const file = join(directory, "policy.vd");
+    const output = join(directory, "verdict.catalog.json");
+    writeFileSync(
+      file,
+      `@database("sqlite") @table("members", user_id:"text") declare member(User);
+@context declare request(User);`,
+    );
+    try {
+      const generated = await invoke(["generate", "catalog"], [file]);
+      expect(generated.exitCode).toBe(0);
+      const catalog = JSON.parse(generated.rawStdout);
+      expect(catalog).toEqual([
+        {
+          predicate: "member",
+          schema: "main",
+          table: "members",
+          provenance: { line: 1, column: 21 },
+          terms: [
+            {
+              column: "user_id",
+              physicalType: "text",
+              type: { kind: "identity", type: "User" },
+              provenance: { line: 1, column: 39 },
+            },
+          ],
+        },
+      ]);
+      vi.restoreAllMocks();
+      const saved = await invoke(["generate", "catalog"], [file, "--output", output]);
+      expect(saved.exitCode).toBe(0);
+      expect(saved.rawStdout).toBe("");
+      expect(JSON.parse(readFileSync(output, "utf8"))).toEqual(catalog);
+      vi.restoreAllMocks();
+      const checked = await invoke(["generate", "catalog"], [file, "--check", output]);
+      expect(checked.exitCode).toBe(0);
+      expect(checked.rawStdout).toBe("");
+      writeFileSync(output, "{}");
+      vi.restoreAllMocks();
+      const drift = await invoke(["generate", "catalog"], [file, "--check", output]);
+      expect(drift.exitCode).toBe(1);
+      expect(drift.rawStdout).toBe("");
+      expect(drift.stderr).toEqual([[expect.stringContaining("differs or is missing")]]);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

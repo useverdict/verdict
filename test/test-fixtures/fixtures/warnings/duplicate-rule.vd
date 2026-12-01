@@ -1,0 +1,13 @@
+// Exact duplicate rules (ignoring labels) are redundant.
+
+has_role(User:alice, "viewer");
+allow(user, "view") if has_role(user, "viewer");
+allow(user, "view") if has_role(user, "viewer");
+//^ warning: Duplicate rule
+
+// Labels are ignored when comparing — these are still duplicates.
+viewer_access: allow(user, "view") if has_role(user, "viewer");
+//^ warning: Duplicate rule
+
+// Different rules are fine even if heads look similar.
+allow(user, "view") if has_role(user, "admin");

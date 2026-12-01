@@ -1,0 +1,27 @@
+name: Bug report
+description: Report incorrect policy compilation, SQL generation, driver adapter, or CLI behavior
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Check existing issues first and omit any database credentials or production data.
+  - type: input
+    id: versions
+    attributes:
+      label: Package and runtime versions
+      placeholder: "@useverdict/verdict 0.3.2, @useverdict/postgres 0.0.6, Node 24, PostgreSQL 18"
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Include the minimal .vd policy, table mapping or catalog, failing call or CLI command, and expected vs actual behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output
+      render: text

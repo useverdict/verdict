@@ -1,0 +1,72 @@
+{
+  "name": "@useverdict/verdict",
+  "version": "0.1.0",
+  "description": "TypeScript SDK for Verdict declarative logic-to-SQL authorization",
+  "keywords": [
+    "abac",
+    "authorization",
+    "postgres",
+    "rbac",
+    "rebac",
+    "sql",
+    "sqlite",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict.git",
+    "directory": "packages/verdict"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run --maxWorkers=2",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop --resolveJsonModule src/index.ts type-tests/postgres.ts",
+    "check:package": "node ../../scripts/check-package.mjs"
+  },
+  "dependencies": {
+    "@useverdict/engine": "workspace:*",
+    "@useverdict/language": "workspace:*",
+    "@useverdict/postgres": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@types/node": "^24.19.0",
+    "@types/pg": "^8.15.5",
+    "@useverdict/sqlite": "workspace:*",
+    "pg": "^8.16.3",
+    "tsdown": "^0.21.4",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

@@ -1,0 +1,91 @@
+==================
+Attribute access stays inside negation and accepts predicate arguments
+==================
+check(user) if not (user.age > resource.minimum_age) or approved(user.email);
+---
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (or_expr
+        (not_expr
+          (comparison
+            (property_access
+              (variable
+                (var_name))
+              (property_name))
+            (comp_op)
+            (property_access
+              (variable
+                (var_name))
+              (property_name))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (property_access
+              (variable
+                (var_name))
+              (property_name))))))))
+
+==================
+Mixed concrete and documented fact positions
+==================
+declare has_attribute(user: User, "email", value: string);
+declare sample(User:marc, _, true);
+declare broad(*, primitive, string);
+---
+
+(program
+  (fact_declaration
+    (pred_name)
+    (declaration_types
+      (declaration_type
+        (variable
+          (var_name)
+          (type_name)))
+      (declaration_type
+        (string))
+      (declaration_type
+        (variable
+          (var_name)
+          (type_name)))))
+  (fact_declaration
+    (pred_name)
+    (declaration_types
+      (declaration_type
+        (identity
+          (type_name)
+          (ident_value)))
+      (declaration_type)
+      (declaration_type
+        (boolean))))
+  (fact_declaration
+    (pred_name)
+    (declaration_types
+      (declaration_type)
+      (declaration_type
+        (variable
+          (var_name)))
+      (declaration_type
+        (variable
+          (var_name))))))
+
+==================
+Database policy with quoted column names
+==================
+@database("postgres")
+@table("audit_log", "user-id": "uuid", "select": "text", "createdAt": "text")
+declare audit(User, string, string);
+---
+
+(program
+  (database_directive (string))
+  (fact_declaration
+    (fact_declaration_annotation (string) (string) (string) (string) (string) (string) (string))
+    (pred_name)
+    (declaration_types (declaration_type (type_name)) (declaration_type (variable (var_name))) (declaration_type (variable (var_name))))))

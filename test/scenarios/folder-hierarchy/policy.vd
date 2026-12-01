@@ -1,0 +1,37 @@
+// Recursive folder hierarchy with role inheritance.
+//
+// A user granted a role on a folder inherits that role on all
+// descendant folders and documents. The ancestor relationship is
+// computed via recursive transitive closure over parent links.
+declare is_parent(*, Folder);
+
+// ── Ancestor (recursive) ──
+is_ancestor(folder:Folder, descendant:Folder) if is_parent(descendant, folder);
+
+is_ancestor(folder:Folder, descendant:Folder) if
+  is_parent(descendant, mid:Folder) and
+  is_ancestor(folder, mid);
+
+// Documents live inside folders.
+is_ancestor(folder:Folder, doc:Document) if is_parent(doc, folder);
+
+is_ancestor(folder:Folder, doc:Document) if
+  is_parent(doc, mid:Folder) and
+  is_ancestor(folder, mid);
+
+// ── Role inheritance ──
+
+// Inherited role through ancestor chain.
+has_role(user:User, role, resource) if
+  has_role(user, role, folder:Folder) and
+  is_ancestor(folder, resource);
+
+// ── Permissions from roles ──
+has_permission(user:User, "read", resource) if
+  has_role(user, "viewer", resource) or
+  has_role(user, "editor", resource);
+
+has_permission(user:User, "write", resource) if has_role(user, "editor", resource);
+
+// ── Top-level authorization ──
+allow(user:User, action, resource) if has_permission(user, action, resource);

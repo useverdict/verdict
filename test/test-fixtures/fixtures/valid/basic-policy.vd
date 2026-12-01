@@ -1,0 +1,8 @@
+// A well-formed policy with no validation issues.
+
+// Ground facts — all terms are constants or identities, no variables.
+has_role(User:alice, "admin");
+has_role(User:bob, "viewer");
+
+// Rules with all head variables bound in positive body positions.
+allow(user, action) if has_role(user, action);

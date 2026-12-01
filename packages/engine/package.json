@@ -1,0 +1,91 @@
+{
+  "name": "@useverdict/engine",
+  "version": "0.1.0",
+  "description": "Declarative logic-to-SQL compiler and evaluation engine for Verdict",
+  "keywords": [
+    "authorization",
+    "compiler",
+    "datalog",
+    "engine",
+    "sql",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict.git",
+    "directory": "packages/engine"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.mts",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./sqlite": {
+      "import": {
+        "types": "./dist/sqlite.d.mts",
+        "default": "./dist/sqlite.mjs"
+      },
+      "require": {
+        "types": "./dist/sqlite.d.cts",
+        "default": "./dist/sqlite.cjs"
+      }
+    },
+    "./internal": {
+      "import": {
+        "types": "./dist/internal.d.mts",
+        "default": "./dist/internal.mjs"
+      },
+      "require": {
+        "types": "./dist/internal.d.cts",
+        "default": "./dist/internal.cjs"
+      }
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run --maxWorkers=2",
+    "test:watch": "vitest",
+    "check:composition": "tsc --noEmit --module nodenext --moduleResolution nodenext --target es2022 --skipLibCheck scripts/check-composition.ts && node --experimental-strip-types scripts/check-composition.ts",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop --resolveJsonModule src/index.ts",
+    "check:package": "node ../../scripts/check-package.mjs"
+  },
+  "dependencies": {
+    "@useverdict/values": "workspace:*",
+    "lru-cache": "^11.2.7"
+  },
+  "devDependencies": {
+    "tsdown": "^0.21.4",
+    "tsx": "^4.19.4",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

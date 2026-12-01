@@ -1,0 +1,467 @@
+import { beforeAll, describe, expect, it } from "vitest";
+import { DiagnosticSeverity } from "vscode-languageserver";
+import { createRequire } from "node:module";
+import { getParser, type Parser } from "./parser.js";
+import { extractSemanticDiagnostics } from "./semantic-diagnostics.js";
+import { discoverFixtures, loadFixture } from "../../../test/test-fixtures/src/index.js";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const require = createRequire(import.meta.url);
+
+const fixturesDir = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../../test/test-fixtures/fixtures",
+);
+
+let parser: Parser;
+
+beforeAll(async () => {
+  parser = await getParser({
+    treeSitterWasm: join(dirname(require.resolve("web-tree-sitter")), "tree-sitter.wasm"),
+    languageWasm: require.resolve("@useverdict/tree-sitter/wasm"),
+  });
+});
+
+function errorAndWarningDiagnostics(root: Parameters<typeof extractSemanticDiagnostics>[0]) {
+  return extractSemanticDiagnostics(root).filter(
+    (diagnostic) =>
+      diagnostic.severity === DiagnosticSeverity.Error ||
+      diagnostic.severity === DiagnosticSeverity.Warning,
+  );
+}
+
+function semanticDiagnosticsFor(source: string) {
+  const tree = parser.parse(source);
+  return errorAndWarningDiagnostics(tree.rootNode);
+}
+
+/**
+ * Convert an LSP Diagnostic to the format used by fixture expectations.
+ */
+function toExpected(diag: {
+  range: { start: { line: number } };
+  severity?: number;
+  message: string;
+}) {
+  return {
+    line: diag.range.start.line,
+    severity: diag.severity === DiagnosticSeverity.Warning ? "warning" : "error",
+    message: diag.message,
+  };
+}
+
+/**
+ * Sort diagnostics by line, severity (error before warning), then message.
+ * This ensures test comparisons are order-independent since the LSP produces
+ * diagnostics in check-order (all errors then all warnings) while fixtures
+ * annotate them by source line.
+ */
+function sortDiagnostics<T extends { line: number; severity: string; message: string }>(
+  diags: T[],
+): T[] {
+  return [...diags].sort((a, b) => {
+    if (a.line !== b.line) return a.line - b.line;
+    // "error" < "warning" alphabetically, which gives us errors first.
+    if (a.severity !== b.severity) return a.severity < b.severity ? -1 : 1;
+    return a.message.localeCompare(b.message);
+  });
+}
+
+describe("extractSemanticDiagnostics (error fixtures)", () => {
+  const fixtures = discoverFixtures(join(fixturesDir, "errors"));
+
+  for (const fixturePath of fixtures) {
+    const name = fixturePath.split("/").pop()!.replace(".vd", "");
+
+    it(name, () => {
+      const { source, expected } = loadFixture(fixturePath);
+      const diags = semanticDiagnosticsFor(source);
+      const actual = sortDiagnostics(diags.map(toExpected));
+      expect(actual).toEqual(sortDiagnostics(expected));
+    });
+  }
+});
+
+describe("extractSemanticDiagnostics (warning fixtures)", () => {
+  const fixtures = discoverFixtures(join(fixturesDir, "warnings"));
+
+  for (const fixturePath of fixtures) {
+    const name = fixturePath.split("/").pop()!.replace(".vd", "");
+
+    it(name, () => {
+      const { source, expected } = loadFixture(fixturePath);
+      const diags = semanticDiagnosticsFor(source);
+      const actual = sortDiagnostics(diags.map(toExpected));
+      expect(actual).toEqual(sortDiagnostics(expected));
+    });
+  }
+});
+
+describe("extractSemanticDiagnostics (valid fixtures)", () => {
+  const fixtures = discoverFixtures(join(fixturesDir, "valid"));
+
+  for (const fixturePath of fixtures) {
+    const name = fixturePath.split("/").pop()!.replace(".vd", "");
+
+    it(name, () => {
+      const { source } = loadFixture(fixturePath);
+      const diags = semanticDiagnosticsFor(source);
+      expect(diags).toEqual([]);
+    });
+  }
+});
+
+describe("inline test diagnostics", () => {
+  it("flags unbound bodyless clauses while allowing open assertions", () => {
+    const diagnostics = semanticDiagnosticsFor(
+      'test "invalid" { role(actor); assert allow(User:alice, action); }',
+    );
+    expect(diagnostics.map((item) => item.message)).toEqual([
+      "Unsafe variable 'actor' in rule head: not bound by a positive body condition",
+    ]);
+  });
+
+  it("warns about independent predicate arities across clauses and test blocks", () => {
+    const diagnostics = semanticDiagnosticsFor(
+      'allow(actor) if role(actor); test "invalid" { role(User:alice, "admin"); }',
+    );
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "mixed-arity",
+        severity: DiagnosticSeverity.Warning,
+        message:
+          "Predicate 'role' is used with both 1 and 2 arguments; these are separate predicates",
+      }),
+    );
+  });
+
+  it("flags test integers outside the executable range", () => {
+    const diagnostics = semanticDiagnosticsFor('test "large" { role(9223372036854775808); }');
+    expect(diagnostics).toMatchObject([
+      { message: expect.stringMatching(/int64 range/i), severity: DiagnosticSeverity.Error },
+    ]);
+  });
+});
+
+describe("fact declaration diagnostics", () => {
+  it("suppresses missing heads only for declared predicate keys", () => {
+    const tree = parser.parse(`declare member(User, Team);
+      declare member(Team, Team);
+      allow(actor) if member(actor, Team:eng) and unknown(actor);
+      other(actor) if member(actor);`);
+    expect(tree.rootNode.hasError).toBe(false);
+    const errors = errorAndWarningDiagnostics(tree.rootNode).filter(
+      (d) => d.code === "undefined-predicate" && d.severity === DiagnosticSeverity.Error,
+    );
+    expect(errors.map((d) => d.message)).toEqual([
+      "Predicate unknown/1 is undefined",
+      "Predicate member/1 is undefined",
+    ]);
+  });
+});
+
+describe("stored-only negation errors", () => {
+  it("honors file-wide directives and reports invalid directive ranges", () => {
+    const source =
+      "blocked(x) if banned(x); allow(x) if not blocked(x);\n// @verdict:validate negation=unrestricted";
+    expect(
+      semanticDiagnosticsFor(source).filter((d) => String(d.code).startsWith("negated-")),
+    ).toEqual([]);
+    const invalid = "allow(User:alice);\n// @verdict:validate negation=invalid";
+    expect(semanticDiagnosticsFor(invalid)).toContainEqual(
+      expect.objectContaining({
+        code: "invalid-validation-directive",
+        severity: DiagnosticSeverity.Error,
+        range: { start: { line: 1, character: 0 }, end: { line: 1, character: 37 } },
+      }),
+    );
+  });
+  it.each(["", "\n  "])(
+    "reports publishing validation errors with source ranges: %j",
+    async (prefix) => {
+      const { parseProgram, validateProgramDeclarations } = await import("@useverdict/language");
+      const source =
+        prefix +
+        "allow(x) if not blocked(x);\ndeclare blocked(User);\nblocked(x) if banned(x);\ndeclare banned(User);\nother(x) if not eq(x, User:alice);";
+      const parsed = parseProgram(source);
+      if (!parsed.ok) throw parsed.error;
+      const errors = validateProgramDeclarations(parsed.program);
+      const diagnostics = semanticDiagnosticsFor(source).filter(
+        (d) => typeof d.code === "string" && d.code.startsWith("negated-"),
+      );
+      expect(diagnostics).toHaveLength(2);
+      expect(diagnostics.map((d) => ({ code: d.code, message: d.message }))).toEqual(
+        errors.map((e) => ({ code: "code" in e ? e.code : undefined, message: e.message })),
+      );
+      expect(diagnostics.every((d) => d.severity === DiagnosticSeverity.Error)).toBe(true);
+      expect(diagnostics[0].range).toEqual({
+        start: { line: prefix ? 1 : 0, character: prefix ? 14 : 12 },
+        end: { line: prefix ? 1 : 0, character: prefix ? 28 : 26 },
+      });
+    },
+  );
+});
+
+describe("language parser diagnostics", () => {
+  it("reports lexical errors accepted by tree-sitter instead of throwing", () => {
+    const tree = parser.parse('allow("first\nsecond");');
+    expect(tree.rootNode.hasError).toBe(false);
+    expect(errorAndWarningDiagnostics(tree.rootNode)).toContainEqual(
+      expect.objectContaining({
+        code: "policy-syntax",
+        severity: DiagnosticSeverity.Error,
+        message: "Unterminated string: newline inside string literal",
+        range: { start: { line: 0, character: 12 }, end: { line: 1, character: 0 } },
+      }),
+    );
+  });
+});
+
+describe("primitive type diagnostics", () => {
+  it("recognizes primitive qualifier conflicts in the CST", () => {
+    const source = "p(x: int) if q(x: string);";
+    const tree = parser.parse(source);
+    expect(tree.rootNode.hasError).toBe(false);
+    expect(errorAndWarningDiagnostics(tree.rootNode)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          severity: DiagnosticSeverity.Error,
+          message: expect.stringContaining("conflicting type qualifiers"),
+        }),
+      ]),
+    );
+  });
+
+  it.each(["p(x: number) if q(x);", "declare q(bool);", "p(Number:42);"])(
+    "offers a corrective type error for %s",
+    (source) => {
+      const tree = parser.parse(source);
+      expect(tree.rootNode.hasError).toBe(false);
+      expect(errorAndWarningDiagnostics(tree.rootNode)).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            severity: DiagnosticSeverity.Error,
+            message: expect.stringMatching(/reserved.*(?:int|boolean)/),
+          }),
+        ]),
+      );
+    },
+  );
+});
+
+it("accepts int64 endpoints in inline test diagnostics", () => {
+  expect(
+    semanticDiagnosticsFor(
+      'test "large" { role(-9223372036854775808); assert role(9223372036854775807); }',
+    ).filter((diagnostic) => diagnostic.severity === DiagnosticSeverity.Error),
+  ).toEqual([]);
+});
+
+describe("authorization profile diagnostics", () => {
+  it("reports nested authorization references at the predicate and honors general", () => {
+    const source =
+      "declare member(User); declare other(User); deny(User:bob); helper(x) if member(x) and (other(x) or deny(x));";
+    const diagnostics = semanticDiagnosticsFor(source);
+    expect(diagnostics).toContainEqual(
+      expect.objectContaining({
+        code: "authorization-predicate-reference",
+        severity: DiagnosticSeverity.Error,
+        range: {
+          start: { line: 0, character: source.lastIndexOf("deny(") },
+          end: { line: 0, character: source.lastIndexOf("deny(") + 7 },
+        },
+      }),
+    );
+    expect(
+      semanticDiagnosticsFor(source + "\n// @verdict:validate profile=general").filter(
+        (d) => d.severity === DiagnosticSeverity.Error,
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("attribute access diagnostics", () => {
+  it("uses has_attribute/3 declarations and excludes property names from variable and equality lints", () => {
+    const source =
+      "declare has_attribute(*, string, *); check(user) if user.email = user.email and user.email != user.email;";
+    expect(semanticDiagnosticsFor(source)).toEqual([]);
+    const missing = semanticDiagnosticsFor('check(user) if user.email = "a";');
+    expect(missing.filter((d) => d.code === "undefined-predicate")).toHaveLength(1);
+    expect(missing.find((d) => d.code === "undefined-predicate")?.range).toEqual({
+      start: { line: 0, character: 15 },
+      end: { line: 0, character: 25 },
+    });
+  });
+  it("checks implicit has_attribute arity against explicit declarations", () => {
+    const diagnostics = semanticDiagnosticsFor(
+      'declare has_attribute(User, string); check(user) if user.email = "a";',
+    );
+    expect(
+      diagnostics.some((d) =>
+        d.message.includes(
+          "Predicate 'has_attribute' is used with both 2 and 3 arguments; these are separate predicates",
+        ),
+      ),
+    ).toBe(true);
+  });
+});
+
+describe("declaration and attribute validation", () => {
+  it("reports repeated documentation labels at the repeated declaration argument", () => {
+    const source = "declare pair(subject: User, subject: User);";
+    const diagnostics = semanticDiagnosticsFor(source);
+    expect(diagnostics.find((d) => d.code === "repeated-declaration-variable")).toMatchObject({
+      severity: DiagnosticSeverity.Error,
+      range: { start: { line: 0, character: 28 }, end: { line: 0, character: 41 } },
+    });
+  });
+  it.each([
+    "declare has_attribute(User, string, int); check(user) if not (user.age > 18);",
+    "declare blocked(User, string); check(user) if not blocked(user, reason);",
+    'declare one(User); declare two(Document); check("ok") if not one(value: User) and not two(value: Document);',
+  ])("accepts local bindings under unrestricted negation admission: %s", (rule) => {
+    const source = `// @verdict:validate negation=unrestricted\n${rule}`;
+    const diagnostics = semanticDiagnosticsFor(source);
+    expect(diagnostics.filter((d) => d.severity === DiagnosticSeverity.Error)).toEqual([]);
+  });
+});
+
+describe("mixed-arity warnings", () => {
+  it.each([
+    ["", true],
+    ["// @verdict:validate profile=general", false],
+    ["// @verdict:validate strict_arity=off", false],
+    ["// @verdict:validate profile=general strict_arity=warn", true],
+  ])("uses the profile default and explicit suppression: %s", (directive, warned) => {
+    const source = "member(User:alice); member(User:alice, Organization:acme);";
+    const diagnostics = semanticDiagnosticsFor(source + "\n" + directive);
+    expect(diagnostics.filter((d) => d.severity === DiagnosticSeverity.Error)).toEqual([]);
+    expect(diagnostics.filter((d) => d.code === "mixed-arity")).toEqual(
+      warned
+        ? [
+            expect.objectContaining({
+              severity: DiagnosticSeverity.Warning,
+              range: {
+                start: { line: 0, character: source.indexOf("member(", 1) },
+                end: { line: 0, character: source.lastIndexOf(")") + 1 },
+              },
+            }),
+          ]
+        : [],
+    );
+  });
+});
+
+describe("program queries", () => {
+  it.each([
+    "role(User:alice);\nrole(person)?;\nselected: role(?person: User)?;",
+    "p(1);p(1,2);p(x)?;",
+  ])("admits general-profile program queries without policy warnings: %s", (source) => {
+    const tree = parser.parse(source);
+    expect(tree.rootNode.hasError).toBe(false);
+    expect(errorAndWarningDiagnostics(tree.rootNode)).toEqual([]);
+  });
+});
+
+describe("assertion program scopes", () => {
+  it.each([
+    'p(1); assert p(x) equals {p(1),}; test "local" { declare q(int); q(x) if p(x); q(?x)?; assert not q(_) contains {}; }',
+  ])("admits general program semantics for assertion scopes: %s", (source) => {
+    const tree = parser.parse(source);
+    expect(tree.rootNode.hasError).toBe(false);
+    expect(errorAndWarningDiagnostics(tree.rootNode)).toEqual([]);
+  });
+});
+
+describe("fact transition diagnostics", () => {
+  it.each(['p(1); p(1,2); commit { p(2); delete p(1); } test "local" { delete p(2); commit {} }'])(
+    "admits general program semantics for mutation scopes: %s",
+    (source) => {
+      const tree = parser.parse(source);
+      expect(tree.rootNode.hasError).toBe(false);
+      expect(errorAndWarningDiagnostics(tree.rootNode)).toEqual([]);
+    },
+  );
+
+  it("reports nonground mutations instead of treating them as unsafe clauses", () => {
+    const source = 'commit { p(x); } test "local" { delete p(y); }';
+    const tree = parser.parse(source);
+    expect(tree.rootNode.hasError).toBe(false);
+    expect(errorAndWarningDiagnostics(tree.rootNode).map((diagnostic) => diagnostic.code)).toEqual([
+      "non-ground-mutation",
+      "non-ground-mutation",
+    ]);
+  });
+});
+
+it("validates query-local rules against inherited declarations without leaking to siblings", () => {
+  const source =
+    "p(1); snapshot: query { declare q(int); q(x) if p(x); q(x)?; } query { other(x) if q(x); local(x); }";
+  const tree = parser.parse(source);
+  expect(tree.rootNode.hasError).toBe(false);
+  const diagnostics = errorAndWarningDiagnostics(tree.rootNode);
+  expect(
+    diagnostics
+      .filter((diagnostic) => diagnostic.code === "undefined-predicate")
+      .map((diagnostic) => diagnostic.message),
+  ).toEqual(["Predicate q/1 is undefined"]);
+  expect(diagnostics.some((diagnostic) => /unsafe variable.*x/i.test(diagnostic.message))).toBe(
+    true,
+  );
+});
+
+it("reports undefined predicates in database policies as editor errors", () => {
+  const diagnostics = semanticDiagnosticsFor(`@database("sqlite")
+    @context declare authenticated(User);
+    allow(user, "read", resource) if authenticated(user) and missing(resource);`);
+  expect(
+    diagnostics.filter((d) => d.code === "undefined-predicate").map((d) => d.severity),
+  ).toEqual([DiagnosticSeverity.Error]);
+});
+
+it("uses program defaults when imperative statements appear only in tests", () => {
+  const source = 'p(1); p(1,2); test "local" { p(x)?; delete p(1); }';
+  expect(semanticDiagnosticsFor(source)).toEqual([
+    expect.objectContaining({ code: "mixed-arity", severity: DiagnosticSeverity.Warning }),
+  ]);
+});
+
+it.each([
+  ['@database("sqlite") declare p(int); p(x)?;', "imperative-program-statement"],
+  ["// @verdict:validate mode=program\np(1); p(x)?;", "imperative-program-statement"],
+  [
+    "// @verdict:validate mode=script profile=authorization\nauthorize(1);",
+    "reserved-authorization-predicate",
+  ],
+])("uses the resolved validation mode and profile: %s", (source, code) => {
+  expect(semanticDiagnosticsFor(source)).toContainEqual(
+    expect.objectContaining({ code, severity: DiagnosticSeverity.Error }),
+  );
+});
+
+describe("inferred validation settings", () => {
+  it.each([
+    ["\n  p(1);", "program", "authorization"],
+    ["p(1); p(x)?;", "script", "general"],
+    ["// @verdict:validate mode=script\np(1);", "script", "general"],
+    ["// @verdict:validate profile=general\np(1);", "program", "general"],
+  ])("reports the selected mode and profile for %j", (source, mode, profile) => {
+    const tree = parser.parse(source);
+    const information = extractSemanticDiagnostics(tree.rootNode).filter(
+      (diagnostic) => diagnostic.severity === DiagnosticSeverity.Information,
+    );
+    expect(information).toEqual([
+      expect.objectContaining({
+        code: "inferred-validation-settings",
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        message: expect.stringContaining(`// @verdict:validate mode=${mode} profile=${profile}`),
+      }),
+    ]);
+  });
+
+  it("omits the hint after both settings are declared", () => {
+    const tree = parser.parse("// @verdict:validate mode=script profile=general\np(1);");
+    expect(extractSemanticDiagnostics(tree.rootNode)).toEqual([]);
+  });
+});

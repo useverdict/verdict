@@ -1,0 +1,46 @@
+import type { ParameterReference } from "@useverdict/engine/internal";
+
+/**
+ * Keep only CTEs reachable from the correlated fragment and compact their binds.
+ * The renderer emits unique unquoted names and standard quoted SQL tokens.
+ */
+export function finalizeExists(
+  root: string,
+  ctes: readonly string[],
+  parameters: readonly ParameterReference<"text">[],
+): { sql: string; parameters: readonly ParameterReference<"text">[] } {
+  const tokens =
+    /'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\/|\$\d+|[a-z_][a-z_0-9$]*/gi;
+  const definitions = new Map<string, string>();
+  for (const cte of ctes) {
+    const name = /^([a-z_]\w*|"verdict_outer_column") AS \(/.exec(cte)?.[1];
+    if (name) definitions.set(name, cte);
+  }
+  const used = new Set<string>();
+  const binds = new Set<number>();
+  const pending = [root];
+  for (const sql of pending) {
+    for (const match of sql.matchAll(tokens)) {
+      const token = match[0];
+      if (token.startsWith("$")) binds.add(Number(token.slice(1)));
+      const definition = definitions.get(token);
+      if (definition && !used.has(definition)) {
+        used.add(definition);
+        pending.push(definition);
+      }
+    }
+  }
+  const live = ctes.filter((cte) => used.has(cte));
+  const indexes = [...binds].sort((a, b) => a - b);
+  const positions = new Map(indexes.map((index, i) => [index, i + 1]));
+  const prefix = live.length ? "WITH RECURSIVE " + live.join(", ") + " " : "";
+  return {
+    sql:
+      "EXISTS (" +
+      (prefix + root).replace(tokens, (token) =>
+        token.startsWith("$") ? "$" + positions.get(Number(token.slice(1))) : token,
+      ) +
+      ")",
+    parameters: indexes.map((index) => parameters[index - 1]),
+  };
+}

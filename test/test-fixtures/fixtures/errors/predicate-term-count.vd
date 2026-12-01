@@ -1,0 +1,9 @@
+// Predicates must have between 1 and 3 arguments.
+
+// Zero arguments — can't be stored or queried in fact stores.
+is_admin();
+//^ error: Predicates must have between 1 and 3 arguments, got 0
+
+// More than 3 arguments — exceeds engine and fact store support.
+too_many(User:alice, "admin", Document:readme, "extra");
+//^ error: Predicates must have between 1 and 3 arguments, got 4

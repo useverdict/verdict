@@ -1,0 +1,14 @@
+// Every variable in the rule head must appear in a positive body position.
+
+is_admin(User:alice);
+// action and resource are not bound by any body condition — a warning, not an error,
+// because unbound head variables act as wildcards when the rule has a body.
+allow(user, action, resource) if is_admin(user);
+//^ warning: Unsafe variable 'action' in rule head: not bound by a positive body condition
+//^ warning: Unsafe variable 'resource' in rule head: not bound by a positive body condition
+//^ warning: Variable 'action' appears only once in this rule
+//^ warning: Variable 'resource' appears only once in this rule
+
+// Body-less rules with variables are also unsafe — they must be ground facts.
+has_role(user, "admin");
+//^ error: Unsafe variable 'user' in rule head: not bound by a positive body condition

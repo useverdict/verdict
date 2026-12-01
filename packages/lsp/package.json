@@ -1,0 +1,82 @@
+{
+  "name": "@useverdict/lsp",
+  "version": "0.1.0",
+  "description": "Language Server Protocol server and static linter for Verdict policy files",
+  "keywords": [
+    "language-server",
+    "linter",
+    "lsp",
+    "policy",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict.git",
+    "directory": "packages/lsp"
+  },
+  "bin": {
+    "verdict-lsp": "./dist/bin.mjs"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/server.d.mts",
+        "default": "./dist/server.mjs"
+      }
+    },
+    "./server": {
+      "import": {
+        "types": "./dist/server.d.mts",
+        "default": "./dist/server.mjs"
+      }
+    },
+    "./lint": {
+      "import": {
+        "types": "./dist/lint.d.mts",
+        "default": "./dist/lint.mjs"
+      }
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run --maxWorkers=2",
+    "test:watch": "vitest",
+    "check:package": "node ../../scripts/check-package.mjs",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module esnext --moduleResolution bundler --esModuleInterop src/server.ts"
+  },
+  "dependencies": {
+    "@useverdict/language": "workspace:*",
+    "@useverdict/tree-sitter": "workspace:*",
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.0",
+    "web-tree-sitter": "^0.25"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.0",
+    "tsdown": "^0.21.4",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.0"
+  },
+  "optionalDependencies": {
+    "@useverdict/fmt": "workspace:*"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

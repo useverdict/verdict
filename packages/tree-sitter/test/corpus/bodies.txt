@@ -1,0 +1,271 @@
+================================================================================
+Rule with if body — single predicate
+================================================================================
+
+allow(x) if has_role(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))
+
+================================================================================
+Rule with and body
+================================================================================
+
+allow(x) if has_role(x) and is_active(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))))))
+
+================================================================================
+Rule with or body
+================================================================================
+
+allow(x) if is_admin(x) or has_role(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (or_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))))))
+
+================================================================================
+Rule with not
+================================================================================
+
+allow(x) if not banned(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (not_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))))))
+
+================================================================================
+Double not
+================================================================================
+
+allow(x) if not not banned(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (not_expr
+        (not_expr
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name)))))))))
+
+================================================================================
+Parenthesized or inside and
+================================================================================
+
+allow(x) if a(x) and (b(x) or c(x))
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (or_expr
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name))))
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name)))))))))
+
+================================================================================
+Precedence: and binds tighter than or
+================================================================================
+
+a(x) if b(x) or c(x) and d(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (or_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (and_expr
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name))))
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name)))))))))
+
+================================================================================
+Three-way and
+================================================================================
+
+allow(x) if a(x) and b(x) and c(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))))))
+
+================================================================================
+Not with and
+================================================================================
+
+allow(x) if not banned(x) and is_active(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (not_expr
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name)))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))))))
+
+================================================================================
+Bodyless clause
+================================================================================
+
+admin(User:alice)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (identity
+          (type_name)
+          (ident_value))))))

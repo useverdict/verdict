@@ -1,0 +1,151 @@
+{
+  "name": "@useverdict/postgres",
+  "version": "0.1.0",
+  "description": "PostgreSQL backend and driver adapters for Verdict authorization",
+  "keywords": [
+    "authorization",
+    "pg",
+    "postgres",
+    "postgresql",
+    "sql",
+    "verdict"
+  ],
+  "homepage": "https://useverdict.dev",
+  "bugs": {
+    "url": "https://github.com/useverdict/verdict/issues"
+  },
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/useverdict/verdict.git",
+    "directory": "packages/postgres"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "type": "module",
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
+    },
+    "./adapters": {
+      "import": {
+        "types": "./dist/adapters.d.mts",
+        "default": "./dist/adapters.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters.d.cts",
+        "default": "./dist/adapters.cjs"
+      }
+    },
+    "./adapters/node-postgres": {
+      "import": {
+        "types": "./dist/adapters-node-postgres.d.mts",
+        "default": "./dist/adapters-node-postgres.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters-node-postgres.d.cts",
+        "default": "./dist/adapters-node-postgres.cjs"
+      }
+    },
+    "./adapters/postgres-js": {
+      "import": {
+        "types": "./dist/adapters-postgres-js.d.mts",
+        "default": "./dist/adapters-postgres-js.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters-postgres-js.d.cts",
+        "default": "./dist/adapters-postgres-js.cjs"
+      }
+    },
+    "./adapters/neon": {
+      "import": {
+        "types": "./dist/adapters-neon.d.mts",
+        "default": "./dist/adapters-neon.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters-neon.d.cts",
+        "default": "./dist/adapters-neon.cjs"
+      }
+    },
+    "./adapters/bun-sql": {
+      "import": {
+        "types": "./dist/adapters-bun-sql.d.mts",
+        "default": "./dist/adapters-bun-sql.mjs"
+      },
+      "require": {
+        "types": "./dist/adapters-bun-sql.d.cts",
+        "default": "./dist/adapters-bun-sql.cjs"
+      }
+    },
+    "./compile": {
+      "import": {
+        "types": "./dist/compile.d.mts",
+        "default": "./dist/compile.mjs"
+      },
+      "require": {
+        "types": "./dist/compile.d.cts",
+        "default": "./dist/compile.cjs"
+      }
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run --maxWorkers=2",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop --resolveJsonModule src/index.ts --types bun-types",
+    "check:package": "node ../../scripts/check-package.mjs"
+  },
+  "dependencies": {
+    "@useverdict/engine": "workspace:*",
+    "@useverdict/values": "workspace:*"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.8",
+    "@neondatabase/serverless": "^1.0.0",
+    "@types/pg": "^8.15.5",
+    "@useverdict/language": "workspace:*",
+    "bun-types": "^1.3.0",
+    "pg": "^8.16.3",
+    "postgres": "^3.4.0",
+    "tsdown": "^0.21.4",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.0"
+  },
+  "peerDependencies": {
+    "@neondatabase/serverless": "^1.0.0",
+    "bun-types": "^1.3.0",
+    "pg": "^8.16.3",
+    "postgres": "^3.4.0"
+  },
+  "peerDependenciesMeta": {
+    "pg": {
+      "optional": true
+    },
+    "postgres": {
+      "optional": true
+    },
+    "@neondatabase/serverless": {
+      "optional": true
+    },
+    "bun-types": {
+      "optional": true
+    }
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

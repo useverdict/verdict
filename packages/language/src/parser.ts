@@ -1,0 +1,900 @@
+import { primitiveQualifierType, reservedIdentityTypeMessage } from "@useverdict/engine";
+import { parseInt64 } from "@useverdict/values";
+import { compile } from "./compiler.js";
+import type { Query } from "@useverdict/engine";
+import { lex } from "./lexer.js";
+import type { Token } from "./token.js";
+import type {
+  ProgramNode,
+  DatabaseDialect,
+  FactDeclarationAnnotation,
+  ProgramQueryNode,
+  FactDeclarationNode,
+  FactDeclarationType,
+  ClauseNode,
+  TestBlockNode,
+  ProgramAssertionNode,
+  ProgramMutationNode,
+  QueryBlockNode,
+  PredicateNode,
+  BodyNode,
+  NotNode,
+  ComparisonNode,
+  ComparisonOperator,
+  TermNode,
+  ConstantNode,
+  IdentityNode,
+  VariableNode,
+  QualifiedVariableNode,
+} from "./ast.js";
+import type { Span } from "./span.js";
+
+export class ParseError extends Error {
+  constructor(
+    message: string,
+    public readonly position: number,
+  ) {
+    super(message);
+    this.name = "ParseError";
+  }
+}
+
+export type ParseResult = { ok: true; clause: ClauseNode } | { ok: false; error: ParseError };
+
+export type ProgramParseResult =
+  | { ok: true; program: ProgramNode }
+  | { ok: false; error: ParseError };
+
+/**
+ * Parse rules, declarations, imperative statements, and inline tests into a shared AST.
+ */
+export function parseProgram(source: string): ProgramParseResult {
+  const comments: { text: string; span: Span }[] = [];
+  const tokens = lex(source, comments);
+  const cursor = new Cursor(tokens, source);
+  try {
+    return { ok: true, program: parseScope(cursor, "root", comments) };
+  } catch (error) {
+    if (error instanceof ParseError) return { ok: false, error };
+    throw error;
+  }
+}
+
+/**
+ * Parse the statements in one source scope.
+ * @param cursor Source tokens positioned at the first scope statement.
+ * @param scopeKind Root or child scope; query scopes prohibit mutations and nested blocks.
+ * @param comments File comments used for validation directives.
+ * @returns Local declarations, imperative statements, and test scopes with source positions.
+ */
+function parseScope(
+  cursor: Cursor,
+  scopeKind: "root" | "test" | "query",
+  comments: { text: string; span: Span }[] = [],
+): ProgramNode {
+  const clauses: ClauseNode[] = [];
+  const factDeclarations: FactDeclarationNode[] = [];
+  const queries: ProgramQueryNode[] = [];
+  const queryBlocks: QueryBlockNode[] = [];
+  const assertions: ProgramAssertionNode[] = [];
+  const mutations: ProgramMutationNode[] = [];
+  const tests: TestBlockNode[] = [];
+  let database: DatabaseDialect | undefined;
+  const labels = new Set<string>();
+  const start = cursor.peek().span.start;
+  while (
+    cursor.peek().kind !== "EOF" &&
+    !(scopeKind !== "root" && cursor.peek().kind === "RBRACE")
+  ) {
+    if (cursor.peek().kind === "DIRECTIVE") {
+      const annotations: FactDeclarationAnnotation[] = [];
+      while (cursor.peek().kind === "DIRECTIVE") {
+        const directive = cursor.advance();
+        if (directive.text === "@database") {
+          if (
+            scopeKind !== "root" ||
+            database ||
+            clauses.length ||
+            tests.length ||
+            queries.length ||
+            queryBlocks.length ||
+            assertions.length ||
+            mutations.length ||
+            factDeclarations.length ||
+            annotations.length
+          )
+            throw new ParseError(
+              "@database must appear once before declarations",
+              directive.span.start,
+            );
+          cursor.expect("LPAREN");
+          const dialect = JSON.parse(cursor.expect("STRING").text);
+          if (dialect !== "sqlite" && dialect !== "postgres")
+            throw new ParseError("Unknown database dialect", directive.span.start);
+          database = dialect;
+          cursor.expect("RPAREN");
+        } else if (directive.text === "@context") {
+          annotations.push({ kind: "context", span: directive.span });
+        } else if (directive.text === "@table") {
+          cursor.expect("LPAREN");
+          const table = JSON.parse(cursor.expect("STRING").text);
+          const columns = [];
+          while (cursor.peek().kind === "COMMA") {
+            cursor.advance();
+            const name =
+              cursor.peek().kind === "STRING" ? cursor.advance() : cursor.expect("IDENT");
+            const column = name.kind === "STRING" ? JSON.parse(name.text) : name.text;
+            cursor.expect("COLON");
+            const physicalType = JSON.parse(cursor.expect("STRING").text);
+            columns.push({ column, physicalType, span: name.span });
+          }
+          const end = cursor.expect("RPAREN").span.end;
+          annotations.push({
+            kind: "table",
+            table,
+            columns,
+            span: { start: directive.span.start, end },
+          });
+        } else throw new ParseError(`Unknown directive ${directive.text}`, directive.span.start);
+      }
+      if (annotations.length) {
+        if (cursor.peek().text !== "declare")
+          throw new ParseError(
+            "invalid-directive-target: expected fact declaration",
+            cursor.peek().span.start,
+          );
+        const declaration = parseFactDeclaration(cursor);
+        factDeclarations.push({ ...declaration, annotations });
+      }
+      continue;
+    }
+    if (cursor.peek().text === "declare" && cursor.peekAt(1)?.kind === "IDENT") {
+      factDeclarations.push(parseFactDeclaration(cursor));
+      continue;
+    }
+    if (cursor.peek().text === "test" && cursor.peekAt(1)?.kind === "STRING") {
+      if (scopeKind !== "root")
+        throw new ParseError("Nested tests are not supported", cursor.peek().span.start);
+      tests.push(parseTestBlock(cursor));
+      continue;
+    }
+    if (
+      (cursor.peek().text === "commit" && cursor.peekAt(1)?.kind === "LBRACE") ||
+      isDeleteStatement(cursor)
+    ) {
+      if (scopeKind === "query")
+        throw new ParseError(
+          "Mutations are not allowed in read-only query blocks",
+          cursor.peek().span.start,
+        );
+      mutations.push(parseMutation(cursor));
+      continue;
+    }
+    if (
+      cursor.peek().text === "assert" &&
+      cursor.peekAt(1)?.kind !== "LPAREN" &&
+      cursor.peekAt(1)?.kind !== "COLON"
+    ) {
+      assertions.push(parseAssertion(cursor));
+      continue;
+    }
+    const statementStart = cursor.peek().span.start;
+    let label: string | undefined;
+    if (isLabelStart(cursor, 0) && cursor.peekAt(1)?.kind === "COLON") {
+      label = cursor.advance().text;
+      cursor.expect("COLON");
+      if (labels.has(label))
+        throw new ParseError(`Duplicate scope label '${label}'`, statementStart);
+      labels.add(label);
+    }
+    if (cursor.peek().text === "query" && cursor.peekAt(1)?.kind === "LBRACE") {
+      if (scopeKind === "query")
+        throw new ParseError("Nested query blocks are not supported", statementStart);
+      cursor.advance();
+      cursor.expect("LBRACE");
+      const scope = parseScope(cursor, "query", comments);
+      let end = cursor.expect("RBRACE").span.end;
+      if (cursor.peek().kind === "SEMICOLON") end = cursor.advance().span.end;
+      queryBlocks.push({ kind: "query-block", label, scope, span: { start: statementStart, end } });
+      continue;
+    }
+    if (
+      cursor.peek().kind === "IDENT" &&
+      cursor.peekAt(1)?.kind !== "LPAREN" &&
+      cursor.peekAt(1)?.kind !== "COLON"
+    )
+      throw new ParseError(
+        `Unsupported construct '${cursor.peek().text}'`,
+        cursor.peek().span.start,
+      );
+    cursor.queryMode = true;
+    cursor.programQuery = true;
+    cursor.projection = [];
+    cursor.usedAnonymous = false;
+    const head = parsePredicate(cursor);
+    cursor.queryMode = false;
+    cursor.programQuery = false;
+    if (cursor.peek().kind === "QUESTION") {
+      const end = cursor.advance().span.end;
+      queries.push({
+        kind: "query",
+        predicate: head,
+        projection: [...new Set(cursor.projection)],
+        ...(label === undefined ? {} : { label }),
+        span: { start: statementStart, end },
+      });
+    } else {
+      if (cursor.projection.length || cursor.usedAnonymous)
+        throw new ParseError(
+          "Demand markers and anonymous arguments require a query statement",
+          statementStart,
+        );
+      let body: BodyNode | undefined;
+      if (cursor.peek().kind === "IF") {
+        cursor.advance();
+        body = parseBody(cursor);
+      }
+      clauses.push({
+        kind: "clause",
+        label,
+        head,
+        body,
+        span: { start: statementStart, end: body?.span.end ?? head.span.end },
+      });
+    }
+    if (cursor.peek().kind === "SEMICOLON") cursor.advance();
+  }
+  return {
+    kind: "program",
+    ...(database ? { database } : {}),
+    clauses,
+    factDeclarations,
+    queries,
+    queryBlocks,
+    assertions,
+    mutations,
+    tests,
+    comments,
+    span: { start, end: cursor.peek().span.start },
+  };
+}
+
+/** Distinguish a structural deletion from a predicate or label named delete. */
+function isDeleteStatement(cursor: Cursor): boolean {
+  return (
+    cursor.peek().text === "delete" &&
+    cursor.peekAt(1)?.kind === "IDENT" &&
+    cursor.peekAt(2)?.kind === "LPAREN"
+  );
+}
+
+/**
+ * Parse a commit batch or a standalone structural deletion.
+ * @param cursor Tokens positioned at the contextual commit/delete keyword.
+ * @returns Ground-predicate candidates in separate insertion/deletion lists for validation.
+ */
+function parseMutation(cursor: Cursor): ProgramMutationNode {
+  const token = cursor.advance();
+  const kind = token.text as "commit" | "delete";
+  const inserts: PredicateNode[] = [];
+  const deletes: PredicateNode[] = [];
+  let end: number;
+  if (kind === "delete") {
+    const predicate = parsePredicate(cursor);
+    deletes.push(predicate);
+    end = predicate.span.end;
+  } else {
+    cursor.expect("LBRACE");
+    while (cursor.peek().kind !== "RBRACE") {
+      if (cursor.peek().kind === "EOF")
+        throw new ParseError("Unterminated commit block", cursor.peek().span.start);
+      const deleting = isDeleteStatement(cursor);
+      if (deleting) cursor.advance();
+      if (cursor.peek().kind !== "IDENT" || cursor.peekAt(1)?.kind !== "LPAREN")
+        throw new ParseError(
+          "Only ground fact insertions and deletions are allowed in commit blocks",
+          cursor.peek().span.start,
+        );
+      const predicate = parsePredicate(cursor);
+      (deleting ? deletes : inserts).push(predicate);
+      if (cursor.peek().kind === "SEMICOLON") cursor.advance();
+      else if (!["RBRACE", "IDENT", "EOF"].includes(cursor.peek().kind))
+        throw new ParseError(
+          "Only ground fact insertions and deletions are allowed in commit blocks",
+          cursor.peek().span.start,
+        );
+    }
+    end = cursor.expect("RBRACE").span.end;
+  }
+  if (cursor.peek().kind === "SEMICOLON") end = cursor.advance().span.end;
+  return { kind, inserts, deletes, span: { start: token.span.start, end } };
+}
+
+/**
+ * Parse an assertion's full predicate query and optional expected set.
+ * @param cursor Source tokens positioned at the assertion keyword.
+ * @returns The comparison and source span; semantic validation requires ground expected terms.
+ */
+function parseAssertion(cursor: Cursor): ProgramAssertionNode {
+  const start = cursor.advance().span.start;
+  const negated = cursor.peek().kind === "NOT";
+  if (negated) cursor.advance();
+  cursor.queryMode = true;
+  cursor.programQuery = true;
+  cursor.projection = [];
+  const predicate = parsePredicate(cursor);
+  cursor.queryMode = false;
+  cursor.programQuery = false;
+  let end = predicate.span.end;
+  if (cursor.peek().kind === "QUESTION") end = cursor.advance().span.end;
+  let comparison: ProgramAssertionNode["comparison"] = "nonempty";
+  const expected: PredicateNode[] = [];
+  if (cursor.peek().kind === "IDENT" && ["equals", "contains"].includes(cursor.peek().text)) {
+    comparison = cursor.advance().text as "equals" | "contains";
+    cursor.expect("LBRACE");
+    while (cursor.peek().kind !== "RBRACE") {
+      expected.push(parsePredicate(cursor));
+      if (cursor.peek().kind !== "COMMA") break;
+      cursor.advance();
+    }
+    end = cursor.expect("RBRACE").span.end;
+  }
+  if (cursor.peek().kind === "SEMICOLON") end = cursor.advance().span.end;
+  return { kind: "assertion", predicate, comparison, negated, expected, span: { start, end } };
+}
+
+function parseFactDeclaration(cursor: Cursor): FactDeclarationNode {
+  const start = cursor.advance().span.start;
+  const name = cursor.expect("IDENT").text;
+  cursor.expect("LPAREN");
+  const types: FactDeclarationType[] = [];
+  while (cursor.peek().kind !== "RPAREN") {
+    if (types.length) cursor.expect("COMMA");
+    types.push(parseFactDeclarationArgument(cursor));
+  }
+  const end = cursor.expect("RPAREN").span.end;
+  if (cursor.peek().kind === "SEMICOLON") cursor.advance();
+  return { kind: "fact-declaration", name, types, span: { start, end } };
+}
+
+/** Parse a declaration constraint, retaining optional documentation labels and exact values. */
+function parseFactDeclarationArgument(cursor: Cursor): FactDeclarationType {
+  const token = cursor.peek();
+  if (token.kind === "TYPE_NAME" && cursor.peekAt(1)?.kind === "COLON") {
+    const term = parseIdentity(cursor);
+    return { kind: "literal", term, span: term.span };
+  }
+  if (["STRING", "INTEGER", "TRUE", "FALSE"].includes(token.kind)) {
+    const term = parseTerm(cursor) as ConstantNode;
+    return { kind: "literal", term, span: term.span };
+  }
+  const reserved = reservedIdentityTypeMessage(token.text);
+  if (reserved && !primitiveQualifierType(token.text))
+    throw new ParseError(reserved, token.span.start);
+  cursor.advance();
+  if (token.kind === "TYPE_NAME") return { kind: "identity", name: token.text, span: token.span };
+  if (token.kind === "STAR" || token.kind === "UNDERSCORE")
+    return { kind: "any", span: token.span };
+  if (token.kind === "IDENT") {
+    if (cursor.peek().kind === "COLON") {
+      cursor.advance();
+      const constraint = parseFactDeclarationArgument(cursor);
+      if (constraint.kind === "literal" || constraint.variableName !== undefined)
+        throw new ParseError(
+          "Expected a type constraint or wildcard after declaration label",
+          constraint.span.start,
+        );
+      return {
+        ...constraint,
+        variableName: token.text,
+        span: { start: token.span.start, end: constraint.span.end },
+      };
+    }
+    if (["int", "string", "boolean", "primitive"].includes(token.text))
+      return { kind: token.text as "int" | "string" | "boolean" | "primitive", span: token.span };
+    return { kind: "any", variableName: token.text, span: token.span };
+  }
+  throw new ParseError(
+    "Expected a declaration value, type, variable, or wildcard",
+    token.span.start,
+  );
+}
+
+/**
+ * Parse a test using the ordinary scope grammar without permitting nested tests.
+ * @param cursor Source tokens positioned at the test keyword.
+ * @returns A named local scope whose span includes the enclosing test block.
+ */
+function parseTestBlock(cursor: Cursor): TestBlockNode {
+  const start = cursor.advance().span.start;
+  const name = parseStringConstant(cursor).value;
+  cursor.expect("LBRACE");
+  const scope = parseScope(cursor, "test");
+  if (cursor.peek().kind === "EOF")
+    throw new ParseError("Unterminated test block", cursor.peek().span.start);
+  const end = cursor.expect("RBRACE").span.end;
+  return { kind: "test-block", name, scope, span: { start, end } };
+}
+
+/**
+ * Parse one declarative clause from source text.
+ *
+ * Grammar:
+ *   Clause       ← (Label ':')? Predicate ('if' Body)? ';'?
+ *   Label        ← ident-or-label-name
+ *   Body         ← OrExpr
+ *   OrExpr       ← AndExpr ('or' AndExpr)*
+ *   AndExpr      ← NotExpr ('and' NotExpr)*
+ *   NotExpr      ← 'not' NotExpr | Atom
+ *   Atom         ← '(' Body ')' | Predicate | Comparison
+ *   Comparison   ← Term CompOp Term
+ *   CompOp       ← '=' | '!=' | '<' | '<=' | '>' | '>='
+ *   Predicate    ← IDENT '(' ArgList? ')'
+ *   ArgList      ← PredicateArg (',' PredicateArg)*
+ *   PredicateArg ← QualifiedVariable | Term
+ *   QualifiedVariable ← IDENT ':' (TYPE_NAME | 'int' | 'string' | 'boolean')
+ *   Term         ← Identity | Variable | Constant
+ */
+/** Parse one query predicate, retaining variable names and qualifiers. */
+export function parseQuery(source: string): Query {
+  const cursor = new Cursor(lex(source), source, true);
+  const head = parsePredicate(cursor);
+  if (cursor.peek().kind === "SEMICOLON") cursor.advance();
+  cursor.expectEOF();
+  const query = compile({
+    kind: "clause",
+    head,
+    label: undefined,
+    body: undefined,
+    span: head.span,
+  }).head;
+  if (query.terms.length < 1 || query.terms.length > 3)
+    throw new ParseError("Queries require one to three terms", head.span.start);
+  if (query.terms.some((term) => term.kind === "runtime"))
+    throw new ParseError("Runtime constants belong in program rules", head.span.start);
+  return query;
+}
+
+export function parse(source: string): ParseResult {
+  const tokens = lex(source);
+  const cursor = new Cursor(tokens, source);
+  try {
+    const clause = parseClause(cursor);
+    cursor.expectEOF();
+    return { ok: true, clause };
+  } catch (e) {
+    if (e instanceof ParseError) return { ok: false, error: e };
+    throw e;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Clause
+// ---------------------------------------------------------------------------
+
+function parseClause(cursor: Cursor): ClauseNode {
+  const start = cursor.peek().span.start;
+
+  // Detect a label: IDENT/label-name followed by COLON then IDENT (predicate head).
+  // We look two tokens ahead: if token[0] looks like a label name and token[1] is COLON,
+  // consume them as the label before parsing the head.
+  let label: string | undefined;
+  if (isLabelStart(cursor, 0) && cursor.peekAt(1)?.kind === "COLON") {
+    label = cursor.advance().text;
+    cursor.expect("COLON");
+  }
+
+  const head = parsePredicate(cursor);
+
+  let body: BodyNode | undefined;
+  if (cursor.peek().kind === "IF") {
+    cursor.advance(); // consume 'if'
+    body = parseBody(cursor);
+  }
+
+  // Optional semicolon — consumed here so both parse() and parseProgram() benefit.
+  if (cursor.peek().kind === "SEMICOLON") cursor.advance();
+
+  const end = body ? body.span.end : head.span.end;
+  return { kind: "clause", label, head, body, span: { start, end } };
+}
+
+/**
+ * A label is syntactically identical to an IDENT — labels, predicate names,
+ * and variable names all share the same identifier character set. The parser
+ * distinguishes them by position: an IDENT followed by COLON before the
+ * clause head is a label.
+ */
+function isLabelStart(cursor: Cursor, offset: number): boolean {
+  const kind = cursor.peekAt(offset)?.kind;
+  return kind === "IDENT";
+}
+
+// ---------------------------------------------------------------------------
+// Body (boolean expression)
+// ---------------------------------------------------------------------------
+
+/**
+ * Parse a rule body: the full boolean expression that follows `if`.
+ * Entry point for the precedence hierarchy: or → and → not → atom.
+ */
+function parseBody(cursor: Cursor): BodyNode {
+  return parseOrExpr(cursor);
+}
+
+/**
+ * Parse an or-expression: one or more and-expressions joined by `or`.
+ * Returns the single operand directly if there is no `or` — avoids
+ * wrapping a plain predicate or not-expression in a one-element OrNode.
+ */
+function parseOrExpr(cursor: Cursor): BodyNode {
+  const first = parseAndExpr(cursor);
+  if (cursor.peek().kind !== "OR") return first;
+
+  const operands: BodyNode[] = [first];
+  while (cursor.peek().kind === "OR") {
+    cursor.advance(); // consume 'or'
+    operands.push(parseAndExpr(cursor));
+  }
+  return {
+    kind: "or",
+    operands,
+    span: { start: first.span.start, end: operands[operands.length - 1].span.end },
+  };
+}
+
+/**
+ * Parse an and-expression: one or more not-expressions joined by `and`.
+ * Returns the single operand directly if there is no `and`.
+ */
+function parseAndExpr(cursor: Cursor): BodyNode {
+  const first = parseNotExpr(cursor);
+  if (cursor.peek().kind !== "AND") return first;
+
+  const operands: BodyNode[] = [first];
+  while (cursor.peek().kind === "AND") {
+    cursor.advance(); // consume 'and'
+    operands.push(parseNotExpr(cursor));
+  }
+  return {
+    kind: "and",
+    operands,
+    span: { start: first.span.start, end: operands[operands.length - 1].span.end },
+  };
+}
+
+/**
+ * Parse a not-expression: an optional `not` prefix followed by another
+ * not-expression (right-recursive, so `not not p(x)` is valid), or an atom.
+ */
+function parseNotExpr(cursor: Cursor): BodyNode {
+  if (cursor.peek().kind !== "NOT") return parseAtom(cursor);
+
+  const notToken = cursor.advance(); // consume 'not'
+  const operand = parseNotExpr(cursor);
+  return {
+    kind: "not",
+    operand,
+    span: { start: notToken.span.start, end: operand.span.end },
+  } satisfies NotNode;
+}
+
+/**
+ * Parse an atom: a parenthesised sub-expression, a predicate call, or an
+ * infix comparison.
+ *
+ * Dispatch order:
+ * 1. LPAREN — consume it, recurse into parseBody, then expect RPAREN.
+ *    Parentheses are transparent: no AST node is added; they purely control
+ *    grouping and operator precedence.
+ * 2. IDENT followed by LPAREN — a predicate call `name(...)`.
+ * 3. Anything else — start of a comparison expression.
+ */
+function parseAtom(cursor: Cursor): BodyNode {
+  if (cursor.peek().kind === "LPAREN") {
+    cursor.advance(); // consume '('
+    const inner = parseBody(cursor);
+    cursor.expect("RPAREN");
+    return inner;
+  }
+  if (cursor.peek().kind === "IDENT" && cursor.peekAt(1)?.kind === "LPAREN") {
+    return parsePredicate(cursor, true);
+  }
+  return parseComparison(cursor);
+}
+
+/**
+ * Parse an infix comparison: Term CompOp Term.
+ * The left-hand term may be any term kind (variable, constant, identity).
+ * Qualified variables are not valid in comparison position — qualifiers are
+ * predicate-argument syntax only, so identity syntax (TypeName:value) serves
+ * as the typed-entity literal on either side of a comparison.
+ */
+function parseComparison(cursor: Cursor): ComparisonNode {
+  const left = parseTerm(cursor, true);
+  const opToken = cursor.peek();
+  const operator = COMPARISON_OPERATORS[opToken.kind];
+  if (!operator) {
+    const hint = left.kind === "variable" ? `; for a predicate call write '${left.name}(...)'` : "";
+    throw new ParseError(
+      `Expected a comparison operator (=, !=, <, <=, >, >=) after this term${hint}, got '${opToken.text || "end of input"}'`,
+      opToken.span.start,
+    );
+  }
+  cursor.advance(); // consume the operator
+  const right = parseTerm(cursor, true);
+  return {
+    kind: "comparison",
+    operator,
+    left,
+    right,
+    span: { start: left.span.start, end: right.span.end },
+  } satisfies ComparisonNode;
+}
+
+/** Maps token kinds to their ComparisonOperator names. */
+const COMPARISON_OPERATORS: Partial<Record<Token["kind"], ComparisonOperator>> = {
+  EQ: "eq",
+  NEQ: "neq",
+  LT: "lt",
+  LTE: "lte",
+  GT: "gt",
+  GTE: "gte",
+};
+
+// ---------------------------------------------------------------------------
+// Predicate
+// ---------------------------------------------------------------------------
+
+function parsePredicate(cursor: Cursor, allowProperty = false): PredicateNode {
+  const nameToken = cursor.expect("IDENT");
+  cursor.expect("LPAREN");
+
+  const args: TermNode[] = [];
+  if (cursor.peek().kind !== "RPAREN") {
+    args.push(parsePredicateArg(cursor, allowProperty));
+    while (cursor.peek().kind === "COMMA") {
+      cursor.advance(); // consume ','
+      args.push(parsePredicateArg(cursor, allowProperty));
+    }
+  }
+
+  const rParen = cursor.expect("RPAREN");
+  const span: Span = { start: nameToken.span.start, end: rParen.span.end };
+  return { kind: "predicate", name: nameToken.text, args, span };
+}
+
+/**
+ * Parse a predicate argument: any term, plus variables qualified by identity or primitive types.
+ * Qualified variables are only valid in predicate argument position — not in
+ * comparisons or other term contexts where any value may appear.
+ */
+function parsePredicateArg(cursor: Cursor, allowProperty = false): TermNode {
+  let term: TermNode;
+  if (cursor.queryMode && cursor.peek().kind === "QUESTION") {
+    cursor.advance();
+    if (cursor.programQuery && cursor.peek().kind !== "IDENT")
+      throw new ParseError(
+        "Demand markers require a named variable, not an anonymous position",
+        cursor.peek().span.start,
+      );
+    term = parseVariable(cursor);
+    if (cursor.programQuery) cursor.projection.push(term.name);
+  } else if (cursor.queryMode && ["STAR", "UNDERSCORE"].includes(cursor.peek().kind)) {
+    const token = cursor.advance();
+    cursor.usedAnonymous = true;
+    // Leading underscores cannot name source variables, so generated names cannot alias user bindings.
+    term = {
+      kind: "variable",
+      name: `${cursor.programQuery ? "__program_anonymous" : "_anonymous"}${cursor.anonymous++}`,
+      span: token.span,
+    };
+  } else term = parseTerm(cursor, allowProperty);
+
+  // A colon after a variable introduces an identity or primitive qualifier.
+  if (term.kind === "variable" && cursor.peek().kind === "COLON") {
+    const nextNext = cursor.peekAt(1);
+    if (cursor.queryMode && nextNext?.kind === "STAR") {
+      cursor.advance();
+      cursor.advance();
+      return term;
+    }
+    const primitive = nextNext && primitiveQualifierType(nextNext.text);
+    const reserved = nextNext && reservedIdentityTypeMessage(nextNext.text);
+    if (reserved && !primitive) throw new ParseError(reserved, nextNext!.span.start);
+    if (nextNext?.kind !== "TYPE_NAME" && !(nextNext?.kind === "IDENT" && primitive)) {
+      throw new ParseError(
+        `Expected an identity type (CamelCase), int, string, or boolean after '${term.name}:', got '${nextNext?.text ?? "end of input"}'`,
+        nextNext?.span.start ?? cursor.peek().span.start,
+      );
+    }
+    cursor.advance(); // consume ':'
+    const typeToken = cursor.advance();
+    return {
+      kind: "qualified-variable",
+      variable: term,
+      qualifier: typeToken.text,
+      span: { start: term.span.start, end: typeToken.span.end },
+    } satisfies QualifiedVariableNode;
+  }
+
+  return term;
+}
+
+// ---------------------------------------------------------------------------
+// Terms
+// ---------------------------------------------------------------------------
+
+function parseTerm(cursor: Cursor, allowProperty = false): TermNode {
+  const tok = cursor.peek();
+
+  switch (tok.kind) {
+    case "RUNTIME":
+      cursor.advance();
+      return { kind: "runtime", name: tok.text.slice(1), span: tok.span };
+    case "STRING":
+      return parseStringConstant(cursor);
+    case "INTEGER":
+      return parseIntegerConstant(cursor);
+    case "TRUE":
+      return parseBooleanConstant(cursor, true);
+    case "FALSE":
+      return parseBooleanConstant(cursor, false);
+    case "TYPE_NAME":
+      return parseIdentity(cursor);
+    case "IDENT": {
+      const receiver = parseVariable(cursor);
+      if (!allowProperty || cursor.peek().kind !== "DOT") return receiver;
+      cursor.advance();
+      const property = cursor.expect("IDENT");
+      return {
+        kind: "property-access",
+        receiver,
+        property: property.text,
+        span: { start: receiver.span.start, end: property.span.end },
+      };
+    }
+    default:
+      throw new ParseError(
+        `Expected a term (value, identity, or variable), got '${tok.text}'`,
+        tok.span.start,
+      );
+  }
+}
+
+function parseStringConstant(cursor: Cursor): Extract<ConstantNode, { kind: "string" }> {
+  const tok = cursor.expect("STRING");
+  // Strip surrounding quotes and unescape \" and \\
+  const raw = tok.text.slice(1, -1);
+  const value = raw.replace(/\\(["\\])/g, "$1");
+  return { kind: "string", value, span: tok.span };
+}
+
+function parseIntegerConstant(cursor: Cursor): ConstantNode {
+  const tok = cursor.expect("INTEGER");
+  try {
+    return { kind: "integer", value: parseInt64(tok.text), span: tok.span };
+  } catch (error) {
+    throw new ParseError(
+      error instanceof Error ? error.message : "Invalid integer",
+      tok.span.start,
+    );
+  }
+}
+
+function parseBooleanConstant(cursor: Cursor, value: boolean): ConstantNode {
+  const tok = cursor.advance();
+  return { kind: "boolean", value, span: tok.span };
+}
+
+/**
+ * Parse an identity: TypeName ':' (STRING | IDENT | INTEGER | TRUE | FALSE).
+ * The value is always stored as a string regardless of the token kind.
+ */
+function parseIdentity(cursor: Cursor): IdentityNode {
+  const typeToken = cursor.expect("TYPE_NAME");
+  const reserved = reservedIdentityTypeMessage(typeToken.text);
+  if (reserved)
+    throw new ParseError(
+      `Type name "${typeToken.text}" is reserved and cannot be an identity type. Use a string, integer, or boolean literal for a primitive value.`,
+      typeToken.span.start,
+    );
+  cursor.expect("COLON");
+
+  const valTok = cursor.peek();
+  let value: string;
+
+  if (valTok.kind === "STRING") {
+    cursor.advance();
+    // Strip quotes and unescape, then store as string
+    const raw = valTok.text.slice(1, -1);
+    value = raw.replace(/\\(["\\])/g, "$1");
+  } else if (
+    valTok.kind === "IDENT" ||
+    valTok.kind === "INTEGER" ||
+    valTok.kind === "TRUE" ||
+    valTok.kind === "FALSE" ||
+    valTok.kind === "TYPE_NAME"
+  ) {
+    cursor.advance();
+    value = valTok.text; // always a string
+  } else {
+    throw new ParseError(
+      `Expected identity value after '${typeToken.text}:', got '${valTok.text}'`,
+      valTok.span.start,
+    );
+  }
+
+  const span: Span = { start: typeToken.span.start, end: valTok.span.end };
+  return { kind: "identity", typeName: typeToken.text, id: value, span };
+}
+
+/**
+ * Parse a plain variable: a lowercase identifier.
+ * Identity and primitive qualifier syntax is handled by parsePredicateArg,
+ * since qualifiers are only valid in predicate argument position.
+ */
+function parseVariable(cursor: Cursor): VariableNode {
+  const nameToken = cursor.expect("IDENT");
+  return { kind: "variable", name: nameToken.text, span: nameToken.span };
+}
+
+// ---------------------------------------------------------------------------
+// Cursor
+// ---------------------------------------------------------------------------
+
+/**
+ * A simple lookahead cursor over a token array. Maintains the current
+ * position and provides expect/peek helpers for recursive descent.
+ */
+class Cursor {
+  private pos = 0;
+  anonymous = 0;
+  programQuery = false;
+  projection: string[] = [];
+  usedAnonymous = false;
+
+  constructor(
+    private readonly tokens: Token[],
+    private readonly source: string,
+    public queryMode = false,
+  ) {}
+
+  peek(): Token {
+    return this.tokens[this.pos] ?? this.eofToken();
+  }
+
+  peekAt(offset: number): Token | undefined {
+    return this.tokens[this.pos + offset];
+  }
+
+  advance(): Token {
+    const tok = this.tokens[this.pos];
+    if (tok && tok.kind !== "EOF") this.pos++;
+    return tok ?? this.eofToken();
+  }
+
+  expect(kind: Token["kind"]): Token {
+    const tok = this.peek();
+    if (tok.kind !== kind) {
+      throw new ParseError(
+        `Expected ${kind}, got '${tok.text || "end of input"}' (${tok.kind})`,
+        tok.span.start,
+      );
+    }
+    return this.advance();
+  }
+
+  expectEOF(): void {
+    const tok = this.peek();
+    if (tok.kind !== "EOF") {
+      throw new ParseError(`Unexpected token '${tok.text}' after clause`, tok.span.start);
+    }
+  }
+
+  private eofToken(): Token {
+    const last = this.tokens[this.tokens.length - 1];
+    const pos = last?.span.end ?? 0;
+    return { kind: "EOF", text: "", span: { start: pos, end: pos } };
+  }
+}

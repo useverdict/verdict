@@ -1,0 +1,8 @@
+// Comparison-only locals in negation have no binding source.
+// @verdict:validate negation=unrestricted
+
+has_role(User:alice, "viewer", Document:readme);
+declare special(Document, string);
+allow(user, "view", resource) if has_role(user, "viewer", resource) and not (category > 1);
+//^ error: Unsafe variable 'category': not bound inside its negated condition
+//^ warning: Variable 'category' appears only once in this rule

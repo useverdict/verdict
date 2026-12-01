@@ -1,0 +1,72 @@
+==================
+Program queries
+==================
+role(User:alice);
+all: role(person)?;
+role(?person: User)?;
+triple(_, ?value, true)?;
+---
+(program
+  (clause (predicate (pred_name) (arg_list (identity (type_name) (ident_value)))))
+  (query_statement (label) (predicate (pred_name) (arg_list (variable (var_name)))))
+  (query_statement (predicate (pred_name) (arg_list (demand_variable (variable (var_name) (type_name))))))
+  (query_statement (predicate (pred_name) (arg_list (anonymous_variable) (demand_variable (variable (var_name))) (boolean)))))
+
+==================
+Wildcard program queries
+==================
+p(*)?;
+p(x:*)?;
+p(?x:*)?;
+---
+(program
+  (query_statement (predicate (pred_name) (arg_list (anonymous_variable))))
+  (query_statement (predicate (pred_name) (arg_list (variable (var_name) (type_name)))))
+  (query_statement (predicate (pred_name) (arg_list (demand_variable (variable (var_name) (type_name)))))))
+
+==================
+Assertions and regular local clauses
+==================
+assert not p(?x)? contains { p(1), };
+test "local" { declare p(int); p(1); q(x) if p(x); q(x)?; assert q(x) equals {}; }
+---
+(program
+  (assertion_statement (predicate (pred_name) (arg_list (demand_variable (variable (var_name))))) (set_comparison) (predicate_set (predicate (pred_name) (arg_list (integer)))))
+  (test_block (string)
+    (fact_declaration (pred_name) (declaration_types (declaration_type (variable (var_name)))))
+    (clause (predicate (pred_name) (arg_list (integer))))
+    (clause (predicate (pred_name) (arg_list (variable (var_name)))) (body (predicate (pred_name) (arg_list (variable (var_name))))))
+    (query_statement (predicate (pred_name) (arg_list (variable (var_name)))))
+    (assertion_statement (predicate (pred_name) (arg_list (variable (var_name)))) (set_comparison) (predicate_set))))
+
+==================
+Fact transitions in root and test scopes
+==================
+commit(1); delete(2);
+commit { p(1); delete p(2); };
+delete p(1);
+test "local" { commit {} delete p(_); }
+---
+(program
+  (clause (predicate (pred_name) (arg_list (integer))))
+  (clause (predicate (pred_name) (arg_list (integer))))
+  (commit_block
+    (insert_statement (predicate (pred_name) (arg_list (integer))))
+    (delete_statement (predicate (pred_name) (arg_list (integer)))))
+  (delete_statement (predicate (pred_name) (arg_list (integer))))
+  (test_block (string) (commit_block)
+    (delete_statement (predicate (pred_name) (arg_list (anonymous_variable))))))
+
+==================
+Read-only query scopes with contextual labels
+==================
+query: query(1);
+snapshot: query { local(2); selected: local(?x)?; };
+test "local" { query {} }
+---
+(program
+  (clause (label) (predicate (pred_name) (arg_list (integer))))
+  (query_block (label)
+    (clause (predicate (pred_name) (arg_list (integer))))
+    (query_statement (label) (predicate (pred_name) (arg_list (demand_variable (variable (var_name)))))))
+  (test_block (string) (query_block)))

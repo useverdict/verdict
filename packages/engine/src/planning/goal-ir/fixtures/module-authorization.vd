@@ -1,0 +1,74 @@
+// Base facts mapped to SQLite tables:
+// - `org_memberships` (user_id, role, org_id)
+declare has_role(user: User, role: string, organization: Organization);
+
+// - `api_keys` (id, org_id; non-null for organization-scoped keys)
+declare api_key_org(key: ApiKey, organization: Organization);
+
+// - `modules` (id, scope_id)
+declare module_scope(module: Module, scope: Scope);
+
+// - `modules` (id, visibility: 0 = unspecified, 1 = public, 2 = private)
+declare module_visibility(module: Module, visibility: int);
+
+// - `scopes` (id, org_id)
+declare scope_org(scope: Scope, organization: Organization);
+
+allow(actor, action, resource) if
+  has_permission(actor, action, resource);
+
+is_public_visibility(module: Module) if
+  module_visibility(module, 1);
+
+is_publicly_readable(module: Module) if
+  is_public_visibility(module);
+
+has_relation(scope: Scope, "owner", org: Organization) if
+  scope_org(scope, org);
+
+has_relation(module: Module, "owner", org: Organization) if
+  module_scope(module, scope) and
+  has_relation(scope, "owner", org);
+
+has_role(actor, "admin", org: Organization) if
+  has_role(actor, "owner", org);
+
+has_role(actor, "member", org: Organization) if
+  has_role(actor, "admin", org);
+
+has_role(actor, "admin", org: Organization) if
+  has_role(actor, "org:admin", org);
+
+has_role(actor, "member", org: Organization) if
+  has_role(actor, "org:member", org);
+
+has_role(key: ApiKey, "admin", org: Organization) if
+  api_key_org(key, org);
+
+has_permission(actor, "pull", module: Module) if
+  is_publicly_readable(module);
+
+has_permission(actor, "pull", module: Module) if
+  has_relation(module, "owner", org) and
+  has_role(actor, "member", org);
+
+has_permission(actor, "read_private", module: Module) if
+  has_relation(module, "owner", org) and
+  has_role(actor, "member", org);
+
+has_permission(actor, "push", module: Module) if
+  has_relation(module, "owner", org) and
+  has_role(actor, "member", org);
+
+has_permission(actor, "admin", module: Module) if
+  has_relation(module, "owner", org) and
+  has_role(actor, "admin", org);
+
+has_permission(actor, "create_module", scope: Scope) if
+  has_relation(scope, "owner", org) and
+  has_role(actor, "member", org);
+
+has_permission(actor, "list_modules", scope: Scope) if
+  has_relation(scope, "owner", org) and
+  has_role(actor, "member", org);
+

@@ -1,0 +1,269 @@
+================================================================================
+Labeled clause
+================================================================================
+
+viewer_access: allow(x) if has_role(x)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (label)
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))
+
+================================================================================
+Semicolon-terminated clause
+================================================================================
+
+allow(x);
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))))
+
+================================================================================
+Two clauses without semicolons
+================================================================================
+
+allow(user, "view") if viewer(user)
+allow(user, "edit") if editor(user)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))))))
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))
+
+================================================================================
+Two clauses with semicolons
+================================================================================
+
+allow(user, "view") if viewer(user);
+allow(user, "edit") if editor(user);
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))))))
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))
+
+================================================================================
+Comment between clauses
+================================================================================
+
+// viewers can view
+allow(user, "view") if viewer(user)
+// editors can edit
+allow(user, "edit") if editor(user)
+
+--------------------------------------------------------------------------------
+
+(program
+  (comment)
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))))))
+  (comment)
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))
+
+================================================================================
+Inline comment after clause
+================================================================================
+
+allow(x) if admin(x) // admins can do anything
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))))))
+  (comment))
+
+================================================================================
+Empty program
+================================================================================
+
+
+--------------------------------------------------------------------------------
+
+(program)
+
+================================================================================
+Comment-only program
+================================================================================
+
+// this is a comment
+
+--------------------------------------------------------------------------------
+
+(program
+  (comment))
+
+================================================================================
+Labeled rule with body and semicolon
+================================================================================
+
+admin_override: allow(user, action, resource) if is_admin(user);
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (label)
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (variable
+          (var_name))
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))
+
+================================================================================
+Three clauses mixed style
+================================================================================
+
+admin(User:alice)
+viewer_read: allow(user, "view") if viewer(user);
+allow(user, "edit") if editor(user)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (identity
+          (type_name)
+          (ident_value)))))
+  (clause
+    (label)
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))))))
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (string)))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)))))))

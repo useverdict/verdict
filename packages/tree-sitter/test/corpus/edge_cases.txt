@@ -1,0 +1,181 @@
+================================================================================
+Multiple comparisons in one body
+================================================================================
+
+allow(x) if score(x, s) and s >= 50 and s <= 100
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (integer))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (integer))))))
+
+================================================================================
+Deeply nested parentheses
+================================================================================
+
+allow(x) if (a(x) or (b(x) and c(x)))
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (or_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))))
+        (and_expr
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name))))
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name)))))))))
+
+================================================================================
+Comparison between two variables
+================================================================================
+
+check(x, y) if value(x, a) and value(y, b) and a = b
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (comparison
+          (variable
+            (var_name))
+          (comp_op)
+          (variable
+            (var_name)))))))
+
+================================================================================
+Not with comparison
+================================================================================
+
+deny(x) if score(x, s) and not s >= 50
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (and_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name))))
+        (not_expr
+          (comparison
+            (variable
+              (var_name))
+            (comp_op)
+            (integer)))))))
+
+================================================================================
+Rule with many arguments
+================================================================================
+
+relate(User:alice, "member", Team:engineering, "active", 42)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (identity
+          (type_name)
+          (ident_value))
+        (string)
+        (identity
+          (type_name)
+          (ident_value))
+        (string)
+        (integer)))))
+
+================================================================================
+Empty predicate in body
+================================================================================
+
+allow(x) if active()
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)))))

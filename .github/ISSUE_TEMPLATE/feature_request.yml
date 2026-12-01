@@ -1,0 +1,19 @@
+name: Feature request
+description: Request a language feature, database adapter, or CLI improvement
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What authorization rule, SQL backend integration, or CLI workflow is missing?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the expected API or CLI contract.
+    validations:
+      required: true

@@ -1,0 +1,243 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Ajv } from "ajv";
+import command, { testDefinition } from "./test.js";
+
+afterEach(() => {
+  process.exitCode = 0;
+  vi.restoreAllMocks();
+});
+
+describe("verdict test", () => {
+  it("runs the document-sharing policy tests against their local facts", async () => {
+    const file = fileURLToPath(
+      new URL("../../../../examples/document-sharing/policy.vd", import.meta.url),
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    await command.run!({ args: { file, json: true } } as never);
+    expect(process.exitCode).toBe(0);
+    const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(report).toMatchObject({
+      passed: true,
+      tests: [{ name: "membership and direct sharing", passed: true }],
+    });
+    expect(report.tests[0].assertions).toHaveLength(4);
+  });
+
+  it("reports runtime-owned open set tests with lossless JSON values", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-runtime-test-"));
+    const file = join(dir, "program.vd");
+    writeFileSync(
+      file,
+      `
+      seed(9223372036854775807);
+      assert not seed(value);
+      test "open set" {
+        value(item) if seed(item);
+        assert value(item) equals { value(9223372036854775807) };
+      }
+    `,
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file, json: true } } as never);
+      expect(process.exitCode).toBe(0);
+      const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(report).toMatchObject({
+        file,
+        passed: true,
+        tests: [
+          {
+            name: "open set",
+            passed: true,
+            assertions: [
+              {
+                comparison: "equals",
+                actual: [
+                  { predicate: "value", terms: [{ type: "int64", value: "9223372036854775807" }] },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+      if (testDefinition.result.kind !== "json-schema") throw new Error("Expected JSON schema");
+      expect(new Ajv({ strict: true }).compile(testDefinition.result.schema)(report)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports isolated test fact transitions through the runtime", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-fact-transitions-"));
+    const file = join(dir, "program.vd");
+    writeFileSync(
+      file,
+      `
+      public(Document:report);
+      readable(document) if public(document);
+      delete public(Document:report);
+
+      test "replace and revoke" {
+        assert readable(document) equals { readable(Document:report) };
+        commit {
+          delete public(Document:report);
+          public(Document:other);
+        }
+        assert readable(document) equals { readable(Document:other) };
+        delete public(Document:other);
+        assert not readable(document);
+      }
+
+      test "independent baseline" {
+        assert readable(document) equals { readable(Document:report) };
+      }
+    `,
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file, json: true } } as never);
+      expect(process.exitCode).toBe(0);
+      const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(report).toMatchObject({
+        passed: true,
+        diagnostics: [],
+        tests: [
+          {
+            name: "replace and revoke",
+            passed: true,
+            diagnostics: [],
+            assertions: [
+              { actual: [{ predicate: "readable", terms: [{ type: "Document", id: "report" }] }] },
+              { actual: [{ predicate: "readable", terms: [{ type: "Document", id: "other" }] }] },
+              { actual: [] },
+            ],
+          },
+          {
+            name: "independent baseline",
+            passed: true,
+            diagnostics: [],
+            assertions: [
+              { actual: [{ predicate: "readable", terms: [{ type: "Document", id: "report" }] }] },
+            ],
+          },
+        ],
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports query-block paths and requires labels in the JSON contract", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-query-scopes-"));
+    const file = join(dir, "program.vd");
+    writeFileSync(
+      file,
+      `
+      seed(User:alice, 9223372036854775807);
+      query { assert not seed(User:alice, 9223372036854775807); }
+      test "context" {
+        snapshot: query {
+          local(user, amount) if seed(user, amount);
+          selected: local(?user, ?amount)?;
+          assert local(User:alice, 9223372036854775807);
+        }
+        seed(?user, amount)?;
+      }
+    `,
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file, json: true } } as never);
+      expect(process.exitCode).toBe(0);
+      const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(report.tests[0].results).toEqual([
+        {
+          label: "snapshot.selected",
+          bindings: [
+            {
+              user: { type: "User", id: "alice" },
+              amount: { type: "int64", value: "9223372036854775807" },
+            },
+          ],
+        },
+        { label: "1", bindings: [{ user: { type: "User", id: "alice" } }] },
+      ]);
+      if (testDefinition.result.kind !== "json-schema") throw new Error("Expected JSON schema");
+      const validate = new Ajv({ strict: true }).compile(testDefinition.result.schema);
+      expect(validate(report)).toBe(true);
+      delete report.tests[0].results[0].label;
+      expect(validate(report)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prints named failures with source locations and exits nonzero", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-inline-test-"));
+    const file = join(dir, "policy.vd");
+    writeFileSync(
+      file,
+      'declare role(User); allow(actor) if role(actor);\ntest "missing role" {\n  assert allow(User:alice);\n}\n',
+    );
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file } } as never);
+      expect(process.exitCode).toBe(1);
+      expect(error.mock.calls[0]?.[0]).toContain(`${file}:2:1`);
+      expect(error.mock.calls.flat().join("\n")).toContain(`${file}:3:`);
+      expect(error.mock.calls.flat().join("\n")).toContain("missing role");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("prints a source location for a passing named test", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-inline-test-"));
+    const file = join(dir, "policy.vd");
+    writeFileSync(file, 'test "nothing allowed" {\n  assert not allow(User:alice);\n}\n');
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file } } as never);
+      expect(process.exitCode).toBe(0);
+      expect(log.mock.calls[0]?.[0]).toContain(`${file}:1:1`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports the term location for an out-of-range fixture integer", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-inline-test-"));
+    const file = join(dir, "policy.vd");
+    writeFileSync(file, 'test "large" {\n  role(9223372036854775808);\n}\n');
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file } } as never);
+      expect(process.exitCode).toBe(1);
+      expect(error.mock.calls[0]?.[0]).toContain(`${file}:2:8`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports locations in files with carriage-return line endings", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-inline-test-"));
+    const file = join(dir, "policy.vd");
+    writeFileSync(
+      file,
+      'declare admin(User); role(actor) if admin(actor);\rtest "cr" {\r  assert role(User:alice);\r}\r',
+    );
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file } } as never);
+      expect(process.exitCode).toBe(1);
+      expect(error.mock.calls[0]?.[0]).toContain(`${file}:2:1`);
+      expect(error.mock.calls[1]?.[0]).toContain(`${file}:3:3`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

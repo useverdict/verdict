@@ -1,0 +1,5 @@
+// Reusing a name across arities is legal but can indicate a missing argument.
+
+has_role(User:alice, "admin");
+has_role(User:bob);
+//^ warning: Predicate 'has_role' is used with both 2 and 1 arguments; these are separate predicates

@@ -1,0 +1,8 @@
+// Comparisons that are always false make the rule unreachable.
+
+has_role(User:alice, "viewer");
+allow(user, "view") if has_role(user, "viewer") and "admin" = "viewer";
+//^ warning: Contradictory comparison: different constants compared with '='
+
+allow(user, "view") if has_role(user, "viewer") and user != user;
+//^ warning: Contradictory comparison: same variable compared with '!='
