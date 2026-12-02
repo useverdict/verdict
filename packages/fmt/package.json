@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/fmt",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Code formatter for Verdict policy files",
   "keywords": [
     "formatter",
