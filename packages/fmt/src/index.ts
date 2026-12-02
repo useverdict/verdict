@@ -1,5 +1,5 @@
 import { Parser, Language } from "web-tree-sitter";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { formatTree } from "./formatter.js";
@@ -22,12 +22,15 @@ function getParser(): Promise<Parser> {
 }
 
 async function initParser(): Promise<Parser> {
-  await Parser.init();
+  const bundledRuntimePath = fileURLToPath(new URL("./tree-sitter.wasm", import.meta.url));
+  await Parser.init(
+    existsSync(bundledRuntimePath) ? { wasmBinary: readFileSync(bundledRuntimePath) } : undefined,
+  );
   const bundledWasmPath = fileURLToPath(new URL("./tree-sitter-verdict.wasm", import.meta.url));
   const wasmPath = existsSync(bundledWasmPath)
     ? bundledWasmPath
     : require.resolve("@useverdict/tree-sitter/wasm");
-  const Verdict = await Language.load(wasmPath);
+  const Verdict = await Language.load(readFileSync(wasmPath));
   const parser = new Parser();
   parser.setLanguage(Verdict);
   return parser;

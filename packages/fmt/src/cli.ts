@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
 import { format } from "./index.js";
 
@@ -27,8 +28,8 @@ If no files are given, reads from stdin and writes to stdout.`);
 
 async function main() {
   if (positionals.length === 0) {
-    // stdin → stdout
-    const source = readFileSync("/dev/stdin", "utf-8");
+    // Read stdin asynchronously so pipes, subprocess socketpairs, and non-blocking fds all work.
+    const source = await text(process.stdin);
     const formatted = await format(source);
     process.stdout.write(formatted);
     return;

@@ -7,7 +7,7 @@
  */
 
 import { createRequire } from "node:module";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Parser as WebParser, Language } from "web-tree-sitter";
@@ -91,12 +91,8 @@ export function resolveDefaultParserPaths(): ParserPaths {
 }
 
 async function initParser(paths: ParserPaths): Promise<Parser> {
-  // locateFile tells the Emscripten module loader where to find tree-sitter.wasm.
-  // Without this, it looks relative to the JS file which breaks in bundled contexts.
-  await WebParser.init({
-    locateFile: () => paths.treeSitterWasm,
-  });
-  const Verdict = await Language.load(paths.languageWasm);
+  await WebParser.init({ wasmBinary: readFileSync(paths.treeSitterWasm) });
+  const Verdict = await Language.load(readFileSync(paths.languageWasm));
   const parser = new WebParser();
   parser.setLanguage(Verdict);
   return parser as unknown as Parser;

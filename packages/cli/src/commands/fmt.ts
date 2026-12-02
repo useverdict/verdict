@@ -1,5 +1,6 @@
 import { defineStreamDefinition } from "../command-definition.js";
 import { readFileSync, writeFileSync } from "node:fs";
+import { text } from "node:stream/consumers";
 import type { HumanRecord } from "../command-definition.js";
 export const fmtDefinition = defineStreamDefinition({
   path: ["fmt"],
@@ -58,8 +59,8 @@ export const fmtDefinition = defineStreamDefinition({
     const files = args._ ?? [];
 
     if (files.length === 0) {
-      // Read source from stdin.
-      const source = readFileSync("/dev/stdin", "utf-8");
+      // Read stdin asynchronously so pipes, subprocess socketpairs, and non-blocking fds all work.
+      const source = await text(process.stdin);
       const formatted = await format(source);
       records.push({ stream: "stdout", text: formatted, newline: false });
       return { records, exitCode: 0 };
