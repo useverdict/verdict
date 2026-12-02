@@ -1,0 +1,63 @@
+name: Standalone CLI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    name: Standalone CLI (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: macos-15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build workspace packages
+        run: pnpm build
+      - name: Build the standalone CLI
+        run: pnpm build:standalone
+      - name: Verify executable format and architecture
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = "$TARGET"
+          executable=$(file -b dist/verdict)
+          echo "$TARGET: $executable"
+          case "$TARGET:$executable" in
+            linux-x64:ELF*64-bit*x86-64* | linux-arm64:ELF*64-bit*aarch64* | \
+            darwin-arm64:Mach-O*64-bit*arm64*) ;;
+            *) exit 1 ;;
+          esac
+      - name: Smoke-test the standalone CLI
+        run: pnpm check:standalone
+      - name: Package release tarball
+        run: pnpm package:standalone dist/verdict "${{ matrix.target }}"

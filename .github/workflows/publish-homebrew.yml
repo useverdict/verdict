@@ -1,0 +1,168 @@
+name: Publish Homebrew formula
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published @useverdict/cli release tag (e.g. @useverdict/cli@0.1.1)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-homebrew
+  cancel-in-progress: false
+
+jobs:
+  update-formula:
+    name: Update useverdict/homebrew-tap
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (
+        !github.event.release.draft &&
+        !github.event.release.prerelease &&
+        startsWith(github.event.release.tag_name, '@useverdict/cli@')
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Mint GitHub App token for useverdict/homebrew-tap
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.HOMEBREW_TAP_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_TAP_APP_PRIVATE_KEY }}
+          owner: useverdict
+          repositories: homebrew-tap
+      - name: Check out useverdict/homebrew-tap
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: useverdict/homebrew-tap
+          token: ${{ steps.app-token.outputs.token }}
+          path: homebrew-tap
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: Render and commit Formula/verdict.rb
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.event.release.tag_name }}
+        run: |
+          node --input-type=module - <<'EOF'
+          import { execFileSync } from "node:child_process";
+          import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+          import { join } from "node:path";
+
+          const tag = process.env.RELEASE_TAG;
+          const prefix = "@useverdict/cli@";
+          if (!tag.startsWith(prefix)) {
+            throw new Error(`Expected a tag starting with ${prefix}, got ${tag}`);
+          }
+          const version = tag.slice(prefix.length);
+          if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
+            throw new Error(`Expected a stable semver version in ${tag}`);
+          }
+
+          const releaseDir = join(process.env.RUNNER_TEMP, "cli-release");
+          mkdirSync(releaseDir, { recursive: true });
+          execFileSync(
+            "gh",
+            [
+              "release",
+              "download",
+              tag,
+              "--repo",
+              process.env.RELEASE_REPO,
+              "--pattern",
+              "checksums.txt",
+              "--dir",
+              releaseDir,
+            ],
+            { stdio: "inherit" },
+          );
+
+          const checksums = new Map();
+          const raw = readFileSync(join(releaseDir, "checksums.txt"), "utf8");
+          for (const line of raw.split(/\r?\n/)) {
+            const match = /^([0-9a-f]{64})\s+\*?(.+)$/.exec(line.trim());
+            if (match) checksums.set(match[2], match[1]);
+          }
+
+          const shaFor = (target) => {
+            const fileName = `verdict-${version}-${target}.tar.gz`;
+            const sha = checksums.get(fileName);
+            if (!sha) {
+              throw new Error(`Missing SHA-256 entry for ${fileName} in checksums.txt`);
+            }
+            return sha;
+          };
+
+          const encodedTag = encodeURIComponent(tag);
+          const baseUrl = `https://github.com/${process.env.RELEASE_REPO}/releases/download/${encodedTag}`;
+
+          const formula = `class Verdict < Formula
+            desc "CLI for authoring, validating, formatting, and running Verdict"
+            homepage "https://useverdict.dev"
+            version "${version}"
+            license "Apache-2.0"
+
+            on_macos do
+              on_arm do
+                url "${baseUrl}/verdict-${version}-darwin-arm64.tar.gz"
+                sha256 "${shaFor("darwin-arm64")}"
+              end
+            end
+
+            on_linux do
+              on_arm do
+                url "${baseUrl}/verdict-${version}-linux-arm64.tar.gz"
+                sha256 "${shaFor("linux-arm64")}"
+              end
+              on_intel do
+                url "${baseUrl}/verdict-${version}-linux-x64.tar.gz"
+                sha256 "${shaFor("linux-x64")}"
+              end
+            end
+
+            def install
+              bin.install "verdict"
+            end
+
+            test do
+              assert_match "validate", shell_output("#{bin}/verdict commands --json")
+            end
+          end
+          `.replace(/^ {10}/gm, "");
+
+          const formulaDir = join("homebrew-tap", "Formula");
+          mkdirSync(formulaDir, { recursive: true });
+          const formulaPath = join(formulaDir, "verdict.rb");
+          writeFileSync(formulaPath, formula, "utf8");
+
+          const status = execFileSync("git", ["-C", "homebrew-tap", "status", "--porcelain"], {
+            encoding: "utf8",
+          }).trim();
+          if (!status) {
+            console.log(`Formula/verdict.rb is already up to date for ${version}.`);
+            process.exit(0);
+          }
+
+          execFileSync("git", ["-C", "homebrew-tap", "config", "user.name", "verdict-publisher[bot]"]);
+          execFileSync(
+            "git",
+            ["-C", "homebrew-tap", "config", "user.email", "verdict-publisher[bot]@users.noreply.github.com"],
+          );
+          execFileSync("git", ["-C", "homebrew-tap", "add", "Formula/verdict.rb"]);
+          execFileSync("git", ["-C", "homebrew-tap", "commit", "-m", `verdict ${version}`], {
+            stdio: "inherit",
+          });
+          execFileSync("git", ["-C", "homebrew-tap", "push", "origin", "HEAD:main"], {
+            stdio: "inherit",
+          });
+          EOF

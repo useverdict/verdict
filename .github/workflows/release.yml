@@ -38,8 +38,8 @@ jobs:
       phase: ${{ steps.plan.outputs.phase }}
       commit: ${{ steps.plan.outputs.commit }}
       targets: ${{ steps.plan.outputs.targets }}
-      release_tag: ${{ steps.plan.outputs.release_tag }}
-      release_title: ${{ steps.plan.outputs.release_title }}
+      has_cli: ${{ steps.plan.outputs.has_cli }}
+      cli_version: ${{ steps.plan.outputs.cli_version }}
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -188,6 +188,9 @@ jobs:
                   `${name}@${version} is not live on npm yet. Approve the staged package before finalizing.`,
                 );
               }
+              if (hasGhRelease(tag)) {
+                throw new Error(`GitHub Release ${tag} already exists.`);
+              }
             } else if (!existingTagSha) {
               execFileSync(
                 "gh",
@@ -199,42 +202,7 @@ jobs:
             targets.push({ dir, name, version, tag });
           }
 
-          let releaseTag = "";
-          let releaseTitle = "";
-          if (targets.length === 1) {
-            releaseTag = targets[0].tag;
-            releaseTitle = targets[0].tag;
-          } else if (targets.length > 1) {
-            const date = execFileSync("git", ["show", "-s", "--format=%cs", headSha], {
-              encoding: "utf8",
-            }).trim();
-            const shortSha = headSha.slice(0, 7);
-            releaseTag = `release-${date}-${shortSha}`;
-            const lead =
-              targets.find((t) => t.dir === "verdict") ??
-              targets.find((t) => t.dir === "cli") ??
-              targets[0];
-            releaseTitle = `${lead.tag} (+${targets.length - 1} packages)`;
-            if (phase === "finalize" && !getRemoteTagSha(releaseTag)) {
-              execFileSync(
-                "gh",
-                [
-                  "api",
-                  `repos/${repo}/git/refs`,
-                  "-f",
-                  `ref=refs/tags/${releaseTag}`,
-                  "-f",
-                  `sha=${headSha}`,
-                  "--silent",
-                ],
-                { stdio: "inherit" },
-              );
-            }
-          }
-
-          if (releaseTag && hasGhRelease(releaseTag)) {
-            throw new Error(`GitHub Release ${releaseTag} already exists.`);
-          }
+          const cliTarget = targets.find((t) => t.dir === "cli");
 
           if (targets.length === 0) {
             console.log("No package versions to release.");
@@ -246,8 +214,8 @@ jobs:
           appendFileSync(out, `phase=${targets.length ? phase : "none"}\n`);
           appendFileSync(out, `commit=${headSha}\n`);
           appendFileSync(out, `targets=${JSON.stringify(targets)}\n`);
-          appendFileSync(out, `release_tag=${releaseTag}\n`);
-          appendFileSync(out, `release_title=${releaseTitle}\n`);
+          appendFileSync(out, `has_cli=${cliTarget ? "true" : "false"}\n`);
+          appendFileSync(out, `cli_version=${cliTarget?.version ?? ""}\n`);
           EOF
 
   npm:
@@ -326,10 +294,72 @@ jobs:
           }
           EOF
 
-  draft-release:
-    name: Draft GitHub release
+  build-standalone:
     needs: validate
-    if: needs.validate.outputs.phase == 'finalize'
+    name: Build standalone CLI (${{ matrix.target }})
+    if: needs.validate.outputs.phase == 'finalize' && needs.validate.outputs.has_cli == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+          - target: linux-arm64
+            runner: ubuntu-24.04-arm
+          - target: darwin-arm64
+            runner: macos-15
+    steps:
+      - name: Check out validated commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.validate.outputs.commit }}
+          persist-credentials: false
+      - name: Set up pnpm
+        uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
+      - name: Set up Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build workspace packages
+        run: pnpm build
+      - name: Build the standalone CLI
+        run: pnpm build:standalone
+      - name: Verify executable format and architecture
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          test "$(node -p 'process.platform + "-" + process.arch')" = "$TARGET"
+          executable=$(file -b dist/verdict)
+          echo "$TARGET: $executable"
+          case "$TARGET:$executable" in
+            linux-x64:ELF*64-bit*x86-64* | linux-arm64:ELF*64-bit*aarch64* | \
+            darwin-arm64:Mach-O*64-bit*arm64*) ;;
+            *) exit 1 ;;
+          esac
+      - name: Smoke-test the standalone CLI
+        run: pnpm check:standalone
+      - name: Package release tarball
+        run: pnpm package:standalone dist/verdict "${{ matrix.target }}"
+      - name: Upload standalone tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: standalone-cli-${{ matrix.target }}
+          path: dist/verdict-${{ needs.validate.outputs.cli_version }}-${{ matrix.target }}.tar.gz
+          if-no-files-found: error
+
+  draft-release:
+    name: Draft GitHub releases
+    needs: [validate, build-standalone]
+    if: >-
+      always() &&
+      needs.validate.result == 'success' &&
+      needs.validate.outputs.phase == 'finalize' &&
+      (needs.build-standalone.result == 'success' || needs.build-standalone.result == 'skipped')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -343,21 +373,53 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
-      - name: Draft combined GitHub release
+      - name: Download standalone CLI tarballs
+        if: needs.validate.outputs.has_cli == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: standalone-cli-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/standalone-assets
+      - name: Draft per-package GitHub releases
         env:
           GH_TOKEN: ${{ github.token }}
           TARGETS_JSON: ${{ needs.validate.outputs.targets }}
-          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
-          RELEASE_TITLE: ${{ needs.validate.outputs.release_title }}
+          HAS_CLI: ${{ needs.validate.outputs.has_cli }}
+          CLI_VERSION: ${{ needs.validate.outputs.cli_version }}
+          ASSETS_DIR: ${{ runner.temp }}/standalone-assets
         run: |
           node --input-type=module - <<'EOF'
+          import { createHash } from "node:crypto";
           import { execFileSync } from "node:child_process";
           import { existsSync, readFileSync, writeFileSync } from "node:fs";
           import { join } from "node:path";
 
           const targets = JSON.parse(process.env.TARGETS_JSON);
-          const releaseTag = process.env.RELEASE_TAG;
-          const releaseTitle = process.env.RELEASE_TITLE;
+          const hasCli = process.env.HAS_CLI === "true";
+          const cliVersion = process.env.CLI_VERSION;
+          const assetsDir = process.env.ASSETS_DIR;
+
+          const cliAssets = [];
+          if (hasCli) {
+            const expectedFiles = [
+              `verdict-${cliVersion}-darwin-arm64.tar.gz`,
+              `verdict-${cliVersion}-linux-arm64.tar.gz`,
+              `verdict-${cliVersion}-linux-x64.tar.gz`,
+            ];
+            const checksumLines = [];
+            for (const fileName of expectedFiles) {
+              const filePath = join(assetsDir, fileName);
+              if (!existsSync(filePath)) {
+                throw new Error(`Missing standalone CLI artifact: ${filePath}`);
+              }
+              const digest = createHash("sha256").update(readFileSync(filePath)).digest("hex");
+              checksumLines.push(`${digest}  ${fileName}`);
+              cliAssets.push(filePath);
+            }
+            const checksumsPath = join(assetsDir, "checksums.txt");
+            writeFileSync(checksumsPath, `${checksumLines.join("\n")}\n`);
+            cliAssets.push(checksumsPath);
+          }
 
           const extractChangelog = (dir, version) => {
             const path = join("packages", dir, "CHANGELOG.md");
@@ -374,32 +436,26 @@ jobs:
             return out.join("\n").trim();
           };
 
-          const sections = [];
           for (const target of targets) {
             const entry = extractChangelog(target.dir, target.version);
-            if (targets.length === 1) {
-              sections.push(entry || `Release \`${target.tag}\`.`);
-            } else {
-              sections.push(`## \`${target.tag}\`\n\n${entry || "Updated package release."}`);
-            }
-          }
+            const notesFile = join(process.env.RUNNER_TEMP, `release-notes-${target.dir}.md`);
+            writeFileSync(notesFile, `${entry || `Release \`${target.tag}\`.`}\n`);
 
-          const notesFile = join(process.env.RUNNER_TEMP, "release-notes.md");
-          writeFileSync(notesFile, sections.join("\n\n") + "\n");
-
-          execFileSync(
-            "gh",
-            [
+            const args = [
               "release",
               "create",
-              releaseTag,
+              target.tag,
               "--verify-tag",
               "--draft",
               "--title",
-              releaseTitle,
+              target.tag,
               "--notes-file",
               notesFile,
-            ],
-            { stdio: "inherit" },
-          );
+            ];
+            if (target.dir === "cli") {
+              args.push(...cliAssets);
+            }
+
+            execFileSync("gh", args, { stdio: "inherit" });
+          }
           EOF
