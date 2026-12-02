@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/lsp",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Language Server Protocol server and static linter for Verdict policy files",
   "keywords": [
     "language-server",
