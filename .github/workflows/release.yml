@@ -8,14 +8,13 @@ on:
   workflow_dispatch:
     inputs:
       phase:
-        description: "Stage via OIDC, finalize after npm approval, or bootstrap initial 0.1.0 with NPM_TOKEN"
+        description: "Stage npm packages via OIDC or finalize after npm approval"
         type: choice
         required: true
         default: stage
         options:
           - stage
           - finalize
-          - bootstrap
       packages:
         description: "Optional comma-separated package directories (e.g. engine,language); leave blank for all pending"
         required: false
@@ -39,6 +38,8 @@ jobs:
       phase: ${{ steps.plan.outputs.phase }}
       commit: ${{ steps.plan.outputs.commit }}
       targets: ${{ steps.plan.outputs.targets }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      release_title: ${{ steps.plan.outputs.release_title }}
     steps:
       - name: Check out source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -156,15 +157,9 @@ jobs:
               const previous = readManifestAt(beforeSha, dir);
               if (previous?.version === version) continue;
             } else if (!requestedRaw) {
-              if (phase === "bootstrap") {
-                if (await isPublishedOnNpm(name, version)) continue;
-              } else if (hasGhRelease(tag)) {
-                continue;
-              }
-            }
-
-            if (hasGhRelease(tag)) {
-              throw new Error(`GitHub Release ${tag} already exists.`);
+              const existingTagSha = getRemoteTagSha(tag);
+              if (phase === "stage" && (await isPublishedOnNpm(name, version))) continue;
+              if (phase === "finalize" && existingTagSha !== headSha) continue;
             }
 
             if (phase === "stage") {
@@ -184,7 +179,7 @@ jobs:
                 throw new Error(`Tag ${tag} already points to ${existingTagSha}, expected ${headSha}.`);
               }
             } else if (phase === "finalize") {
-              throw new Error(`Tag ${tag} does not exist. Stage or bootstrap before finalizing.`);
+              throw new Error(`Tag ${tag} does not exist. Stage before finalizing.`);
             }
 
             if (phase === "finalize") {
@@ -204,6 +199,43 @@ jobs:
             targets.push({ dir, name, version, tag });
           }
 
+          let releaseTag = "";
+          let releaseTitle = "";
+          if (targets.length === 1) {
+            releaseTag = targets[0].tag;
+            releaseTitle = targets[0].tag;
+          } else if (targets.length > 1) {
+            const date = execFileSync("git", ["show", "-s", "--format=%cs", headSha], {
+              encoding: "utf8",
+            }).trim();
+            const shortSha = headSha.slice(0, 7);
+            releaseTag = `release-${date}-${shortSha}`;
+            const lead =
+              targets.find((t) => t.dir === "verdict") ??
+              targets.find((t) => t.dir === "cli") ??
+              targets[0];
+            releaseTitle = `${lead.tag} (+${targets.length - 1} packages)`;
+            if (phase === "finalize" && !getRemoteTagSha(releaseTag)) {
+              execFileSync(
+                "gh",
+                [
+                  "api",
+                  `repos/${repo}/git/refs`,
+                  "-f",
+                  `ref=refs/tags/${releaseTag}`,
+                  "-f",
+                  `sha=${headSha}`,
+                  "--silent",
+                ],
+                { stdio: "inherit" },
+              );
+            }
+          }
+
+          if (releaseTag && hasGhRelease(releaseTag)) {
+            throw new Error(`GitHub Release ${releaseTag} already exists.`);
+          }
+
           if (targets.length === 0) {
             console.log("No package versions to release.");
           } else {
@@ -214,13 +246,15 @@ jobs:
           appendFileSync(out, `phase=${targets.length ? phase : "none"}\n`);
           appendFileSync(out, `commit=${headSha}\n`);
           appendFileSync(out, `targets=${JSON.stringify(targets)}\n`);
+          appendFileSync(out, `release_tag=${releaseTag}\n`);
+          appendFileSync(out, `release_title=${releaseTitle}\n`);
           EOF
 
   npm:
     needs: validate
-    name: ${{ needs.validate.outputs.phase == 'bootstrap' && 'Bootstrap npm packages' || 'Stage npm packages' }}
+    name: Stage npm packages
     environment: npm-publish
-    if: needs.validate.outputs.phase == 'stage' || needs.validate.outputs.phase == 'bootstrap'
+    if: needs.validate.outputs.phase == 'stage'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -247,33 +281,18 @@ jobs:
         run: pnpm --filter @useverdict/cli check:conventions
       - name: Verify packed packages
         run: pnpm check:packages
-      - name: Pack and publish packages
+      - name: Pack and stage packages
         env:
-          RELEASE_PHASE: ${{ needs.validate.outputs.phase }}
           TARGETS_JSON: ${{ needs.validate.outputs.targets }}
-          NODE_AUTH_TOKEN: ${{ needs.validate.outputs.phase == 'bootstrap' && secrets.NPM_TOKEN || '' }}
         run: |
           node --input-type=module - <<'EOF'
           import { execFileSync } from "node:child_process";
-          import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
+          import { mkdirSync, readdirSync } from "node:fs";
           import { join } from "node:path";
 
-          const phase = process.env.RELEASE_PHASE;
           const targets = JSON.parse(process.env.TARGETS_JSON);
           const tarballRoot = join(process.env.RUNNER_TEMP, "verdict-tarballs");
           mkdirSync(tarballRoot, { recursive: true });
-
-          const publishEnv = { ...process.env };
-          if (phase === "bootstrap") {
-            if (!process.env.NODE_AUTH_TOKEN) {
-              throw new Error("Bootstrap phase requires secrets.NPM_TOKEN in the npm-publish environment.");
-            }
-            const npmrcPath = join(process.env.RUNNER_TEMP, "bootstrap.npmrc");
-            writeFileSync(npmrcPath, "//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}\n", { mode: 0o600 });
-            publishEnv.NPM_CONFIG_USERCONFIG = npmrcPath;
-          } else {
-            delete publishEnv.NODE_AUTH_TOKEN;
-          }
 
           for (const target of targets) {
             const pkgDir = join("packages", target.dir);
@@ -298,26 +317,17 @@ jobs:
               throw new Error(`${target.tag}: packed package.json still contains workspace: protocol.`);
             }
 
-            if (phase === "bootstrap") {
-              console.log(`Publishing ${target.tag} via bootstrap NPM_TOKEN...`);
-              execFileSync(
-                "pnpm",
-                ["dlx", "npm@11.15.0", "publish", tarball, "--access", "public", "--provenance"],
-                { stdio: "inherit", env: publishEnv },
-              );
-            } else {
-              console.log(`Staging ${target.tag} via OIDC Trusted Publishing...`);
-              execFileSync(
-                "pnpm",
-                ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public"],
-                { stdio: "inherit", env: publishEnv },
-              );
-            }
+            console.log(`Staging ${target.tag} via OIDC Trusted Publishing...`);
+            execFileSync(
+              "pnpm",
+              ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public"],
+              { stdio: "inherit" },
+            );
           }
           EOF
 
-  draft-releases:
-    name: Draft GitHub releases
+  draft-release:
+    name: Draft GitHub release
     needs: validate
     if: needs.validate.outputs.phase == 'finalize'
     runs-on: ubuntu-24.04
@@ -333,10 +343,12 @@ jobs:
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version-file: .node-version
-      - name: Draft GitHub release per package
+      - name: Draft combined GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           TARGETS_JSON: ${{ needs.validate.outputs.targets }}
+          RELEASE_TAG: ${{ needs.validate.outputs.release_tag }}
+          RELEASE_TITLE: ${{ needs.validate.outputs.release_title }}
         run: |
           node --input-type=module - <<'EOF'
           import { execFileSync } from "node:child_process";
@@ -344,6 +356,8 @@ jobs:
           import { join } from "node:path";
 
           const targets = JSON.parse(process.env.TARGETS_JSON);
+          const releaseTag = process.env.RELEASE_TAG;
+          const releaseTitle = process.env.RELEASE_TITLE;
 
           const extractChangelog = (dir, version) => {
             const path = join("packages", dir, "CHANGELOG.md");
@@ -360,27 +374,32 @@ jobs:
             return out.join("\n").trim();
           };
 
+          const sections = [];
           for (const target of targets) {
-            let notes = extractChangelog(target.dir, target.version);
-            if (!notes) {
-              notes = `Initial public release of \`${target.name}@${target.version}\`.`;
+            const entry = extractChangelog(target.dir, target.version);
+            if (targets.length === 1) {
+              sections.push(entry || `Release \`${target.tag}\`.`);
+            } else {
+              sections.push(`## \`${target.tag}\`\n\n${entry || "Updated package release."}`);
             }
-            const notesFile = join(process.env.RUNNER_TEMP, `notes-${target.dir}.md`);
-            writeFileSync(notesFile, notes + "\n");
-            execFileSync(
-              "gh",
-              [
-                "release",
-                "create",
-                target.tag,
-                "--verify-tag",
-                "--draft",
-                "--title",
-                target.tag,
-                "--notes-file",
-                notesFile,
-              ],
-              { stdio: "inherit" },
-            );
           }
+
+          const notesFile = join(process.env.RUNNER_TEMP, "release-notes.md");
+          writeFileSync(notesFile, sections.join("\n\n") + "\n");
+
+          execFileSync(
+            "gh",
+            [
+              "release",
+              "create",
+              releaseTag,
+              "--verify-tag",
+              "--draft",
+              "--title",
+              releaseTitle,
+              "--notes-file",
+              notesFile,
+            ],
+            { stdio: "inherit" },
+          );
           EOF
