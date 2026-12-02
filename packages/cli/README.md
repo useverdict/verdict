@@ -4,11 +4,23 @@ Command-line tooling for authoring, validating, formatting, testing, and running
 
 ## Installation
 
+Install `verdict` with Homebrew or the shell installer (macOS Apple Silicon, Linux x64, and Linux arm64):
+
+```sh
+# Homebrew
+brew install useverdict/tap/verdict
+
+# Shell installer (installs to ~/.local/bin by default)
+curl -fsSL https://useverdict.dev/install.sh | sh
+```
+
+The shell installer supports `VERDICT_VERSION` to pin a specific version (for example `VERDICT_VERSION=0.1.1`) and `VERDICT_INSTALL_DIR` to choose the target directory.
+
+To install as a project dependency with npm (requires Node.js 24 or later):
+
 ```sh
 npm install -D @useverdict/cli
 ```
-
-Requires Node.js 24 or later.
 
 ## Commands
 

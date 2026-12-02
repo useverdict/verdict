@@ -132,7 +132,7 @@ npx verdict validate policy.vd
 npx verdict test policy.vd
 ```
 
-The CLI also provides formatting and an editor language server. See [`@useverdict/cli`](packages/cli/README.md) for commands.
+The CLI also provides formatting and an editor language server. To install `verdict` without Node.js (macOS Apple Silicon, Linux x64, and Linux arm64), use Homebrew (`brew install useverdict/tap/verdict`) or the shell installer (`curl -fsSL https://useverdict.dev/install.sh | sh`). See [`@useverdict/cli`](packages/cli/README.md) for all commands and install options.
 
 ## SQLite support
 
