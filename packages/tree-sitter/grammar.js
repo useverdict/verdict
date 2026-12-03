@@ -28,7 +28,16 @@ module.exports = grammar({
 
   rules: {
     // A program contains declarative statements, queries, and tests.
-    program: ($) => seq(optional($.database_directive), repeat(choice($._statement, $.test_block))),
+    program: ($) =>
+      seq(
+        optional(
+          choice(
+            seq($.database_directive, optional($.profile_directive)),
+            seq($.profile_directive, optional($.database_directive)),
+          ),
+        ),
+        repeat(choice($._statement, $.test_block)),
+      ),
     _statement: ($) =>
       choice(
         $.clause,
@@ -69,7 +78,8 @@ module.exports = grammar({
     insert_statement: ($) => seq(alias($.query_predicate, $.predicate), optional(";")),
     delete_statement: ($) => seq("delete", alias($.query_predicate, $.predicate), optional(";")),
 
-    database_directive: ($) => seq("@database", "(", $.string, ")"),
+    database_directive: ($) => seq("@database", "(", $.string, ")", optional(";")),
+    profile_directive: ($) => seq("@profile", "(", $.string, ")", optional(";")),
     fact_declaration_annotation: ($) =>
       choice(
         "@context",

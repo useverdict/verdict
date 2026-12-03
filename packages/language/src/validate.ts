@@ -16,6 +16,7 @@ import {
   validateProgramProfiles,
   resolveValidationOptions,
   type ProgramValidationOptions,
+  type ValidationProfile,
 } from "./validation-directives.js";
 import { compile } from "./compiler.js";
 import { buildFactKey, type Fact } from "@useverdict/engine";
@@ -77,6 +78,8 @@ function validateDeclarations(
       factDeclarations: [...program.factDeclarations, ...block.scope.factDeclarations],
       comments: program.comments,
       database: program.database,
+      profile: program.profile,
+      profileSpan: program.profileSpan,
       mutations: [...program.mutations, ...block.scope.mutations],
       tests: [],
     };
@@ -93,12 +96,17 @@ function validateDeclarations(
 }
 
 /**
- * Validate runnable files without authorization conventions or duplicate fact errors.
- * @param program Parsed root scope and its local tests.
- * @returns Semantic errors across the file under the general validation profile.
+ * Validate runnable files and their local scopes under the selected profile.
+ * @param program Parsed root scope including source directives.
+ * @param options Optional host override for the validation profile.
+ * @returns Semantic and directive errors across the script.
  */
-export function validateScript(program: ProgramNode): ValidationError[] {
-  return validateScriptDeclarations({ ...program, comments: [] }, { mode: "script" });
+export function validateScript(
+  program: ProgramNode,
+  options: { profile?: ValidationProfile } = {},
+): ValidationError[] {
+  const { mode } = resolveValidationOptions(program, options);
+  return validateScriptDeclarations(program, { ...options, mode });
 }
 
 /** Validate source using the mode and profile selected for authoring tools. */
@@ -106,8 +114,8 @@ export function validateForTooling(
   program: ProgramNode,
   options: ProgramValidationOptions = {},
 ): ValidationError[] {
-  const { mode, profile } = resolveValidationOptions(program, options);
-  const settings = { ...options, mode, profile };
+  const { mode } = resolveValidationOptions(program, options);
+  const settings = { ...options, mode };
   return mode === "script"
     ? validateScriptDeclarations(program, settings)
     : validateProgramDeclarations(program, settings);

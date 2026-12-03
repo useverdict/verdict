@@ -5,18 +5,19 @@ import {
   createSqliteEngine,
 } from "@useverdict/engine";
 import { NodeSqliteAdapter } from "@useverdict/engine/sqlite";
-import { parseAndCompileScript } from "@useverdict/language";
+import { parseAndCompileScript, type ValidationProfile } from "@useverdict/language";
 import { executeProgram, executeTests } from "./index.js";
 import type { RunResult, TestReport, RuntimeScope } from "./index.js";
 
 /**
  * Compile and execute a standalone file's source against a fresh in-memory SQLite store.
  * @param source Complete Verdict script source; no project configuration is inferred.
+ * @param options Host profile, which must agree with an explicit source header.
  * @returns Ordered results with native JavaScript integer values; use stringifyValues for JSON.
  * @throws Source diagnostics or evaluation failures. The database closes on every exit path.
  */
-export function runSource(source: string): RunResult {
-  const program = parseAndCompileScript(source);
+export function runSource(source: string, options?: { profile?: ValidationProfile }): RunResult {
+  const program = parseAndCompileScript(source, options);
   const scope = openScope();
   try {
     return executeProgram(program, scope.dependencies);
@@ -28,10 +29,11 @@ export function runSource(source: string): RunResult {
 /**
  * Run isolated inline tests through the same core scope executor as ordinary scripts.
  * @param source Complete file; root imperative statements are validated but never executed.
+ * @param options Host profile, which must agree with an explicit source header.
  * @returns All test outcomes with source locations and full predicate-set diagnostics.
  */
-export function testSource(source: string): TestReport {
-  return executeTests(parseAndCompileScript(source), openScope);
+export function testSource(source: string, options?: { profile?: ValidationProfile }): TestReport {
+  return executeTests(parseAndCompileScript(source, options), openScope);
 }
 
 /** Construct matching SQLite dependencies and transfer their lifetime to a scope disposer. */

@@ -70,3 +70,25 @@ test "local" { query {} }
     (clause (predicate (pred_name) (arg_list (integer))))
     (query_statement (label) (predicate (pred_name) (arg_list (demand_variable (variable (var_name)))))))
   (test_block (string) (query_block)))
+
+==================
+Profile before database
+==================
+@profile("authorization")
+@database("postgres")
+---
+
+(program
+  (profile_directive (string))
+  (database_directive (string)))
+
+==================
+Database before profile
+==================
+@database("sqlite")
+@profile("general")
+---
+
+(program
+  (database_directive (string))
+  (profile_directive (string)))

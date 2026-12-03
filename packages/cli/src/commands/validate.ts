@@ -107,7 +107,7 @@ export const validateDefinition = defineCommandDefinition({
   aliases: [],
   summary: "Validate and lint a Verdict program or script",
   description:
-    "Check syntax, semantics, and lint warnings. Mode and profile can be set by flags or source comments.",
+    "Check syntax, semantics, and lint warnings. Set the mode with --mode or a source comment. Select the profile with --profile or an @profile header.",
   examples: ["verdict validate policy.vd --json", "verdict validate policy.vd --allow-warnings"],
   exitStatuses: [
     "0: no errors and no disallowed lint warnings.",
@@ -205,20 +205,12 @@ export const validateDefinition = defineCommandDefinition({
         const parsed = parseProgram(source);
         if (!parsed.ok) throw parsed.error;
         resolved = resolveValidationOptions(parsed.program, options);
-        if (options.mode !== undefined || options.profile !== undefined) {
+        if (options.mode !== undefined) {
           const fileSettings = resolveValidationOptions(parsed.program);
-          for (const setting of ["mode", "profile"] as const) {
-            const flag = options[setting];
-            const directive = fileSettings[setting];
-            if (
-              flag !== undefined &&
-              fileSettings[`${setting}Source`] === "directive" &&
-              flag !== directive
-            )
-              warnings.push(
-                `--${setting} ${flag} overrides the comment directive (${directive}) in ${file}.`,
-              );
-          }
+          if (fileSettings.modeSource === "directive" && options.mode !== fileSettings.mode)
+            warnings.push(
+              `--mode ${options.mode} overrides the comment directive (${fileSettings.mode}) in ${file}.`,
+            );
         }
         const errors = validateForTooling(parsed.program, options);
         if (errors.length === 0) ruleCount = parsed.program.clauses.length;

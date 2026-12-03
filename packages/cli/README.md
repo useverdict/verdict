@@ -51,11 +51,11 @@ verdict generate catalog policy.vd --check verdict.catalog.json
 
 `verdict.catalog.json` contains the table and column mappings declared in the program, with line and column numbers for each mapping. Pass the JSON array as `sources` when configuring PostgreSQL or SQLite. Regenerate the file after changing the mappings or moving their declarations.
 
-Use `verdict validate file.vd --mode script --profile general` to override the file's validation settings. When flags are omitted, validation uses the same [comment directives and defaults](../language/README.md#validation-settings-for-tools) as the editor. The `// @verdict:validate` comments are tooling hints. `vdrt` and `createClient` ignore them.
+Use `verdict validate file.vd --mode script --profile general` to set validation options from the command line. `--profile` selects the profile for files without an `@profile(...)` header, and fails with `profile-mismatch` when it conflicts with an explicit `@profile(...)` header. When flags are omitted, validation uses the same [directives and defaults](../language/README.md#validation-settings-for-tools) as the editor. `verdict run`, `verdict test`, `vdrt`, and `createClient` also honor `@profile(...)` headers and report `profile-mismatch` when a caller requests a conflicting profile.
 
-Validation output includes the resolved mode and profile. With `--json`, `modeSource` and `profileSource` report how the corresponding setting was chosen. Values are `flag` for a CLI flag, `directive` for a validation comment, and `detected` for an inferred setting. All four fields are `null` if the file could not be read or parsed.
+Validation output includes the resolved mode and profile. With `--json`, `modeSource` and `profileSource` report how the corresponding setting was chosen. Values are `flag` for a CLI flag, `directive` for an `@profile(...)` header (`profileSource`) or a `// @verdict:validate mode=...` comment (`modeSource`), and `detected` for an inferred setting. All four fields are `null` if the file could not be read or parsed.
 
-Lint warnings fail validation by default. Pass `--allow-warnings` to report lint warnings with exit status `0`, or `--skip-warnings` to omit them. When a flag overrides a different value in a validation comment, the CLI reports an operational warning on stderr or in the JSON `warnings` array. Operational warnings leave validation and the exit status unchanged.
+Lint warnings fail validation by default. Pass `--allow-warnings` to report lint warnings with exit status `0`, or `--skip-warnings` to omit them. When `--mode` overrides a different value in a `// @verdict:validate mode=...` comment, the CLI reports an operational warning on stderr or in the JSON `warnings` array. Operational warnings leave validation and the exit status unchanged.
 
 ## License
 

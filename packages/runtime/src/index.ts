@@ -1,3 +1,4 @@
+import { composeAuthorizationRules } from "@useverdict/language";
 import type { CompiledScript, CompiledAssertion, CompiledScriptQuery } from "@useverdict/language";
 import type {
   ProgramDefinition,
@@ -137,7 +138,11 @@ function executeScope(
   failFast: boolean,
   prefix: string[] = [],
 ): void {
-  const evaluation = dependencies.createProgram({ rules: program.rules });
+  const rules =
+    program.profile === "authorization"
+      ? composeAuthorizationRules(program.rules, "authorize")
+      : program.rules;
+  const evaluation = dependencies.createProgram({ rules });
   dependencies.store.batch(program.facts, []);
   let resultPosition = 0;
   const operations = [

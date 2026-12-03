@@ -61,6 +61,7 @@ function formatProgram(node: SyntaxNode): string {
 
     if (
       child.type === "database_directive" ||
+      child.type === "profile_directive" ||
       child.type === "clause" ||
       child.type === "query_statement" ||
       child.type === "assertion_statement" ||
@@ -125,6 +126,10 @@ function formatFactDeclaration(node: SyntaxNode): string {
 /** Format one statement using the same representation at root and in tests. */
 function formatStatement(node: SyntaxNode): string {
   if (node.type === "database_directive") return node.text;
+  if (node.type === "profile_directive") {
+    if (findChildByType(node, "comment")) return node.text;
+    return `@profile(${findChildByType(node, "string")!.text})`;
+  }
   if (node.type === "test_block")
     return formatBlock(node, `test ${findChildByType(node, "string")!.text}`);
   if (node.type === "query_block") {

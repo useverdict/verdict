@@ -70,11 +70,11 @@ describe("verdict validate", () => {
     });
   });
 
-  it("uses a mode override for admission and a profile override for warnings", async () => {
-    const output = await validate(
-      "// @verdict:validate mode=program profile=general\np(1); p(1,2); p(x)?;",
-      { mode: "script", profile: "authorization" },
-    );
+  it("uses a mode override for admission and a host profile for warnings", async () => {
+    const output = await validate("// @verdict:validate mode=program\np(1); p(1,2); p(x)?;", {
+      mode: "script",
+      profile: "authorization",
+    });
     expect(output.result).toMatchObject({
       valid: true,
       mode: "script",
@@ -84,7 +84,6 @@ describe("verdict validate", () => {
     });
     expect(output.result.warnings).toEqual([
       `--mode script overrides the comment directive (program) in ${output.file}.`,
-      `--profile authorization overrides the comment directive (general) in ${output.file}.`,
     ]);
     expect(output.result.diagnostics).toEqual([
       expect.objectContaining({ code: "mixed-arity", severity: "warning" }),
@@ -94,27 +93,47 @@ describe("verdict validate", () => {
   it.each([{}, { "skip-warnings": true }])(
     "keeps directive overrides outside lint and exit status with %j",
     async (flags) => {
-      const output = await validate("// @verdict:validate profile=authorization\np(1);", {
-        profile: "general",
+      const output = await validate("// @verdict:validate mode=program\np(1);", {
+        mode: "script",
         ...flags,
       });
       expect(output.result.valid).toBe(true);
       expect(output.exitCode).toBe(0);
       expect(output.result.diagnostics).toEqual([]);
       expect(output.result.warnings).toEqual([
-        `--profile general overrides the comment directive (authorization) in ${output.file}.`,
+        `--mode script overrides the comment directive (program) in ${output.file}.`,
       ]);
       expect(output.stderr).toEqual([]);
     },
   );
 
-  it.each(["p(1);", "// @verdict:validate profile=general\np(1);"])(
+  it.each(["p(1);", '@profile("general")\np(1);'])(
     "omits the override warning without a conflicting directive for %s",
     async (source) => {
       const output = await validate(source, { profile: "general" });
       expect(output.result.warnings).toEqual([]);
     },
   );
+
+  it.each([
+    ["authorization", "general"],
+    ["general", "authorization"],
+  ])("rejects a %s header with --profile %s", async (declared, profile) => {
+    const header = `@profile("${declared}")`;
+    const output = await validate(`${header}\np(1);`, { profile });
+    expect(output.exitCode).toBe(1);
+    expect(output.result).toMatchObject({
+      valid: false,
+      warnings: [],
+      diagnostics: [
+        {
+          code: "profile-mismatch",
+          severity: "error",
+          range: { start: { line: 0, character: 0 }, end: { line: 0, character: header.length } },
+        },
+      ],
+    });
+  });
 
   it("reports a comment directive separately from a detected profile", async () => {
     const output = await validate("// @verdict:validate mode=script\np(1);");
@@ -170,7 +189,7 @@ it("reports mixed arity as a warning after successful compilation", async () => 
 it.each([
   ["p(1); p(x)?;", {}, "Validating policy.vd as a script with the general profile (detected)."],
   [
-    "// @verdict:validate mode=script profile=general\np(1);",
+    '@profile("general")\n// @verdict:validate mode=script\np(1);',
     {},
     "Validating policy.vd as a script with the general profile.",
   ],

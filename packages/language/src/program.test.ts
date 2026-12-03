@@ -40,10 +40,10 @@ describe("parseAndCompileScript", () => {
     expect(program.queries[2].projection).toEqual(["item"]);
   });
 
-  it("ignores tooling directives when executing a script", () => {
-    const source =
-      "// @verdict:validate mode=program profile=authorization\n// @verdict:invalid\nauthorize(1); authorize(x)?;";
-    expect(language.parseAndCompileScript(source).queries).toHaveLength(1);
+  it("rejects invalid validation comments during script compilation", () => {
+    expect(() => language.parseAndCompileScript("// @verdict:invalid\np(1);")).toThrow(
+      /Expected @verdict:validate/,
+    );
   });
 
   it.each([

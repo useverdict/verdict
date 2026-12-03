@@ -17,7 +17,16 @@ function run(
   try {
     const engine = createSqliteEngine({ adapter });
     const output = executeProgram(
-      { facts, rules, queries, assertions: [], mutations: [], queryBlocks: [], tests: [] },
+      {
+        profile: "general",
+        facts,
+        rules,
+        queries,
+        assertions: [],
+        mutations: [],
+        queryBlocks: [],
+        tests: [],
+      },
       {
         ...engine,
         fork: () => {

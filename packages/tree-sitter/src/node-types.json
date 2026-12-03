@@ -514,6 +514,21 @@
     }
   },
   {
+    "type": "profile_directive",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": false,
+      "required": true,
+      "types": [
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "program",
     "named": true,
     "root": true,
@@ -544,6 +559,10 @@
         },
         {
           "type": "fact_declaration",
+          "named": true
+        },
+        {
+          "type": "profile_directive",
           "named": true
         },
         {
@@ -759,6 +778,10 @@
   },
   {
     "type": "@database",
+    "named": false
+  },
+  {
+    "type": "@profile",
     "named": false
   },
   {
