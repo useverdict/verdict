@@ -89,11 +89,11 @@ const { rows } = await pool.query(
 );
 ```
 
-Inline `test` blocks assert `allow` and `deny` rules independently, while `client.authorize` and `client.enforce` let a matching `deny` override a matching `allow`.
+Inline `test` blocks can assert `authorize(...)` to evaluate `allow` with `deny` precedence (matching `client.authorize` and `client.enforce`), as well as `allow` and `deny` rules individually.
 
 ## API summary
 
-- **`createClient(options)`**: Compiles your program source (`program`) against a `backend` (`@useverdict/postgres` or `@useverdict/sqlite`). Use `profile: "authorization"` for `allow`/`deny` authorization checks, or `profile: "general"` for custom non-authorization rules (`check`, `query`, `prove`).
+- **`createClient(options)`**: Compiles your program source (`program`) against a `backend` (`@useverdict/postgres` or `@useverdict/sqlite`). Use `profile: "authorization"` for `allow`/`deny` authorization checks, or `profile: "general"` for custom non-authorization rules (`check`, `query`, `prove`). If the policy declares `@profile(...)`, it must match `profile` (`profile-mismatch` otherwise).
 - **`authorize(actor, action, resource, options?)`**: Evaluates whether access is allowed.
 - **`enforce(actor, action, resource, options?)`**: Resolves when allowed, or throws `options.error`, the client default `error`, or `AuthorizationDeniedError`.
 - **`enumerate(actor, action, resource, options?)`**: Replaces one position with `wildcard(type?)` or `null` and returns the matching values as a `Set` (supports `{ limit, overflow: "throw" | "truncate" }`).

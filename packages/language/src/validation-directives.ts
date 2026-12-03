@@ -1,5 +1,5 @@
 import type { FactSourceDeclaration } from "./storage.js";
-import type { BodyNode, ProgramNode } from "./ast.js";
+import type { BodyNode, PredicateNode, ProgramNode } from "./ast.js";
 import { validateCacheableNegation } from "./cacheable-negation.js";
 import type { ValidationError } from "./validate.js";
 
@@ -13,7 +13,7 @@ export type ExecutionMode = "program" | "script";
 
 type ResolutionSource = "option" | "directive" | "detected";
 
-/** Host overrides take precedence over source directives; directive errors remain errors. */
+/** A requested host profile must agree with the file profile header. */
 export type ProgramValidationOptions = {
   sources?: readonly FactSourceDeclaration[];
   mode?: ExecutionMode;
@@ -26,7 +26,7 @@ export type ProgramValidationOptions = {
 /**
  * Validate file-wide directives and the selected negation profile.
  * @param program Parsed program; absent comments preserve the strict default for manual ASTs.
- * @param options Authoritative host profile, or source-selected validation when omitted.
+ * @param options Host validation settings, including an optional requested profile.
  * @returns Directive errors and any negation profile errors. Semantic safety is checked separately.
  */
 export function validateProgramNegation(
@@ -41,7 +41,7 @@ export function validateProgramNegation(
 /**
  * Validate directives, authorization conventions, and independent negation admission.
  * @param program Complete user program, including inline tests and retained comments.
- * @param options Authoritative API overrides for each source-selected option.
+ * @param options Host validation settings. A requested profile must agree with the file header.
  * @returns Source-located errors; semantic safety is checked separately.
  */
 export function validateProgramProfiles(
@@ -64,7 +64,7 @@ export function resolveProgramProfile(
 }
 
 /**
- * Resolve the file mode, profile, and diagnostic options with host overrides taking precedence.
+ * Resolve file settings and report conflicts between an explicit profile header and host profile.
  * @param program Parsed program, including source comments.
  * @param options Host settings for validation and advisory warnings.
  * @returns Effective settings, their resolution sources, and directive errors.
@@ -82,9 +82,20 @@ export function resolveValidationOptions(
   strictArity: "warn" | "off";
 } {
   const errors: ValidationError[] = [];
+  if (
+    program.profile !== undefined &&
+    options.profile !== undefined &&
+    program.profile !== options.profile
+  ) {
+    errors.push({
+      code: "profile-mismatch",
+      message: `File declares @profile("${program.profile}"), which conflicts with the requested '${options.profile}' profile`,
+      span: program.profileSpan ?? program.span,
+    });
+  }
   let mode: ExecutionMode | undefined;
   let negation: NegationValidation | undefined;
-  let profile: ValidationProfile | undefined;
+  const profile = program.profile;
   let strictArity: "warn" | "off" | undefined;
   const declared = new Set<string>();
   for (const comment of program.comments ?? []) {
@@ -95,14 +106,14 @@ export function resolveValidationOptions(
       errors.push({
         code: "invalid-validation-directive",
         message:
-          "Expected @verdict:validate with mode=program|script or profile=authorization|general or negation=fact_only|unrestricted or strict_arity=warn|off",
+          "Expected @verdict:validate with mode=program|script or negation=fact_only|unrestricted or strict_arity=warn|off",
         span: comment.span,
       });
       continue;
     }
     for (const option of match[1].split(/\s+/)) {
       const assignment = /^([a-z][a-z0-9_]*)=(\w+)$/.exec(option);
-      if (!assignment || !["mode", "negation", "profile", "strict_arity"].includes(assignment[1])) {
+      if (!assignment || !["mode", "negation", "strict_arity"].includes(assignment[1])) {
         errors.push({
           code: "invalid-validation-directive",
           message: `Unknown or malformed validation option: '${option}'`,
@@ -125,8 +136,6 @@ export function resolveValidationOptions(
         negation = value;
       } else if (key === "strict_arity" && (value === "warn" || value === "off")) {
         strictArity = value;
-      } else if (key === "profile" && (value === "authorization" || value === "general")) {
-        profile = value;
       } else {
         errors.push({
           code: "invalid-validation-directive",
@@ -144,7 +153,7 @@ export function resolveValidationOptions(
   const effectiveMode =
     options.mode ?? mode ?? (program.database || !hasImperativeStatements ? "program" : "script");
   const effectiveProfile =
-    options.profile ?? profile ?? (effectiveMode === "script" ? "general" : "authorization");
+    profile ?? options.profile ?? (effectiveMode === "script" ? "general" : "authorization");
   return {
     mode: effectiveMode,
     modeSource:
@@ -152,7 +161,7 @@ export function resolveValidationOptions(
     errors,
     profile: effectiveProfile,
     profileSource:
-      options.profile !== undefined ? "option" : profile !== undefined ? "directive" : "detected",
+      profile !== undefined ? "directive" : options.profile !== undefined ? "option" : "detected",
     strictArity:
       options.strictArity ?? strictArity ?? (effectiveProfile === "general" ? "off" : "warn"),
     negation:
@@ -202,10 +211,17 @@ function validateAuthorizationPredicates(program: ProgramNode): ValidationError[
     checkReserved(clause.head);
     if (clause.body) visitBody(clause.body);
   }
+  const checkQueryArity = ({ name, args, span }: PredicateNode): void => {
+    if (name === "authorize" && args.length !== 3)
+      errors.push({
+        code: "invalid-authorization-arity",
+        message: "System predicate 'authorize' requires exactly 3 arguments",
+        span,
+      });
+  };
   for (const statement of [...program.queries, ...program.assertions])
-    checkReserved(statement.predicate);
-  for (const assertion of program.assertions)
-    for (const expected of assertion.expected) checkReserved(expected);
+    checkQueryArity(statement.predicate);
+  for (const assertion of program.assertions) assertion.expected.forEach(checkQueryArity);
   for (const mutation of program.mutations)
     for (const predicate of [...mutation.inserts, ...mutation.deletes]) checkReserved(predicate);
   return errors;

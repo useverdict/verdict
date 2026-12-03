@@ -394,3 +394,10 @@ it("preserves comments inside table mappings exactly once", async () => {
   expect(output).toContain('"createdAt": "text"');
   expect(await format(output)).toBe(output);
 });
+
+it("formats the profile header and preserves directive order on roundtrip", async () => {
+  const source = '@database("sqlite")\n@profile ( "general" );\nauthorize(1);';
+  const formatted = await format(source);
+  expect(formatted).toBe('@database("sqlite")\n\n@profile("general")\n\nauthorize(1);\n');
+  expect(await format(formatted)).toBe(formatted);
+});

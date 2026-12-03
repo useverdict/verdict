@@ -9,6 +9,7 @@ const fact = (value: number | bigint): Fact => ({ name: "p", terms: [integer(val
 const query = { name: "p", terms: [{ kind: "variable" as const, name: "x" }] };
 const span = { start: 0, end: 1 };
 const program = (overrides: Partial<CompiledScript> = {}): CompiledScript => ({
+  profile: "general",
   rules: [],
   facts: [fact(1), fact(2)],
   queries: [],

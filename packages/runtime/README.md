@@ -20,22 +20,25 @@ Requires Node.js 24 or later.
 import { runSource, testSource } from "@useverdict/runtime/node";
 
 const report = testSource(`
+  @profile("authorization")
   declare is_owner(User, Document);
   allow(u: User, "read", d: Document) if is_owner(u, d);
 
   test "owner access and revocation" {
     is_owner(User:alice, Document:handbook);
-    assert allow(User:alice, "read", Document:handbook);
+    assert authorize(User:alice, "read", Document:handbook);
 
     delete is_owner(User:alice, Document:handbook);
-    assert not allow(User:alice, "read", Document:handbook);
+    assert not authorize(User:alice, "read", Document:handbook);
   }
 `);
 
 console.log(report.passed); // true
 ```
 
-Use `runSource(source)` to execute top-level queries, assertions, and fact transitions. For custom storage or non-Node host environments, import `executeProgram` and `executeTests` from `@useverdict/runtime`.
+Files can declare `@profile("authorization")` or `@profile("general")` at the top. In authorization mode, `authorize(actor, action, resource)` (including `assert authorize(...)`) evaluates `allow` rules with `deny` precedence.
+
+Use `runSource(source, options?)` to execute top-level queries, assertions, and fact transitions. Both `runSource(source, { profile })` and `testSource(source, { profile })` accept an optional `profile` setting (`"authorization"` or `"general"`), which must agree with any `@profile(...)` header in the source (`profile-mismatch` otherwise). For custom storage or non-Node host environments, import `executeProgram` and `executeTests` from `@useverdict/runtime`.
 
 ## CLI binary
 

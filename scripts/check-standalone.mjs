@@ -17,7 +17,7 @@ const binary = resolve(process.argv[2]);
 const cwd = mkdtempSync(join(tmpdir(), "verdict-standalone-"));
 const executable = join(cwd, "verdict");
 const env = { PATH: "" };
-const directive = "// @verdict:validate mode=program profile=authorization\n";
+const directive = '@profile("authorization")\n\n// @verdict:validate mode=program\n';
 const unformatted = directive + "value( 1 );\n";
 const formatted = directive + "value(1);\n";
 

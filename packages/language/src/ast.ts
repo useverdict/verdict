@@ -1,3 +1,4 @@
+import type { ValidationProfile } from "./validation-directives.js";
 import type { Span } from "./span.js";
 
 // --- Terms ---
@@ -190,6 +191,8 @@ export type ProgramQueryNode = {
 export type ProgramNode = {
   kind: "program";
   database?: DatabaseDialect;
+  profile?: ValidationProfile;
+  profileSpan?: Span;
   /** Actual line comments retained for file-wide validation directives. */
   comments?: { text: string; span: Span }[];
   clauses: ClauseNode[];

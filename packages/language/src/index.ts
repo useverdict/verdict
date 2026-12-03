@@ -261,6 +261,7 @@ export type CompiledMutation = {
 
 /** A validated script with ground facts separated from executable rules. */
 export type CompiledScript = {
+  readonly profile: ValidationProfile;
   readonly rules: Rule[];
   readonly facts: Fact[];
   readonly queries: CompiledScriptQuery[];
@@ -271,32 +272,46 @@ export type CompiledScript = {
 };
 
 /**
- * Compile a script under general logic validation.
+ * Compile a script using its source or host-selected profile.
  * Ground facts are idempotent and belong in asserted storage rather than the evaluator.
  * @param source Complete file containing supported declarations and imperative statements, including tests.
+ * @param options Optional host override for the validation profile.
  * @returns Local declarations, imperative operations, and isolated test definitions with source positions.
  * @throws ParseError When source syntax is invalid.
  * @throws ProgramValidationError When rule or query semantics are invalid.
  */
-export function parseAndCompileScript(source: string): CompiledScript {
+export function parseAndCompileScript(
+  source: string,
+  options?: { profile?: ValidationProfile },
+): CompiledScript {
   const parsed = parseProgram(source);
   if (!parsed.ok) throw parsed.error;
-  return compileScript(parsed.program, source);
+  return compileScript(parsed.program, source, options);
 }
 
 /**
  * Validate and compile a parsed script.
  * @param program AST returned by parseProgram.
  * @param source Original complete source used to retain assertion text and positions.
+ * @param options Optional host override for the validation profile.
  * @returns Local facts, rules, imperative operations, and independently compiled test scopes.
  */
-export function compileScript(program: ProgramNode, source: string): CompiledScript {
-  const errors = validateScript(program);
+export function compileScript(
+  program: ProgramNode,
+  source: string,
+  options: { profile?: ValidationProfile } = {},
+): CompiledScript {
+  const errors = validateScript(program, options);
   if (errors.length) throw new ProgramValidationError(errors);
-  return compileScriptScope(program, source);
+  const { profile } = resolveValidationOptions(program, options);
+  return compileScriptScope(program, source, profile);
 }
 
-function compileScriptScope(scope: ProgramNode, source: string): CompiledScript {
+function compileScriptScope(
+  scope: ProgramNode,
+  source: string,
+  profile: ValidationProfile,
+): CompiledScript {
   const rules: Rule[] = [];
   const facts = new Map<string, Fact>();
   for (const node of scope.clauses) {
@@ -310,6 +325,7 @@ function compileScriptScope(scope: ProgramNode, source: string): CompiledScript 
     } else rules.push(rule);
   }
   return {
+    profile,
     rules,
     facts: [...facts.values()],
     queries: scope.queries.map(({ predicate, projection, label, span }) => ({
@@ -348,12 +364,12 @@ function compileScriptScope(scope: ProgramNode, source: string): CompiledScript 
     queryBlocks: scope.queryBlocks.map(({ label, scope, span }) => ({
       label,
       span,
-      program: compileScriptScope(scope, source),
+      program: compileScriptScope(scope, source, profile),
     })),
     tests: scope.tests.map(({ name, scope, span }) => ({
       name,
       span,
-      program: compileScriptScope(scope, source),
+      program: compileScriptScope(scope, source, profile),
     })),
   };
 }

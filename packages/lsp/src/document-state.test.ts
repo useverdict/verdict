@@ -18,7 +18,7 @@ beforeAll(async () => {
 
 // A semantically valid source: ground fact with no variables.
 const validSource =
-  'has_role(User:alice, "admin");\n// @verdict:validate mode=program profile=authorization';
+  '@profile("authorization")\nhas_role(User:alice, "admin");\n// @verdict:validate mode=program';
 
 describe("DocumentState", () => {
   it("clears the inferred-settings diagnostic after the settings are declared", () => {
@@ -71,13 +71,13 @@ describe("DocumentState", () => {
     expect(state.getDiagnostics()).toEqual([]);
 
     // Replace "admin" with @@@ to introduce a syntax error.
-    const newSource = "has_role(User:alice, @@@);";
+    const newSource = validSource.replace('"admin"', "@@@");
     state.update(
       [
         {
           range: {
-            start: { line: 0, character: 21 },
-            end: { line: 0, character: 28 },
+            start: { line: 1, character: 21 },
+            end: { line: 1, character: 28 },
           },
           text: "@@@",
         },

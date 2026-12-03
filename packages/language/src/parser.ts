@@ -80,6 +80,8 @@ function parseScope(
   const mutations: ProgramMutationNode[] = [];
   const tests: TestBlockNode[] = [];
   let database: DatabaseDialect | undefined;
+  let profile: ProgramNode["profile"];
+  let profileSpan: Span | undefined;
   const labels = new Set<string>();
   const start = cursor.peek().span.start;
   while (
@@ -90,10 +92,11 @@ function parseScope(
       const annotations: FactDeclarationAnnotation[] = [];
       while (cursor.peek().kind === "DIRECTIVE") {
         const directive = cursor.advance();
-        if (directive.text === "@database") {
+        if (directive.text === "@database" || directive.text === "@profile") {
+          const isDatabase = directive.text === "@database";
           if (
             scopeKind !== "root" ||
-            database ||
+            (isDatabase ? database : profile) ||
             clauses.length ||
             tests.length ||
             queries.length ||
@@ -104,15 +107,23 @@ function parseScope(
             annotations.length
           )
             throw new ParseError(
-              "@database must appear once before declarations",
+              `${directive.text} must appear once before declarations`,
               directive.span.start,
             );
           cursor.expect("LPAREN");
-          const dialect = JSON.parse(cursor.expect("STRING").text);
-          if (dialect !== "sqlite" && dialect !== "postgres")
-            throw new ParseError("Unknown database dialect", directive.span.start);
-          database = dialect;
-          cursor.expect("RPAREN");
+          const value = JSON.parse(cursor.expect("STRING").text);
+          const end = cursor.expect("RPAREN").span.end;
+          if (isDatabase) {
+            if (value !== "sqlite" && value !== "postgres")
+              throw new ParseError("Unknown database dialect", directive.span.start);
+            database = value;
+          } else {
+            if (value !== "authorization" && value !== "general")
+              throw new ParseError("Unknown validation profile", directive.span.start);
+            profile = value;
+            profileSpan = { start: directive.span.start, end };
+          }
+          if (cursor.peek().kind === "SEMICOLON") cursor.advance();
         } else if (directive.text === "@context") {
           annotations.push({ kind: "context", span: directive.span });
         } else if (directive.text === "@table") {
@@ -247,6 +258,7 @@ function parseScope(
   return {
     kind: "program",
     ...(database ? { database } : {}),
+    ...(profile ? { profile, profileSpan } : {}),
     clauses,
     factDeclarations,
     queries,

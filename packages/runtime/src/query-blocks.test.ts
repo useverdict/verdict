@@ -100,3 +100,15 @@ it("closes a child scope after evaluation errors and retains the inner source lo
   expect(failure).toMatchObject({ position: program.queryBlocks[0].program.queries[0].span.start });
   expect(closed).toBe(1);
 });
+
+it.each([runSource, testSource])(
+  "preserves profile-mismatch from source compilation in %p",
+  (execute) => {
+    expect(() => execute('@profile("authorization") p(1); p(x)?;', { profile: "general" })).toThrow(
+      expect.objectContaining({
+        name: "ProgramValidationError",
+        errors: [expect.objectContaining({ code: "profile-mismatch" })],
+      }),
+    );
+  },
+);

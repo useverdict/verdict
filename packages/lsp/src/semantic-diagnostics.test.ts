@@ -274,7 +274,7 @@ describe("authorization profile diagnostics", () => {
       }),
     );
     expect(
-      semanticDiagnosticsFor(source + "\n// @verdict:validate profile=general").filter(
+      semanticDiagnosticsFor('@profile("general")\n' + source).filter(
         (d) => d.severity === DiagnosticSeverity.Error,
       ),
     ).toEqual([]);
@@ -330,12 +330,13 @@ describe("declaration and attribute validation", () => {
 describe("mixed-arity warnings", () => {
   it.each([
     ["", true],
-    ["// @verdict:validate profile=general", false],
+    ['@profile("general")', false],
     ["// @verdict:validate strict_arity=off", false],
-    ["// @verdict:validate profile=general strict_arity=warn", true],
+    ['@profile("general")\n// @verdict:validate strict_arity=warn', true],
   ])("uses the profile default and explicit suppression: %s", (directive, warned) => {
     const source = "member(User:alice); member(User:alice, Organization:acme);";
-    const diagnostics = semanticDiagnosticsFor(source + "\n" + directive);
+    const factLine = directive ? directive.split("\n").length : 0;
+    const diagnostics = semanticDiagnosticsFor(directive ? directive + "\n" + source : source);
     expect(diagnostics.filter((d) => d.severity === DiagnosticSeverity.Error)).toEqual([]);
     expect(diagnostics.filter((d) => d.code === "mixed-arity")).toEqual(
       warned
@@ -343,8 +344,8 @@ describe("mixed-arity warnings", () => {
             expect.objectContaining({
               severity: DiagnosticSeverity.Warning,
               range: {
-                start: { line: 0, character: source.indexOf("member(", 1) },
-                end: { line: 0, character: source.lastIndexOf(")") + 1 },
+                start: { line: factLine, character: source.indexOf("member(", 1) },
+                end: { line: factLine, character: source.lastIndexOf(")") + 1 },
               },
             }),
           ]
@@ -431,7 +432,7 @@ it.each([
   ['@database("sqlite") declare p(int); p(x)?;', "imperative-program-statement"],
   ["// @verdict:validate mode=program\np(1); p(x)?;", "imperative-program-statement"],
   [
-    "// @verdict:validate mode=script profile=authorization\nauthorize(1);",
+    '@profile("authorization")\n// @verdict:validate mode=script\nauthorize(1);',
     "reserved-authorization-predicate",
   ],
 ])("uses the resolved validation mode and profile: %s", (source, code) => {
@@ -442,11 +443,11 @@ it.each([
 
 describe("inferred validation settings", () => {
   it.each([
-    ["\n  p(1);", "program", "authorization"],
-    ["p(1); p(x)?;", "script", "general"],
-    ["// @verdict:validate mode=script\np(1);", "script", "general"],
-    ["// @verdict:validate profile=general\np(1);", "program", "general"],
-  ])("reports the selected mode and profile for %j", (source, mode, profile) => {
+    ["\n  p(1);", '// @verdict:validate mode=program and @profile("authorization")'],
+    ["p(1); p(x)?;", '// @verdict:validate mode=script and @profile("general")'],
+    ["// @verdict:validate mode=script\np(1);", '@profile("general")'],
+    ['@profile("general")\np(1);', "// @verdict:validate mode=program"],
+  ])("reports the selected mode and profile for %j", (source, inferred) => {
     const tree = parser.parse(source);
     const information = extractSemanticDiagnostics(tree.rootNode).filter(
       (diagnostic) => diagnostic.severity === DiagnosticSeverity.Information,
@@ -455,13 +456,13 @@ describe("inferred validation settings", () => {
       expect.objectContaining({
         code: "inferred-validation-settings",
         range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
-        message: expect.stringContaining(`// @verdict:validate mode=${mode} profile=${profile}`),
+        message: expect.stringContaining(`${inferred} to hide`),
       }),
     ]);
   });
 
   it("omits the hint after both settings are declared", () => {
-    const tree = parser.parse("// @verdict:validate mode=script profile=general\np(1);");
+    const tree = parser.parse('@profile("general")\n// @verdict:validate mode=script\np(1);');
     expect(extractSemanticDiagnostics(tree.rootNode)).toEqual([]);
   });
 });

@@ -26,8 +26,6 @@ describe("mixed-arity warnings", () => {
   });
 
   it.each([
-    ["// @verdict:validate profile=general", { profile: "authorization" }, 1],
-    ["// @verdict:validate profile=authorization", { profile: "general" }, 0],
     ["// @verdict:validate strict_arity=off", { strictArity: "warn" }, 1],
     ["// @verdict:validate strict_arity=warn", { strictArity: "off" }, 0],
   ] as const)("honors host overrides for %s", (directive, options, count) => {

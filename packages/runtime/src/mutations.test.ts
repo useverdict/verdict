@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { createSqliteEngine } from "@useverdict/engine";
 import { NodeSqliteAdapter } from "@useverdict/engine/sqlite";
-import { parseAndCompileScript } from "@useverdict/language";
+import { parseAndCompileScript, parseProgram, validateForTooling } from "@useverdict/language";
 import { executeProgram, ProgramExecutionError } from "./index.js";
 import { runSource, testSource } from "./node.js";
 
@@ -125,4 +125,76 @@ it("ignores root mutations when testing and isolates local transitions between s
     ["changed", true, []],
     ["baseline", true, []],
   ]);
+});
+
+it("applies authorization deny precedence to live queries and isolated test scopes", () => {
+  const policy = `
+    @profile("authorization")
+    allow(User:alice, "read", Document:spec);
+    allow(User:bob, "read", Document:spec);
+    deny(actor, "read", Document:spec) if blocked(actor);
+    blocked(User:bob);
+  `;
+  const output = runSource(
+    policy +
+      `
+    assert authorize(actor, "read", Document:spec) equals {
+      authorize(User:alice, "read", Document:spec)
+    };
+    commit { deny(User:alice, "read", Document:spec); }
+    assert allow(User:alice, "read", Document:spec);
+    assert deny(User:alice, "read", Document:spec);
+    assert not authorize(User:alice, "read", Document:spec);
+    delete deny(User:alice, "read", Document:spec);
+    nested: query {
+      authorize(?user, "read", Document:spec)?;
+    }
+  `,
+  );
+  expect(output.results).toEqual([
+    { label: "nested.0", bindings: [{ user: { type: "User", id: "alice" } }] },
+  ]);
+  expect(
+    testSource(
+      policy +
+        `
+    test "local deny" {
+      assert authorize(User:alice, "read", Document:spec);
+      commit { deny(User:alice, "read", Document:spec); }
+      assert not authorize(User:alice, "read", Document:spec);
+    }
+  `,
+    ),
+  ).toMatchObject({ passed: true });
+});
+
+it("evaluates user-defined authorize independently of allow and deny in the general profile", () => {
+  const output = runSource(`
+    @profile("general")
+    allow(User:alice, "read", Document:spec);
+    authorize(User:bob, "read", Document:spec);
+    authorize(?user, "read", Document:spec)?;
+  `);
+  expect(output.results).toEqual([
+    { label: "0", bindings: [{ user: { type: "User", id: "bob" } }] },
+  ]);
+});
+
+it("validates and runs headerless policy tests under the same authorization profile", () => {
+  const source = `
+    allow(User:alice, "read", Document:spec);
+    allow(User:bob, "read", Document:spec);
+    deny(User:bob, "read", Document:spec);
+    test "policy" {
+      assert authorize(User:alice, "read", Document:spec);
+      assert not authorize(User:bob, "read", Document:spec);
+    }
+  `;
+  const parsed = parseProgram(source);
+  if (!parsed.ok) throw parsed.error;
+  expect(validateForTooling(parsed.program)).toEqual([]);
+  expect(testSource(source)).toMatchObject({
+    passed: true,
+    tests: [{ assertions: [{ passed: true }, { passed: true }] }],
+  });
 });

@@ -106,9 +106,13 @@ function checkLanguageValidation(
   const { mode, profile, modeSource, profileSource } = resolveValidationOptions(program, options);
   if (modeSource === "detected" || profileSource === "detected") {
     const start = { line: 0, character: 0 };
+    const inferredOptions = [
+      ...(modeSource === "detected" ? [`// @verdict:validate mode=${mode}`] : []),
+      ...(profileSource === "detected" ? [`@profile("${profile}")`] : []),
+    ];
     diagnostics.push({
       code: "inferred-validation-settings",
-      message: `Validation uses ${mode} mode and the ${profile} profile. Set both explicitly with // @verdict:validate mode=${mode} profile=${profile} to hide this message.`,
+      message: `Validation uses ${mode} mode and the ${profile} profile. Set the inferred settings explicitly with ${inferredOptions.join(" and ")} to hide this message.`,
       severity: DiagnosticSeverity.Information,
       source: "verdict",
       range: { start, end: start },

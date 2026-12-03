@@ -30,7 +30,7 @@ it("evaluates .vd policies on an existing SQLite application database", () => {
   );
   const client = createClient({
     profile: "authorization",
-    program: `// @verdict:validate mode=script profile=general\n// @verdict:unknown\n${program}`,
+    program: `@profile("authorization")\n// @verdict:validate mode=script\n// @verdict:unknown\n${program}`,
     backend: createSqliteBackend(
       createSqliteSource({
         adapter: createNodeSqliteAdapter(db),
@@ -45,6 +45,39 @@ it("evaluates .vd policies on an existing SQLite application database", () => {
       client.prove({ name: "allow", terms: [actor, { kind: "constant", value: "read" }, resource] })
         .evidence,
     ).not.toBeNull();
+  } finally {
+    db.close();
+  }
+});
+
+it.each([
+  ["authorization", "general"],
+  ["general", "authorization"],
+] as const)("requires the %s client to agree with an explicit file profile", (profile, other) => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE ownership(actor TEXT, resource TEXT)");
+    const backend = createSqliteBackend(
+      createSqliteSource({
+        adapter: createNodeSqliteAdapter(db),
+        sources: [{ predicate: "owns", table: "ownership", terms }],
+      }),
+    );
+    expect(() =>
+      createClient({
+        profile,
+        backend,
+        program: `@profile("${other}") ${program}`,
+      }),
+    ).toThrow(
+      expect.objectContaining({
+        name: "ProgramValidationError",
+        errors: [expect.objectContaining({ code: "profile-mismatch" })],
+      }),
+    );
+    for (const header of ["", `@profile("${profile}") `]) {
+      expect(() => createClient({ profile, backend, program: header + program })).not.toThrow();
+    }
   } finally {
     db.close();
   }
@@ -181,14 +214,13 @@ it("applies mapped deny facts without requiring an authored deny rule", () => {
   }
 });
 
-it("reserves the generated authorization root even when source requests the general profile", () => {
+it("reserves the generated authorization root with an authorization header", () => {
   const db = new DatabaseSync(":memory:");
   try {
     expect(() =>
       createClient({
         profile: "authorization",
-        program:
-          '// @verdict:validate profile=general\nauthorize(User:alice, "read", Document:doc);',
+        program: '@profile("authorization")\nauthorize(User:alice, "read", Document:doc);',
         backend: createSqliteBackend(
           createSqliteSource({ adapter: createNodeSqliteAdapter(db), sources: [] }),
         ),
@@ -249,7 +281,7 @@ it.each(["PostgreSQL", "SQLite"] as const)(
 it("uses the construction general profile without injecting authorization behavior", () => {
   const db = new DatabaseSync(":memory:");
   const source =
-    '// @verdict:validate profile=authorization\nauthorize("custom"); allow(User:alice, "read", Document:doc);';
+    '@profile("general")\nauthorize("custom"); allow(User:alice, "read", Document:doc);';
   const construction = {
     profile: "general" as const,
     program: `@database("sqlite") ${source}`,

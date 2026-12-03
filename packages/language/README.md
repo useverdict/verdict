@@ -8,6 +8,8 @@ A file without a database directive uses its own facts and rules. Use bare `decl
 
 Start a SQL-backed program with `@database("postgres")` or `@database("sqlite")`. Use `@table(...)` for database facts and `@context` for request facts. A program can also receive table mappings from its host application.
 
+Add an optional `@profile("authorization")` or `@profile("general")` header before declarations to set the file's validation and execution profile. When combined with `@database(...)`, either header can come first.
+
 ## Installation
 
 ```sh
@@ -37,17 +39,20 @@ console.log(program.clauses.length, sources);
 ## Validation settings for tools
 
 ```verdict
-// @verdict:validate mode=script profile=general strict_arity=warn
+@profile("authorization")
+// @verdict:validate mode=script strict_arity=warn
 ```
 
-The editor and `verdict validate` use this comment to select validation settings. Without an explicit mode, a file with `@database(...)` is a program. Other files with top-level queries, assertions, query blocks, or fact updates are scripts. Everything else is a program, including files with imperative statements inside tests only.
+Use `@profile("authorization")` or `@profile("general")` as a file header before declarations (in either order with `@database(...)`) to set the profile across editor tooling, `verdict validate`, `createClient`, and the script runner. If a host option or CLI `--profile` flag disagrees with an explicit `@profile(...)` header, validation fails with `profile-mismatch`.
 
-Programs default to the `authorization` profile and scripts default to `general`. You can also set these options in the comment.
+The editor and `verdict validate` also read `// @verdict:validate` comments for tooling settings (`mode`, `negation`, and `strict_arity`). Without an explicit mode, a file with `@database(...)` is a program. Other files with top-level queries, assertions, query blocks, or fact updates are scripts. Everything else is a program, including files with imperative statements inside tests only.
+
+Without an `@profile(...)` header, an explicit host option or CLI `--profile` flag sets the profile. Otherwise, mode detection selects the default profile: `authorization` for declarative programs and headerless inline-test files, and `general` for scripts with top-level imperative statements and no `@database(...)`.
+
+You can also set these options in a `// @verdict:validate` comment:
 
 - `negation=fact_only` requires `not` in a rule to apply directly to one set of facts with no rules defining it. It rejects negated comparisons and compound expressions. Two adjacent uses of `not` cancel each other out. `negation=unrestricted` skips this extra restriction and still checks the language's usual rules for negation.
 - `strict_arity=warn` warns when the same name is used with different supported numbers of arguments. For example, Verdict treats `member(user)` and `member(user, team)` as separate predicates. `strict_arity=off` suppresses this warning.
-
-Host options take precedence over comment settings. Execution through `createClient` or the script runner ignores validation comments.
 
 ## Main exports
 
