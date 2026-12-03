@@ -903,3 +903,10 @@ describe("signed int64 literals", () => {
     }
   });
 });
+
+it.each(["p(_) if q(1);", "p(x) if q(x) and x = _;", "p(x) if q(x, _: Environment);"])(
+  "rejects a wildcard outside an unqualified body argument in %s",
+  (source) => {
+    expect(parse(source)).toMatchObject({ ok: false });
+  },
+);

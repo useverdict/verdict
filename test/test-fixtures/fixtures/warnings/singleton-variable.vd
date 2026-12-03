@@ -4,4 +4,4 @@ has_role(User:alice, "viewer", Document:readme);
 allow(usr, "view", resource) if has_role(user, "viewer", resource);
 //^ warning: Unsafe variable 'usr' in rule head: not bound by a positive body condition
 //^ warning: Variable 'usr' appears only once in this rule
-//^ warning: Variable 'user' appears only once in this rule
+//^ warning: Variable 'user' appears only once in this rule. Use '_' if this argument is intentionally unused

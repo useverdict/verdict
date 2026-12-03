@@ -466,3 +466,18 @@ describe("inferred validation settings", () => {
     expect(extractSemanticDiagnostics(tree.rootNode)).toEqual([]);
   });
 });
+
+it.each([
+  ["ok(x) if p(x, e);", "e", true],
+  ["ok(x) if p(x, e: Environment);", "e", false],
+  ["ok(e) if p(1, 2);", "e", false],
+  ["ok(x) if p(x, 1) and x = e;", "e", false],
+])("suggests a wildcard only for an unqualified body argument in %s", (source, name, suggest) => {
+  const diagnostic = semanticDiagnosticsFor(source).find(
+    (entry) => entry.code === "singleton-variable",
+  );
+  const message = `Variable '${name}' appears only once in this rule`;
+  expect(diagnostic?.message).toBe(
+    suggest ? message + ". Use '_' if this argument is intentionally unused" : message,
+  );
+});

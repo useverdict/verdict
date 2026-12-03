@@ -6,6 +6,10 @@ Verdict is a typed, Datalog-based logic programming language with support for ru
 
 A file without a database directive uses its own facts and rules. Use bare `declare` statements to describe the types and arity of facts defined in the file. Every predicate used in a rule body needs a matching declaration, fact, or rule head.
 
+Use `_` as an unqualified argument in a rule-body predicate to match a value without naming it. Each wildcard matches independently. For a mapped column, the match requires a non-NULL value. A condition such as `not blocked(user, _)` checks that no matching row has a value in the second argument. Rule heads and comparisons require named variables or concrete values.
+
+The `singleton-variable` diagnostic suggests `_` for an unqualified body predicate argument used only once. Keep a named variable to preserve its type qualifier.
+
 Start a SQL-backed program with `@database("postgres")` or `@database("sqlite")`. Use `@table(...)` for database facts and `@context` for request facts. A program can also receive table mappings from its host application.
 
 Add an optional `@profile("authorization")` or `@profile("general")` header before declarations to set the file's validation and execution profile. When combined with `@database(...)`, either header can come first.

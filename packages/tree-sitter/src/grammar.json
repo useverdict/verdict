@@ -1464,7 +1464,7 @@
       "members": [
         {
           "type": "SYMBOL",
-          "name": "_body_term"
+          "name": "_body_argument"
         },
         {
           "type": "REPEAT",
@@ -1477,10 +1477,28 @@
               },
               {
                 "type": "SYMBOL",
-                "name": "_body_term"
+                "name": "_body_argument"
               }
             ]
           }
+        }
+      ]
+    },
+    "_body_argument": {
+      "type": "CHOICE",
+      "members": [
+        {
+          "type": "SYMBOL",
+          "name": "_body_term"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "STRING",
+            "value": "_"
+          },
+          "named": true,
+          "value": "anonymous_variable"
         }
       ]
     },

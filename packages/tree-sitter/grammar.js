@@ -236,7 +236,8 @@ module.exports = grammar({
         optional(alias($.body_arg_list, $.arg_list)),
         ")",
       ),
-    body_arg_list: ($) => seq($._body_term, repeat(seq(",", $._body_term))),
+    body_arg_list: ($) => seq($._body_argument, repeat(seq(",", $._body_argument))),
+    _body_argument: ($) => choice($._body_term, alias("_", $.anonymous_variable)),
 
     comp_op: (_) => choice("=", "!=", "<", "<=", ">", ">="),
 

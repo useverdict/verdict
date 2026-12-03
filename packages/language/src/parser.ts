@@ -658,16 +658,16 @@ const COMPARISON_OPERATORS: Partial<Record<Token["kind"], ComparisonOperator>> =
 // Predicate
 // ---------------------------------------------------------------------------
 
-function parsePredicate(cursor: Cursor, allowProperty = false): PredicateNode {
+function parsePredicate(cursor: Cursor, inRuleBody = false): PredicateNode {
   const nameToken = cursor.expect("IDENT");
   cursor.expect("LPAREN");
 
   const args: TermNode[] = [];
   if (cursor.peek().kind !== "RPAREN") {
-    args.push(parsePredicateArg(cursor, allowProperty));
+    args.push(parsePredicateArg(cursor, inRuleBody));
     while (cursor.peek().kind === "COMMA") {
       cursor.advance(); // consume ','
-      args.push(parsePredicateArg(cursor, allowProperty));
+      args.push(parsePredicateArg(cursor, inRuleBody));
     }
   }
 
@@ -681,9 +681,10 @@ function parsePredicate(cursor: Cursor, allowProperty = false): PredicateNode {
  * Qualified variables are only valid in predicate argument position — not in
  * comparisons or other term contexts where any value may appear.
  */
-function parsePredicateArg(cursor: Cursor, allowProperty = false): TermNode {
+function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
+  const argumentKind = cursor.peek().kind;
   let term: TermNode;
-  if (cursor.queryMode && cursor.peek().kind === "QUESTION") {
+  if (cursor.queryMode && argumentKind === "QUESTION") {
     cursor.advance();
     if (cursor.programQuery && cursor.peek().kind !== "IDENT")
       throw new ParseError(
@@ -692,16 +693,20 @@ function parsePredicateArg(cursor: Cursor, allowProperty = false): TermNode {
       );
     term = parseVariable(cursor);
     if (cursor.programQuery) cursor.projection.push(term.name);
-  } else if (cursor.queryMode && ["STAR", "UNDERSCORE"].includes(cursor.peek().kind)) {
+  } else if (
+    (argumentKind === "UNDERSCORE" && (inRuleBody || cursor.queryMode)) ||
+    (argumentKind === "STAR" && cursor.queryMode)
+  ) {
     const token = cursor.advance();
-    cursor.usedAnonymous = true;
+    if (cursor.queryMode) cursor.usedAnonymous = true;
     // Leading underscores cannot name source variables, so generated names cannot alias user bindings.
     term = {
       kind: "variable",
       name: `${cursor.programQuery ? "__program_anonymous" : "_anonymous"}${cursor.anonymous++}`,
       span: token.span,
     };
-  } else term = parseTerm(cursor, allowProperty);
+    if (inRuleBody) return term;
+  } else term = parseTerm(cursor, inRuleBody);
 
   // A colon after a variable introduces an identity or primitive qualifier.
   if (term.kind === "variable" && cursor.peek().kind === "COLON") {

@@ -36,6 +36,19 @@ async function validate(source: string, flags: Record<string, boolean | string> 
 }
 
 describe("verdict validate", () => {
+  it("accepts a wildcard in a mapped predicate argument", async () => {
+    const output = await validate(`
+      @database("postgres")
+      @table("secrets", id: "text", env_id: "text", archived: "boolean")
+      declare secret(Secret, Environment, boolean);
+      @context declare restricted(User);
+      deny(user: User, "read", resource: Secret) if
+        restricted(user) and secret(resource, _, false);
+    `);
+    expect(output.result.diagnostics).toEqual([]);
+    expect(output.exitCode).toBe(0);
+  });
+
   it.each([
     [{}, 1, 1],
     [{ "allow-warnings": true }, 0, 1],

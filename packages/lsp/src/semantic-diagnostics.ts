@@ -209,6 +209,8 @@ function checkUnsafeHeadVariables(clause: SyntaxNode, diagnostics: Diagnostic[])
  */
 function checkSingletonVariables(clauses: SyntaxNode[], diagnostics: Diagnostic[]): void {
   for (const clause of clauses) {
+    const body = clauseBody(clause);
+    if (!body) continue;
     const counts = new Map<string, { count: number; firstNode: SyntaxNode }>();
     for (const variable of collectAllVariables(clause)) {
       const name = variableVarName(variable);
@@ -221,19 +223,18 @@ function checkSingletonVariables(clauses: SyntaxNode[], diagnostics: Diagnostic[
       }
     }
 
-    // Only flag variables that are actual variables (not constants/identities).
-    // A clause with a body that has singletons is suspicious.
-    // A ground fact with no body might legitimately use each variable once... wait,
-    // ground facts shouldn't have variables at all (unsafe head variable catches that).
-    // So we only flag singletons in clauses with bodies.
-    if (!clauseBody(clause)) continue;
-
     for (const [name, { count, firstNode }] of counts) {
       if (count === 1) {
+        const hint =
+          firstNode.parent?.type === "arg_list" &&
+          !firstNode.namedChildren.some((child) => child.type === "type_name") &&
+          firstNode.parent.parent?.parent?.type !== clause.type
+            ? ". Use '_' if this argument is intentionally unused"
+            : "";
         diagnostics.push(
           makeDiagnostic(
             firstNode,
-            `Variable '${name}' appears only once in this rule`,
+            `Variable '${name}' appears only once in this rule${hint}`,
             DiagnosticSeverity.Warning,
             "singleton-variable",
           ),
