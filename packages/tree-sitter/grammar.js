@@ -22,6 +22,7 @@ module.exports = grammar({
   word: ($) => $.identifier,
 
   conflicts: ($) => [
+    [$._query_term, $._argument],
     [$._query_term, $._term],
     [$.variable, $.query_variable],
   ],
@@ -175,12 +176,13 @@ module.exports = grammar({
         $.runtime_constant,
         $.demand_variable,
         $.anonymous_variable,
+        alias($.query_star, $.anonymous_variable),
       ),
     query_variable: ($) =>
       prec(
         -1,
         seq(
-          alias($.identifier, $.var_name),
+          alias(choice($.identifier, $._underscore_name), $.var_name),
           optional(
             seq(
               ":",
@@ -190,7 +192,9 @@ module.exports = grammar({
         ),
       ),
     demand_variable: ($) => seq("?", alias($.query_variable, $.variable)),
-    anonymous_variable: (_) => choice("_", "*"),
+    anonymous_variable: ($) => seq("_", optional($._qualifier)),
+    query_star: ($) => seq("*", optional($._qualifier)),
+    _qualifier: ($) => seq(":", choice($.type_name, alias($.identifier, $.type_name))),
 
     // Line comment: // until end of line.
     comment: (_) => token(seq("//", /[^\n]*/)),
@@ -237,7 +241,7 @@ module.exports = grammar({
         ")",
       ),
     body_arg_list: ($) => seq($._body_argument, repeat(seq(",", $._body_argument))),
-    _body_argument: ($) => choice($._body_term, alias("_", $.anonymous_variable)),
+    _body_argument: ($) => choice($._argument, $.property_access),
 
     comp_op: (_) => choice("=", "!=", "<", "<=", ">", ">="),
 
@@ -252,7 +256,8 @@ module.exports = grammar({
         ")",
       ),
 
-    arg_list: ($) => seq($._term, repeat(seq(",", $._term))),
+    arg_list: ($) => seq($._argument, repeat(seq(",", $._argument))),
+    _argument: ($) => choice($._term, $.anonymous_variable),
 
     _term: ($) =>
       choice($.identity, $.variable, $.boolean, $.string, $.integer, $.runtime_constant),
@@ -269,10 +274,7 @@ module.exports = grammar({
     variable: ($) =>
       prec(
         -1,
-        seq(
-          alias($.identifier, $.var_name),
-          optional(seq(":", choice($.type_name, alias($.identifier, $.type_name)))),
-        ),
+        seq(alias(choice($.identifier, $._underscore_name), $.var_name), optional($._qualifier)),
       ),
 
     type_name: (_) => /[A-Z][a-zA-Z0-9]*/,
@@ -280,6 +282,7 @@ module.exports = grammar({
     // Single identifier token — label, pred_name, and var_name are all the
     // same lexically, distinguished by syntactic position via alias().
     identifier: (_) => /[a-z][a-zA-Z0-9_]*/,
+    _underscore_name: (_) => /_[a-zA-Z0-9_]+/,
 
     runtime_constant: (_) => /\$[a-zA-Z_][a-zA-Z0-9_]*/,
 

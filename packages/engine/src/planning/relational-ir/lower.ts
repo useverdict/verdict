@@ -561,9 +561,16 @@ function constructRelational(
                 clause.goal,
                 { bound: new Map(), pending: [] },
                 (goal, bound) => {
+                  // A head qualifier needs its caller-supplied value before the type check.
+                  const typedTerm = goal.kind === "type" ? goal.term : undefined;
                   if (
-                    (goal.kind === "compare" || goal.kind === "not") &&
-                    goal.requiredBindings.some((variable) => !bound.has(variable))
+                    ((goal.kind === "compare" || goal.kind === "not") &&
+                      goal.requiredBindings.some((variable) => !bound.has(variable))) ||
+                    (typedTerm?.kind === "variable" &&
+                      !bound.has(typedTerm.variable) &&
+                      clause.head.some(
+                        (term) => term.kind === "variable" && term.variable === typedTerm.variable,
+                      ))
                   )
                     requiresInput = true;
                 },

@@ -58,8 +58,6 @@ function readToken(source: string, start: number): Token {
       return tok("DOT", start, start + 1, source);
     case "?":
       return tok("QUESTION", start, start + 1, source);
-    case "_":
-      return tok("UNDERSCORE", start, start + 1, source);
     case "*":
       return tok("STAR", start, start + 1, source);
     case "(":
@@ -123,7 +121,7 @@ function readToken(source: string, start: number): Token {
   }
 
   // Identifier or keyword — uppercase start → TYPE_NAME, lowercase → IDENT/keyword
-  if (isAlpha(ch)) {
+  if (isAlpha(ch) || ch === "_") {
     return readIdentOrKeyword(source, start);
   }
 
@@ -172,6 +170,9 @@ function readIdentOrKeyword(source: string, start: number): Token {
 
   const text = source.slice(start, end);
   const span: Span = { start, end };
+
+  if (text === "_") return { kind: "UNDERSCORE", text, span };
+  if (text.startsWith("_")) return { kind: "IDENT", text, span };
 
   // Reserved words are all lowercase — only check if first char is lowercase
   if (isLowercase(source[start])) {

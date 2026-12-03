@@ -468,16 +468,30 @@ describe("inferred validation settings", () => {
 });
 
 it.each([
-  ["ok(x) if p(x, e);", "e", true],
-  ["ok(x) if p(x, e: Environment);", "e", false],
-  ["ok(e) if p(1, 2);", "e", false],
-  ["ok(x) if p(x, 1) and x = e;", "e", false],
-])("suggests a wildcard only for an unqualified body argument in %s", (source, name, suggest) => {
+  ["ok(x) if p(x, e);", "e", "_"],
+  ["ok(x) if p(x, e: Environment);", "e", "_: Environment"],
+  ["ok(e) if p(1, 2);", "e", "_"],
+  ["ok(x) if p(x, 1) and x = e;", "e", null],
+])("suggests a wildcard for a singleton predicate argument in %s", (source, name, wildcard) => {
   const diagnostic = semanticDiagnosticsFor(source).find(
     (entry) => entry.code === "singleton-variable",
   );
   const message = `Variable '${name}' appears only once in this rule`;
   expect(diagnostic?.message).toBe(
-    suggest ? message + ". Use '_' if this argument is intentionally unused" : message,
+    wildcard ? message + `. Use '${wildcard}' if this argument is intentionally unused` : message,
   );
 });
+
+it.each(["ok(_value) if p(_value);", "ok(1) if p(1) and _value = 1;", "ok(1) if p(_value.field);"])(
+  "warns when an underscore-prefixed name is used in %s",
+  (source) => {
+    expect(
+      semanticDiagnosticsFor(source).filter((entry) => entry.code === "used-underscore-variable"),
+    ).toEqual([
+      expect.objectContaining({
+        severity: DiagnosticSeverity.Warning,
+        message: expect.stringContaining("Remove the leading underscore"),
+      }),
+    ]);
+  },
+);

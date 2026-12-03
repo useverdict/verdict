@@ -221,7 +221,7 @@ function parseScope(
     cursor.queryMode = true;
     cursor.programQuery = true;
     cursor.projection = [];
-    cursor.usedAnonymous = false;
+    cursor.usedQueryWildcard = false;
     const head = parsePredicate(cursor);
     cursor.queryMode = false;
     cursor.programQuery = false;
@@ -235,9 +235,9 @@ function parseScope(
         span: { start: statementStart, end },
       });
     } else {
-      if (cursor.projection.length || cursor.usedAnonymous)
+      if (cursor.projection.length || cursor.usedQueryWildcard)
         throw new ParseError(
-          "Demand markers and anonymous arguments require a query statement",
+          "Demand markers and star wildcards require a query statement",
           statementStart,
         );
       let body: BodyNode | undefined;
@@ -357,7 +357,7 @@ function parseAssertion(cursor: Cursor): ProgramAssertionNode {
 
 function parseFactDeclaration(cursor: Cursor): FactDeclarationNode {
   const start = cursor.advance().span.start;
-  const name = cursor.expect("IDENT").text;
+  const name = parsePredicateName(cursor).text;
   cursor.expect("LPAREN");
   const types: FactDeclarationType[] = [];
   while (cursor.peek().kind !== "RPAREN") {
@@ -512,14 +512,11 @@ function parseClause(cursor: Cursor): ClauseNode {
 }
 
 /**
- * A label is syntactically identical to an IDENT — labels, predicate names,
- * and variable names all share the same identifier character set. The parser
- * distinguishes them by position: an IDENT followed by COLON before the
- * clause head is a label.
+ * A label uses a predicate-style identifier followed by a colon before the rule head.
  */
 function isLabelStart(cursor: Cursor, offset: number): boolean {
-  const kind = cursor.peekAt(offset)?.kind;
-  return kind === "IDENT";
+  const token = cursor.peekAt(offset);
+  return token?.kind === "IDENT" && !token.text.startsWith("_");
 }
 
 // ---------------------------------------------------------------------------
@@ -659,7 +656,7 @@ const COMPARISON_OPERATORS: Partial<Record<Token["kind"], ComparisonOperator>> =
 // ---------------------------------------------------------------------------
 
 function parsePredicate(cursor: Cursor, inRuleBody = false): PredicateNode {
-  const nameToken = cursor.expect("IDENT");
+  const nameToken = parsePredicateName(cursor);
   cursor.expect("LPAREN");
 
   const args: TermNode[] = [];
@@ -676,13 +673,22 @@ function parsePredicate(cursor: Cursor, inRuleBody = false): PredicateNode {
   return { kind: "predicate", name: nameToken.text, args, span };
 }
 
+/** Predicate identifiers retain their letter-starting syntax. */
+function parsePredicateName(cursor: Cursor): Token {
+  const token = cursor.expect("IDENT");
+  if (token.text.startsWith("_"))
+    throw new ParseError("Predicate names cannot begin with an underscore", token.span.start);
+  return token;
+}
+
 /**
  * Parse a predicate argument: any term, plus variables qualified by identity or primitive types.
  * Qualified variables are only valid in predicate argument position — not in
  * comparisons or other term contexts where any value may appear.
  */
 function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
-  const argumentKind = cursor.peek().kind;
+  const argument = cursor.peek();
+  const argumentKind = argument.kind;
   let term: TermNode;
   if (cursor.queryMode && argumentKind === "QUESTION") {
     cursor.advance();
@@ -693,25 +699,22 @@ function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
       );
     term = parseVariable(cursor);
     if (cursor.programQuery) cursor.projection.push(term.name);
-  } else if (
-    (argumentKind === "UNDERSCORE" && (inRuleBody || cursor.queryMode)) ||
-    (argumentKind === "STAR" && cursor.queryMode)
-  ) {
+  } else if (argumentKind === "UNDERSCORE" || (argumentKind === "STAR" && cursor.queryMode)) {
     const token = cursor.advance();
-    if (cursor.queryMode) cursor.usedAnonymous = true;
-    // Leading underscores cannot name source variables, so generated names cannot alias user bindings.
+    if (argumentKind === "STAR") cursor.usedQueryWildcard = true;
+    // The lexer reserves # outside identifiers so each wildcard has a private binding.
     term = {
       kind: "variable",
-      name: `${cursor.programQuery ? "__program_anonymous" : "_anonymous"}${cursor.anonymous++}`,
+      name: `#${cursor.anonymous++}`,
       span: token.span,
     };
-    if (inRuleBody) return term;
   } else term = parseTerm(cursor, inRuleBody);
 
   // A colon after a variable introduces an identity or primitive qualifier.
   if (term.kind === "variable" && cursor.peek().kind === "COLON") {
     const nextNext = cursor.peekAt(1);
     if (cursor.queryMode && nextNext?.kind === "STAR") {
+      cursor.usedQueryWildcard = true;
       cursor.advance();
       cursor.advance();
       return term;
@@ -721,7 +724,7 @@ function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
     if (reserved && !primitive) throw new ParseError(reserved, nextNext!.span.start);
     if (nextNext?.kind !== "TYPE_NAME" && !(nextNext?.kind === "IDENT" && primitive)) {
       throw new ParseError(
-        `Expected an identity type (CamelCase), int, string, or boolean after '${term.name}:', got '${nextNext?.text ?? "end of input"}'`,
+        `Expected an identity type (CamelCase), int, string, or boolean after '${argument.text}:', got '${nextNext?.text ?? "end of input"}'`,
         nextNext?.span.start ?? cursor.peek().span.start,
       );
     }
@@ -764,6 +767,8 @@ function parseTerm(cursor: Cursor, allowProperty = false): TermNode {
       if (!allowProperty || cursor.peek().kind !== "DOT") return receiver;
       cursor.advance();
       const property = cursor.expect("IDENT");
+      if (property.text.startsWith("_"))
+        throw new ParseError("Property names cannot begin with an underscore", property.span.start);
       return {
         kind: "property-access",
         receiver,
@@ -869,7 +874,7 @@ class Cursor {
   anonymous = 0;
   programQuery = false;
   projection: string[] = [];
-  usedAnonymous = false;
+  usedQueryWildcard = false;
 
   constructor(
     private readonly tokens: Token[],

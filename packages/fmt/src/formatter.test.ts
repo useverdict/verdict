@@ -402,9 +402,10 @@ it("formats the profile header and preserves directive order on roundtrip", asyn
   expect(await format(formatted)).toBe(formatted);
 });
 
-it("round-trips wildcard arguments in positive and negated body predicates", async () => {
-  const source = "ok(x) if p(x,_,_) and not blocked( x , _ )";
-  const expected = "ok(x) if\n  p(x, _, _) and\n  not blocked(x, _);\n";
+it("round-trips wildcard arguments in heads and positive and negated body predicates", async () => {
+  const source = "ok(x,_,_:Document) if p(x,_:int,_env:string) and not blocked( x , _ )";
+  const expected =
+    "ok(x, _, _: Document) if\n  p(x, _: int, _env: string) and\n  not blocked(x, _);\n";
   expect(await format(source)).toBe(expected);
   expect(await format(expected)).toBe(expected);
 });

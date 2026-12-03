@@ -6,9 +6,9 @@ Verdict is a typed, Datalog-based logic programming language with support for ru
 
 A file without a database directive uses its own facts and rules. Use bare `declare` statements to describe the types and arity of facts defined in the file. Every predicate used in a rule body needs a matching declaration, fact, or rule head.
 
-Use `_` as an unqualified argument in a rule-body predicate to match a value without naming it. Each wildcard matches independently. For a mapped column, the match requires a non-NULL value. A condition such as `not blocked(user, _)` checks that no matching row has a value in the second argument. Rule heads and comparisons require named variables or concrete values.
+Use `_` as a whole argument in a rule head or body predicate. In a head, `_` accepts the value supplied by a concrete check; in a body, each wildcard matches independently (and requires a non-NULL value for a mapped column). A qualifier such as `_: Document` or `_: string` restricts the wildcard to that type. Comparisons and attribute access require named variables or concrete values.
 
-The `singleton-variable` diagnostic suggests `_` for an unqualified body predicate argument used only once. Keep a named variable to preserve its type qualifier.
+An underscore-prefixed name such as `_resource` marks an intentionally unused argument for the editor and CLI while keeping ordinary variable semantics. `verdict validate` suppresses `singleton-variable` and `unsafe-head-variable` for `_`, `_: Type`, and single-use `_`-prefixed variables, and emits `used-underscore-variable` when a `_`-prefixed variable is repeated or used in a comparison or attribute access.
 
 Start a SQL-backed program with `@database("postgres")` or `@database("sqlite")`. Use `@table(...)` for database facts and `@context` for request facts. A program can also receive table mappings from its host application.
 
