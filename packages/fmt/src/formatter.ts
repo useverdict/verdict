@@ -446,6 +446,11 @@ function formatArgList(node: SyntaxNode): FormatResult {
 
 function formatTerm(node: SyntaxNode): string {
   switch (node.type) {
+    case "anonymous_variable": {
+      const qualifier = findChildByType(node, "type_name");
+      const wildcard = node.text[0];
+      return qualifier ? `${wildcard}: ${qualifier.text}` : wildcard;
+    }
     case "demand_variable":
       return "?" + formatTerm(findChildByType(node, "variable")!);
     case "property_access":

@@ -903,3 +903,30 @@ describe("signed int64 literals", () => {
     }
   });
 });
+
+it("keeps anonymous arguments independent of underscored variables", () => {
+  const result = parseProgram("p(_: Document, _anonymous0: string) if q(_anonymous0, _: int);");
+  expect(result).toMatchObject({
+    ok: true,
+    program: {
+      clauses: [
+        {
+          head: {
+            args: [
+              { variable: { name: "#0" }, qualifier: "Document" },
+              { variable: { name: "_anonymous0" }, qualifier: "string" },
+            ],
+          },
+          body: { args: [{ name: "_anonymous0" }, { variable: { name: "#1" }, qualifier: "int" }] },
+        },
+      ],
+    },
+  });
+});
+
+it.each(["p(x) if q(x) and x = _;", "p(x) if q(_.field);", "_p(x) if q(x);", "p(x) if _q(x);"])(
+  "rejects unsupported underscore syntax in %s",
+  (source) => {
+    expect(parse(source)).toMatchObject({ ok: false });
+  },
+);

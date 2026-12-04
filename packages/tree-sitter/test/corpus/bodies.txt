@@ -1,4 +1,52 @@
 ================================================================================
+Typed and untyped rule wildcards and named underscore variables
+================================================================================
+
+deny(user, _, _: Document) if membership(user, _: string, _env: Environment);
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable (var_name))
+        (anonymous_variable)
+        (anonymous_variable (type_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable (var_name))
+          (anonymous_variable (type_name))
+          (variable (var_name) (type_name)))))))
+
+================================================================================
+Independent wildcards in a rule-body predicate
+================================================================================
+
+allow(x) if membership(x, _, _)
+
+--------------------------------------------------------------------------------
+
+(program
+  (clause
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))
+          (anonymous_variable)
+          (anonymous_variable))))))
+
+================================================================================
 Rule with if body — single predicate
 ================================================================================
 

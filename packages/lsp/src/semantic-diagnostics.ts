@@ -189,11 +189,11 @@ function checkUnsafeHeadVariables(clause: SyntaxNode, diagnostics: Diagnostic[])
   const positiveVars = collectPositiveBodyVariables(body);
 
   for (const { name, node } of headVars) {
-    if (!positiveVars.has(name)) {
+    if (!name.startsWith("_") && !positiveVars.has(name)) {
       diagnostics.push(
         makeDiagnostic(
           node,
-          `Unsafe variable '${name}' in rule head: not bound by a positive body condition`,
+          `Unsafe variable '${name}' in rule head: not bound by a positive body condition. Use an underscore-prefixed name if the caller supplies this argument`,
           DiagnosticSeverity.Warning,
           "unsafe-head-variable",
         ),
@@ -209,31 +209,49 @@ function checkUnsafeHeadVariables(clause: SyntaxNode, diagnostics: Diagnostic[])
  */
 function checkSingletonVariables(clauses: SyntaxNode[], diagnostics: Diagnostic[]): void {
   for (const clause of clauses) {
-    const counts = new Map<string, { count: number; firstNode: SyntaxNode }>();
+    const body = clauseBody(clause);
+    if (!body) continue;
+    const counts = new Map<
+      string,
+      { count: number; firstNode: SyntaxNode; usedInExpression: boolean }
+    >();
     for (const variable of collectAllVariables(clause)) {
       const name = variableVarName(variable);
       if (!name) continue;
+      const usedInExpression =
+        variable.parent?.type === "comparison" || variable.parent?.type === "property_access";
       const entry = counts.get(name);
       if (entry) {
         entry.count++;
+        entry.usedInExpression ||= usedInExpression;
       } else {
-        counts.set(name, { count: 1, firstNode: variable });
+        counts.set(name, { count: 1, firstNode: variable, usedInExpression });
       }
     }
 
-    // Only flag variables that are actual variables (not constants/identities).
-    // A clause with a body that has singletons is suspicious.
-    // A ground fact with no body might legitimately use each variable once... wait,
-    // ground facts shouldn't have variables at all (unsafe head variable catches that).
-    // So we only flag singletons in clauses with bodies.
-    if (!clauseBody(clause)) continue;
-
-    for (const [name, { count, firstNode }] of counts) {
-      if (count === 1) {
+    for (const [name, { count, firstNode, usedInExpression }] of counts) {
+      if (name.startsWith("_")) {
+        if (count > 1 || usedInExpression) {
+          diagnostics.push(
+            makeDiagnostic(
+              firstNode,
+              `Variable '${name}' is used in this rule. Remove the leading underscore to show that it is used`,
+              DiagnosticSeverity.Warning,
+              "used-underscore-variable",
+            ),
+          );
+        }
+      } else if (count === 1) {
+        const qualifier = firstNode.namedChildren.find((child) => child.type === "type_name");
+        const wildcard = qualifier ? `_: ${qualifier.text}` : "_";
+        const hint =
+          firstNode.parent?.type === "arg_list"
+            ? `. Use '${wildcard}' if this argument is intentionally unused`
+            : "";
         diagnostics.push(
           makeDiagnostic(
             firstNode,
-            `Variable '${name}' appears only once in this rule`,
+            `Variable '${name}' appears only once in this rule${hint}`,
             DiagnosticSeverity.Warning,
             "singleton-variable",
           ),

@@ -36,6 +36,30 @@ async function validate(source: string, flags: Record<string, boolean | string> 
 }
 
 describe("verdict validate", () => {
+  it("accepts intentionally unused predicate arguments without warnings", async () => {
+    const output = await validate(`
+      @database("postgres")
+      @table("secrets", id: "text", env_id: "text", archived: "boolean")
+      declare secret(Secret, Environment, boolean);
+      @context declare restricted(User);
+      deny(user: User, _: string, _resource: Secret) if
+        restricted(user) and secret(_, _env: Environment, false);
+    `);
+    expect(output.result.diagnostics).toEqual([]);
+    expect(output.exitCode).toBe(0);
+  });
+
+  it("reports a used underscore-prefixed variable as a warning", async () => {
+    const output = await validate(`
+      declare member(User);
+      allow(_user: User) if member(_user);
+    `);
+    expect(output.result.diagnostics).toEqual([
+      expect.objectContaining({ code: "used-underscore-variable", severity: "warning" }),
+    ]);
+    expect(output.exitCode).toBe(1);
+  });
+
   it.each([
     [{}, 1, 1],
     [{ "allow-warnings": true }, 0, 1],

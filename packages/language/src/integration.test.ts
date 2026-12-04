@@ -47,6 +47,45 @@ describe("parseAndCompile + captured SQLite evaluation", () => {
     ).toEqual({ kind: "boolean", result: false });
   });
 
+  it("matches different values in independent rule-body wildcard positions", () => {
+    const rules = parseAndCompileProgramRules(`
+      declare membership(User, string, string);
+      allow(actor) if membership(actor, _, _);
+    `);
+    const actor = { kind: "identity", type: "User", id: "alice" } as const;
+    const store = storeOf({
+      name: "membership",
+      terms: [actor, { kind: "constant", value: "editor" }, { kind: "constant", value: "core" }],
+    });
+
+    expect(evaluateWithSqlite(rules, store, { name: "allow", terms: [actor] })).toEqual({
+      kind: "boolean",
+      result: true,
+    });
+  });
+
+  it("matches a wildcard locally within a negated predicate", () => {
+    const rules = parseAndCompileProgramRules(`
+      declare blocked(User, string);
+      allowed(actor) if not blocked(actor, _);
+    `);
+    const alice = { kind: "identity", type: "User", id: "alice" } as const;
+    const bob = { kind: "identity", type: "User", id: "bob" } as const;
+    const store = storeOf({
+      name: "blocked",
+      terms: [alice, { kind: "constant", value: "suspended" }],
+    });
+
+    expect(evaluateWithSqlite(rules, store, { name: "allowed", terms: [alice] })).toEqual({
+      kind: "boolean",
+      result: false,
+    });
+    expect(evaluateWithSqlite(rules, store, { name: "allowed", terms: [bob] })).toEqual({
+      kind: "boolean",
+      result: true,
+    });
+  });
+
   it("evaluates a boolean query against a single-rule policy", () => {
     const rules = parseAndCompile(
       'allow(actor, "view", resource) if has_role(actor, "viewer", resource)',
