@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/sqlite",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "SQLite backend and node:sqlite adapter for Verdict authorization",
   "keywords": [
     "authorization",
