@@ -92,3 +92,51 @@ Database before profile
 (program
   (database_directive (string))
   (profile_directive (string)))
+
+==================
+Scalar definitions and assignments
+==================
+declare $count: int;
+const $admin = User:alice;
+let $count = -1;
+declare $label: string;
+declare $active: boolean;
+const(1); let: let(2);
+test "local" {
+  declare $user: User;
+  const $enabled = true;
+  let $user = User:bob;
+  query { let $count = 2; p($count)?; }
+}
+---
+(program
+  (runtime_declaration (runtime_constant) (type_name))
+  (runtime_const_declaration (runtime_constant) (identity (type_name) (ident_value)))
+  (runtime_assignment (runtime_constant) (integer))
+  (runtime_declaration (runtime_constant) (type_name))
+  (runtime_declaration (runtime_constant) (type_name))
+  (clause (predicate (pred_name) (arg_list (integer))))
+  (clause (label) (predicate (pred_name) (arg_list (integer))))
+  (test_block (string)
+    (runtime_declaration (runtime_constant) (type_name))
+    (runtime_const_declaration (runtime_constant) (boolean))
+    (runtime_assignment (runtime_constant) (identity (type_name) (ident_value)))
+    (query_block
+      (runtime_assignment (runtime_constant) (integer))
+      (query_statement (predicate (pred_name) (arg_list (runtime_constant)))))))
+
+==================
+Scalar definitions are excluded from query blocks
+:error
+==================
+query { declare $count: int; const $limit = 1; }
+---
+(program)
+
+==================
+Scalar assignments require ground literals
+:error
+==================
+let $count = $other;
+---
+(program)

@@ -112,3 +112,51 @@ it.each([runSource, testSource])(
     );
   },
 );
+
+it("rebinds declared scalars in source order and restores the parent after a query block", () => {
+  const output = runSource(`
+    let $now = 1;
+    current($now);
+    before: current($now)?;
+    inner: query {
+      assert current(1);
+      let $now = 2;
+      current(value)?;
+      assert current(value) equals { current($now) };
+    }
+    assert current(1);
+    let $now = 3;
+    after: current(value)?;
+    declare $now: int;
+  `);
+  expect(output.results).toEqual([
+    { label: "before", predicate: "current", rows: [[1]] },
+    { label: "inner.0", predicate: "current", rows: [[2]] },
+    { label: "after", predicate: "current", rows: [[3]] },
+  ]);
+});
+
+it("fails only when a query reaches an unassigned scalar", () => {
+  const source = "declare $now: int; current($now); fixed(1);";
+  expect(runSource(source + "fixed(value)?;").results).toHaveLength(1);
+  expect(() => runSource(source + "current(value)?;")).toThrow(
+    expect.objectContaining({
+      code: "missing-runtime-bindings",
+    }),
+  );
+});
+
+it("isolates test bindings from the root and siblings", () => {
+  const report = testSource(`
+    declare $now: int;
+    let $now = 10;
+    current($now);
+    test "assigned" {
+      let $now = 20;
+      assert current(20);
+    }
+    test "unassigned" { assert not current(10); }
+  `);
+  expect(report.tests.map(({ passed }) => passed)).toEqual([true, false]);
+  expect(report.tests[1].diagnostics[0].message).toMatch(/Missing runtime bindings: now/);
+});

@@ -87,3 +87,17 @@ describe("DocumentState", () => {
     expect(state.getDiagnostics().length).toBeGreaterThan(0);
   });
 });
+
+it("validates scalar bindings through the language validator", () => {
+  const source = `declare $clock: int;
+const $limit = 2;
+let $clock = 1;
+query { let $clock = 2; let $limit = 3; }`;
+  const diagnostics = new DocumentState(parser, source).getDiagnostics();
+  expect(diagnostics.filter(({ severity }) => severity === DiagnosticSeverity.Error)).toEqual([
+    expect.objectContaining({
+      code: "immutable-runtime-variable",
+      range: expect.objectContaining({ start: { line: 3, character: 24 } }),
+    }),
+  ]);
+});

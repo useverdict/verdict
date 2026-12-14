@@ -1,5 +1,5 @@
 import { validateAuthorizationContextFacts } from "@useverdict/language";
-import type { Query, BindingsResult } from "@useverdict/engine";
+import type { Query, BindingsResult, EvaluationOptions } from "@useverdict/engine";
 import type { VerdictProgram } from "./index.js";
 import type { ClientReturn } from "./authorization.js";
 import { captureResultBounds } from "./result-bounds.js";
@@ -46,16 +46,19 @@ export class QueryLimitExceededError extends Error {
 /** Wrap native query execution with explicit completeness semantics and optional profile protection.
  * @param program Backend program, retaining its native per-call options and execution mode.
  * @param authorization Whether reserved authorization context facts must be rejected.
+ * @param checkRuntimeBindings Validates bindings against constants in the captured policy.
  * @returns A query operation with SQL-style limits and explicit metadata or strict overflow modes.
  */
 export function createQueryMethod<P extends VerdictProgram>(
   program: P,
   authorization: boolean,
+  checkRuntimeBindings: (options?: EvaluationOptions) => void,
 ): ClientQueryMethod<P> {
   const query = (
     query: Query,
     options?: QueryRequestOptions<P>,
   ): ClientReturn<P, BindingsResult | TruncatedQueryResult> => {
+    checkRuntimeBindings(options);
     if (authorization) validateAuthorizationContextFacts(options?.contextFacts);
     const { limit, overflow } = captureResultBounds(options);
     const captured = structuredClone(query);

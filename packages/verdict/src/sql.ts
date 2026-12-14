@@ -6,7 +6,7 @@ import type {
   SqlFragment,
   SqlPhysicalType,
 } from "@useverdict/engine/internal";
-import type { GroundTerm } from "@useverdict/engine";
+import type { EvaluationOptions, GroundTerm } from "@useverdict/engine";
 import { enumerationQuery } from "./authorization.js";
 import type { EnumerationArguments } from "./authorization.js";
 
@@ -74,6 +74,7 @@ export function column(ref: string, type?: string): SqlColumnReference {
 /** Attach authorization query conventions to a dialect's non-executing compiler. */
 export function sqlMethods<F extends CompositionFragment>(
   compile: (request: SqlCompositionRequest<F["physicalType"]>) => F,
+  checkRuntimeBindings: (options?: EvaluationOptions) => void,
 ): SqlMethods<F> {
   return Object.freeze({
     enumerate(
@@ -82,6 +83,7 @@ export function sqlMethods<F extends CompositionFragment>(
         options?: SqlEnumerateOptions<F["physicalType"]>,
       ]
     ) {
+      checkRuntimeBindings(options);
       validateAuthorizationContextFacts(options?.contextFacts);
       const { query, position } = enumerationQuery(actor, action, resource);
       const alias = options?.column === undefined ? "value" : options.column;
@@ -102,6 +104,7 @@ export function sqlMethods<F extends CompositionFragment>(
         options?: SqlExistsOptions<F["physicalType"]>,
       ]
     ) {
+      checkRuntimeBindings(options);
       validateAuthorizationContextFacts(options?.contextFacts);
       const isColumn = (value: GroundTerm | SqlColumnReference): value is SqlColumnReference =>
         value?.kind === "column";

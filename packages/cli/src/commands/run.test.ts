@@ -59,3 +59,22 @@ it("reports source diagnostics", async () => {
     diagnostics: [expect.objectContaining({ message: expect.any(String) })],
   });
 });
+
+it("reports query results with scoped scalar assignments", async () => {
+  const { report, exitCode } = await run(`
+    declare $clock: int;
+    const $label = "clock";
+    let $clock = 1;
+    reading($label, $clock);
+    inner: query { let $clock = 2; reading("clock", ?n)?; }
+    outer: reading("clock", ?n)?;
+  `);
+  expect(exitCode).toBe(0);
+  expect(report).toMatchObject({
+    passed: true,
+    results: [
+      { label: "inner.0", bindings: [{ n: 2 }] },
+      { label: "outer", bindings: [{ n: 1 }] },
+    ],
+  });
+});

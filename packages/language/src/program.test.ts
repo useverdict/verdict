@@ -80,9 +80,9 @@ describe("parseAndCompileScript", () => {
   });
 
   it.each([
-    ["p($now);", "unsupported-script-runtime"],
-    ["p($now)?;", "unsupported-script-runtime"],
-    ['test "clock" { query { p(1) if $now > 0; } }', "unsupported-script-runtime"],
+    ["p($now);", "undeclared-runtime-variable"],
+    ["p($now)?;", "undeclared-runtime-variable"],
+    ['test "clock" { query { p(1) if $now > 0; } }', "undeclared-runtime-variable"],
   ])("parses script restrictions and reports them during validation: %s", (source, code) => {
     const parsed = language.parseProgram(source);
     if (!parsed.ok) throw parsed.error;
@@ -188,4 +188,44 @@ assert p(value);`;
       language.parseAndCompileProgramRules(source, { profile: "general" }),
     ).not.toThrow();
   });
+});
+
+it("inlines constants declared after their use", () => {
+  const policy = language.parseAndCompileProgram("p($id); const $id = User:alice;");
+  expect(policy.clauses[0].head.terms).toEqual([{ kind: "identity", type: "User", id: "alice" }]);
+});
+
+it.each([
+  ["declare $x: int; declare $x: string;", "conflicting-runtime-variable"],
+  ["declare $x: int; const $x = 1;", "conflicting-runtime-variable"],
+  ["const $x = 1; const $x = 1;", "conflicting-runtime-variable"],
+  ["declare $x: Int;", "reserved-type-name"],
+  ["let $x = 1;", "undeclared-runtime-variable"],
+  ["const $x = 1; let $x = 2;", "immutable-runtime-variable"],
+  ["declare $x: User; let $x = Org:acme;", "runtime-variable-type-mismatch"],
+  ["declare $x: int; let $x = true;", "runtime-variable-type-mismatch"],
+])("reports scalar validation errors in %s", (source, code) => {
+  expect(() => language.parseAndCompileScript(source)).toThrow(
+    expect.objectContaining({
+      errors: expect.arrayContaining([expect.objectContaining({ code })]),
+    }),
+  );
+});
+
+it("retains declared runtime terms but rejects policy assignments", () => {
+  const policy = language.parseAndCompileProgram("p($x); declare $x: int; declare $x: int;");
+  expect(policy.clauses[0].head.terms).toEqual([{ kind: "runtime", name: "x" }]);
+  expect(() => language.parseAndCompileProgram("declare $x: int; let $x = 1;")).toThrow(
+    expect.objectContaining({
+      errors: [expect.objectContaining({ code: "imperative-program-statement" })],
+    }),
+  );
+});
+
+it.each([
+  ["const $x = value;", /ground scalar literal/],
+  ["declare $x: primitive;", /scalar type/],
+  ["query { const $x = true; }", /not allowed in query blocks/],
+])("rejects scalar statement syntax outside its contract: %s", (source, message) => {
+  expect(() => language.parseAndCompileScript(source)).toThrow(message);
 });

@@ -1,3 +1,5 @@
+import { inlineScalarConstants, scalarScope } from "./scalars.js";
+import type { ScalarDefinition } from "./ast.js";
 import { comparisonPredicates } from "./cacheable-negation.js";
 import { compileStorage } from "./storage.js";
 import { lowerProgramAttributes } from "./attribute-lowering.js";
@@ -42,6 +44,7 @@ export function validateProgramDeclarations(
   options: ProgramValidationOptions = {},
 ): ValidationError[] {
   const rootStatements = [
+    ...program.scalarAssignments.map(({ span }) => ({ span, statement: "Let assignments" })),
     ...program.mutations.map(({ span }) => ({ span, statement: "Mutations" })),
     ...program.assertions.map(({ span }) => ({ span, statement: "Assertions" })),
     ...program.queries.map(({ span }) => ({ span, statement: "Queries" })),
@@ -61,8 +64,25 @@ function validateDeclarations(
   program: ProgramNode,
   options: ProgramValidationOptions,
   script: boolean,
+  inherited?: { program: ProgramNode; definitions: ReadonlyMap<string, ScalarDefinition> },
 ): ValidationError[] {
-  const errors = validateScope(program, options, script);
+  const definitions = scalarScope(program, inherited?.definitions);
+  const errors = checkScalarDefinitions(program, definitions);
+  program = inlineScalarConstants(program, definitions);
+  if (inherited) {
+    const parent = inherited.program;
+    program = {
+      ...program,
+      clauses: [...parent.clauses, ...program.clauses],
+      factDeclarations: [...parent.factDeclarations, ...program.factDeclarations],
+      comments: parent.comments,
+      database: parent.database,
+      profile: parent.profile,
+      profileSpan: parent.profileSpan,
+      mutations: [...parent.mutations, ...program.mutations],
+    };
+  }
+  errors.push(...validateScope(program, options, script, definitions));
   if (resolveValidationOptions(program, options).profile !== "general")
     for (const fact of program.factDeclarations)
       if (fact.name === "authorize" && fact.annotations?.length)
@@ -72,19 +92,8 @@ function validateDeclarations(
           span: fact.span,
         });
   for (const block of [...program.tests, ...program.queryBlocks]) {
-    const combined: ProgramNode = {
-      ...block.scope,
-      clauses: [...program.clauses, ...block.scope.clauses],
-      factDeclarations: [...program.factDeclarations, ...block.scope.factDeclarations],
-      comments: program.comments,
-      database: program.database,
-      profile: program.profile,
-      profileSpan: program.profileSpan,
-      mutations: [...program.mutations, ...block.scope.mutations],
-      tests: [],
-    };
     errors.push(
-      ...validateDeclarations(combined, options, script).filter(
+      ...validateDeclarations(block.scope, options, script, { program, definitions }).filter(
         (error) => error.code !== "duplicate-policy-fact",
       ),
     );
@@ -141,10 +150,11 @@ function validateScope(
   program: ProgramNode,
   options: ProgramValidationOptions,
   script: boolean,
+  definitions: ReadonlyMap<string, ScalarDefinition>,
 ): ValidationError[] {
   const errors: ValidationError[] = [];
   program = lowerProgramAttributes(program);
-  checkScopeTerms(program, errors, script);
+  checkScopeTerms(program, errors, definitions);
   checkFactDeclarationLabels(program, errors);
   checkPredicateTermCounts(program, errors);
   errors.push(...validateProgramFacts(program));
@@ -165,20 +175,12 @@ function validateScope(
       },
       errors,
     );
-    for (const term of statement.predicate.args) {
-      if (!script && term.kind === "runtime")
-        errors.push({
-          code: "unsupported-runtime-statement",
-          message: "Runtime symbols are not supported in query or assertion statements",
-          span: term.span,
-        });
-    }
   }
   for (const assertion of program.assertions) {
     for (const expected of assertion.expected) {
       checkPredicateTermCount(expected, errors);
       for (const term of expected.args) {
-        if (!["identity", "integer", "string", "boolean"].includes(term.kind))
+        if (!["identity", "integer", "string", "boolean", "runtime"].includes(term.kind))
           errors.push({
             code: "non-ground-assertion-expected",
             message: "Expected assertion predicates must be ground",
@@ -191,7 +193,7 @@ function validateScope(
     for (const predicate of [...mutation.inserts, ...mutation.deletes]) {
       checkPredicateTermCount(predicate, errors);
       for (const term of predicate.args) {
-        if (!["identity", "integer", "string", "boolean"].includes(term.kind))
+        if (!["identity", "integer", "string", "boolean", "runtime"].includes(term.kind))
           errors.push({
             code: "non-ground-mutation",
             message: "Fact mutations must contain only ground predicates",
@@ -223,7 +225,67 @@ function validateScope(
   return errors;
 }
 
-function checkScopeTerms(program: ProgramNode, errors: ValidationError[], script: boolean): void {
+/** Validate Phase 1 definitions and every Phase 2 assignment against its effective scope. */
+function checkScalarDefinitions(
+  program: ProgramNode,
+  definitions: ReadonlyMap<string, ScalarDefinition>,
+): ValidationError[] {
+  const errors: ValidationError[] = [];
+  const local = new Map<string, ScalarDefinition>();
+  for (const definition of program.scalarDefinitions) {
+    const { name, span } = definition;
+    const previous = local.get(name);
+    if (
+      previous &&
+      (definition.kind !== "declare" ||
+        previous.kind !== "declare" ||
+        previous.type !== definition.type)
+    )
+      errors.push({
+        code: "conflicting-runtime-variable",
+        message: `Conflicting definitions for '$${name}'`,
+        span,
+      });
+    local.set(name, definition);
+    if (definition.kind === "declare" && !primitiveQualifierType(definition.type)) {
+      const message = reservedIdentityTypeMessage(definition.type);
+      if (message) errors.push({ code: "reserved-type-name", message, span });
+    }
+  }
+  for (const { name, value, span } of program.scalarAssignments) {
+    const definition = definitions.get(name);
+    const type =
+      value.kind === "identity" ? value.typeName : value.kind === "integer" ? "int" : value.kind;
+    if (!definition) errors.push(undeclaredScalar(name, span));
+    else if (definition.kind === "const")
+      errors.push({
+        code: "immutable-runtime-variable",
+        message: `Cannot assign to constant '$${name}'`,
+        span,
+      });
+    else if (definition.type !== type)
+      errors.push({
+        code: "runtime-variable-type-mismatch",
+        message: `Expected ${definition.type} for '$${name}', got ${type}`,
+        span,
+      });
+  }
+  return errors;
+}
+
+function undeclaredScalar(name: string, span: Span): ValidationError {
+  return {
+    code: "undeclared-runtime-variable",
+    message: `Undeclared runtime variable '$${name}'`,
+    span,
+  };
+}
+
+function checkScopeTerms(
+  program: ProgramNode,
+  errors: ValidationError[],
+  definitions: ReadonlyMap<string, ScalarDefinition>,
+): void {
   function check(name: string, span: Span): void {
     const message = reservedIdentityTypeMessage(name);
     if (message) errors.push({ code: "reserved-type-name", message, span });
@@ -232,12 +294,8 @@ function checkScopeTerms(program: ProgramNode, errors: ValidationError[], script
     if (term.kind === "identity") check(term.typeName, term.span);
     else if (term.kind === "qualified-variable" && !primitiveQualifierType(term.qualifier))
       check(term.qualifier, term.span);
-    else if (script && term.kind === "runtime")
-      errors.push({
-        code: "unsupported-script-runtime",
-        message: `Runtime symbol '$${term.name}' is not supported in scripts`,
-        span: term.span,
-      });
+    else if (term.kind === "runtime" && !definitions.has(term.name))
+      errors.push(undeclaredScalar(term.name, term.span));
   }
   for (const fact of program.factDeclarations) {
     for (const type of fact.types) {

@@ -160,11 +160,15 @@ function compositionProgram(
   const hasMappedAllow = sources.some(
     ({ predicate, terms }) => predicate === "allow" && terms.length === 3,
   );
+  const captured = {
+    ...definition,
+    runtimeConstants: definition.runtimeConstants && [...definition.runtimeConstants],
+  };
   let preparation: ReturnType<typeof createSqlitePolicyPreparation> | undefined;
   return {
     compileSql: (request) =>
       compileSqlComposition(
-        (preparation ??= createSqlitePolicyPreparation(definition, options)),
+        (preparation ??= createSqlitePolicyPreparation(captured, options)),
         capabilities,
         "sqlite",
         request,

@@ -7,7 +7,7 @@ import type {
   GroundTerm,
   Query,
 } from "@useverdict/engine";
-import { buildFactKey } from "@useverdict/engine";
+import { buildFactKey, EngineError } from "@useverdict/engine";
 import { normalizeInteger, stringifyValues } from "@useverdict/values";
 
 export type Value = string | number | bigint | boolean | { type: string; id: string };
@@ -111,6 +111,11 @@ export class ProgramExecutionError extends Error {
     super(message, options);
     this.name = "ProgramExecutionError";
   }
+
+  /** Preserve the evaluator diagnostic alongside the script source position. */
+  get code(): string | undefined {
+    return this.cause instanceof EngineError ? this.cause.code : undefined;
+  }
 }
 
 /** A failed comparison with complete typed values for host reporting. */
@@ -137,7 +142,12 @@ function executeScope(
   record: { results: QueryResult[]; assertions: AssertionResult[] },
   failFast: boolean,
   prefix: string[] = [],
+  inheritedBindings?: Readonly<Record<string, GroundTerm>>,
 ): void {
+  const runtimeBindings: Record<string, GroundTerm> = Object.assign(
+    Object.create(null),
+    inheritedBindings,
+  );
   const rules =
     program.profile === "authorization"
       ? composeAuthorizationRules(program.rules, "authorize")
@@ -146,6 +156,7 @@ function executeScope(
   dependencies.store.batch(program.facts, []);
   let resultPosition = 0;
   const operations = [
+    ...(program.scalarAssignments ?? []),
     ...program.queries,
     ...program.assertions,
     ...program.mutations,
@@ -153,8 +164,15 @@ function executeScope(
   ].sort((left, right) => left.span.start - right.span.start);
   for (const operation of operations) {
     try {
+      if ("value" in operation) {
+        runtimeBindings[operation.name] = operation.value;
+        continue;
+      }
       if ("inserts" in operation) {
-        dependencies.store.batch(operation.inserts, operation.deletes);
+        dependencies.store.batch(
+          operation.inserts.map((query) => bindFact(query, runtimeBindings)),
+          operation.deletes.map((query) => bindFact(query, runtimeBindings)),
+        );
         continue;
       }
       if ("program" in operation) {
@@ -168,15 +186,16 @@ function executeScope(
             record,
             failFast,
             path,
+            runtimeBindings,
           );
         } finally {
           child.close();
         }
         continue;
       }
-      const rows = groundRows(operation.query, evaluation);
+      const rows = groundRows(operation.query, evaluation, runtimeBindings);
       if ("comparison" in operation) {
-        const result = compareAssertion(operation, rows);
+        const result = compareAssertion(operation, rows, runtimeBindings);
         record.assertions.push(result);
         if (!result.passed && failFast) throw new AssertionFailure(result);
       } else {
@@ -196,14 +215,42 @@ function executeScope(
 }
 
 /** Preserve complete ground arguments before applying any presentation projection. */
-function groundRows(query: Query, evaluation: Pick<ProgramEvaluator, "query">): GroundTerm[][] {
-  return evaluation.query(query).map((row) =>
-    query.terms.map((term) => {
-      if (term.kind === "runtime")
-        throw new Error("Runtime bindings are not supported in runnable files");
-      return term.kind === "variable" ? requiredBinding(row, term.name) : term;
+function groundRows(
+  query: Query,
+  evaluation: Pick<ProgramEvaluator, "query">,
+  runtimeBindings: Readonly<Record<string, GroundTerm>>,
+): GroundTerm[][] {
+  return evaluation
+    .query(query, { runtimeBindings })
+    .map((row) =>
+      query.terms.map((term) =>
+        term.kind === "variable"
+          ? requiredBinding(row, term.name)
+          : term.kind === "runtime"
+            ? resolveScalar(term.name, runtimeBindings)
+            : term,
+      ),
+    );
+}
+
+/** Resolve scalar terms in a template whose remaining arguments were validated as ground. */
+function bindFact(query: Query, runtimeBindings: Readonly<Record<string, GroundTerm>>): Fact {
+  return {
+    name: query.name,
+    terms: query.terms.map((term) => {
+      if (term.kind === "runtime") return resolveScalar(term.name, runtimeBindings);
+      if (term.kind === "variable") throw new Error("Expected a ground fact");
+      return term;
     }),
-  );
+  };
+}
+
+function resolveScalar(name: string, bindings: Readonly<Record<string, GroundTerm>>): GroundTerm {
+  if (!Object.hasOwn(bindings, name))
+    throw new EngineError("invalid_input", `Missing runtime bindings: ${name}.`, {
+      code: "missing-runtime-bindings",
+    });
+  return bindings[name];
 }
 
 /** Select tuples or demanded binding records without changing logical membership. */
@@ -236,12 +283,18 @@ function presentQuery(
 }
 
 /** Compare complete typed predicate sets; negation applies to the comparison result. */
-function compareAssertion(operation: CompiledAssertion, rows: GroundTerm[][]): AssertionResult {
+function compareAssertion(
+  operation: CompiledAssertion,
+  rows: GroundTerm[][],
+  runtimeBindings: Readonly<Record<string, GroundTerm>>,
+): AssertionResult {
   const actual = uniqueSorted(
     rows.map((row) => ({ predicate: operation.query.name, terms: row.map(toValue) })),
   );
   const expected = uniqueSorted(
-    operation.expected.map((fact) => ({ predicate: fact.name, terms: fact.terms.map(toValue) })),
+    operation.expected
+      .map((query) => bindFact(query, runtimeBindings))
+      .map((fact) => ({ predicate: fact.name, terms: fact.terms.map(toValue) })),
   );
   const membership = new Set(actual.map((value) => stringifyValues(value)));
   const contains = expected.every((value) => membership.has(stringifyValues(value)));

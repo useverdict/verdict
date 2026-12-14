@@ -6,7 +6,15 @@ import {
   boundedAuthorizationRules,
   qualifierType,
 } from "@useverdict/engine";
-import type { GroundTerm, Fact, Rule, BindingsResult, Query, Term } from "@useverdict/engine";
+import type {
+  EvaluationOptions,
+  GroundTerm,
+  Fact,
+  Rule,
+  BindingsResult,
+  Query,
+  Term,
+} from "@useverdict/engine";
 import { validateAuthorizationContextFacts } from "@useverdict/language";
 import type { VerdictProgram } from "./index.js";
 import type { UnboundedQueryOptions } from "./query.js";
@@ -130,6 +138,7 @@ export function authorizationMethods<P extends VerdictProgram>(
   error?: EnforceErrorOption,
   asyncExecution = false,
   sourceNames: readonly string[] = [],
+  checkRuntimeBindings: (options?: EvaluationOptions) => void = () => {},
 ): AuthorizationMethods<P> {
   const names = new Set([...sourceNames, ...rules.map((r) => r.head.name)]);
   let candidateName = "__verdict_filter_candidate";
@@ -147,6 +156,7 @@ export function authorizationMethods<P extends VerdictProgram>(
   ): ClientReturn<P, Set<GroundTerm> | EnumerationResult> => {
     const { query, position } = enumerationQuery(actor, action, resource);
     const { limit, overflow } = captureResultBounds(options);
+    checkRuntimeBindings(options);
     validateAuthorizationContextFacts(options?.contextFacts);
     const shape = (
       values: Set<GroundTerm>,
@@ -186,6 +196,7 @@ export function authorizationMethods<P extends VerdictProgram>(
   };
   return {
     enforce(actor, action, resource, options) {
+      checkRuntimeBindings(options);
       validateAuthorizationContextFacts(options?.contextFacts);
       const finish = (allowed: boolean) => {
         if (!allowed) {
@@ -217,6 +228,7 @@ export function authorizationMethods<P extends VerdictProgram>(
       const size = options?.chunkSize ?? 100;
       if (!Number.isSafeInteger(size) || size < 1)
         throw new TypeError("chunkSize must be a positive safe integer");
+      checkRuntimeBindings(options);
       validateAuthorizationContextFacts(options?.contextFacts);
       const request = structuredClone({
         contextFacts: options?.contextFacts ?? [],

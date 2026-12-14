@@ -1,3 +1,4 @@
+import { rejectRuntimeConstantOverrides } from "./evaluation/program-operations.js";
 import { EngineError } from "./errors.js";
 import type { GroundType, ProgramPlan, TermType } from "./planning/goal-ir/types.js";
 import type { ParameterReference, SqlBackendTypes } from "./planning/experiments/contracts.js";
@@ -107,6 +108,7 @@ export function compileSqlComposition<
   hasMappedAllow: boolean,
   prepareCorrelated?: PrepareCorrelatedSql<B>,
 ): SqlFragment<T, D, B["value"], B["component"]> {
+  rejectRuntimeConstantOverrides(assembly.runtimeConstants, request.options?.runtimeBindings);
   const resolved = resolveCompositionRequest(request, mappings, dialect);
   const prepared = prepareComposition(
     assembly,

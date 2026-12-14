@@ -45,6 +45,7 @@ export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
 /** Policy-owned preparation and request capture, with no executor dependency. */
 export type PolicyPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly policy: ProgramPlan;
+  readonly runtimeConstants?: readonly string[];
   readonly dependencyCache: DependencyTemplateCache;
   readonly stages: SqlPreparationStages<B>;
   readonly capture: (
@@ -86,6 +87,8 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
   const policy = captureProgram(
     compileProgram({ rules: definition.rules, programId: definition.key ?? "public" }),
   );
+  const runtimeConstants =
+    definition.runtimeConstants && Object.freeze([...definition.runtimeConstants]);
   const dependencyCache = new DependencyTemplateCache(policy, options?.dependencies);
   const stages = createSqlPreparationStages<B>(
     { ...producers, compileProgram, specialize: dependencyCache.specialize },
@@ -93,6 +96,7 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
   );
   return {
     policy,
+    runtimeConstants,
     dependencyCache,
     stages,
     capture(
@@ -105,6 +109,7 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
         request,
         policy,
         dependencyCache.runtimeDependencies.bind(dependencyCache),
+        runtimeConstants,
       );
       const capabilities = requestCapabilities(getCapabilities(), captured.facts);
       return {

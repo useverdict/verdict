@@ -48,6 +48,9 @@ module.exports = grammar({
         $.commit_block,
         $.delete_statement,
         $.query_block,
+        $.runtime_declaration,
+        $.runtime_const_declaration,
+        $.runtime_assignment,
       ),
 
     query_block: ($) =>
@@ -55,7 +58,17 @@ module.exports = grammar({
         optional(
           seq(
             alias(
-              choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+              choice(
+                $.identifier,
+                "test",
+                "assert",
+                "declare",
+                "commit",
+                "delete",
+                "query",
+                "const",
+                "let",
+              ),
               $.label,
             ),
             ":",
@@ -63,7 +76,15 @@ module.exports = grammar({
         ),
         "query",
         "{",
-        repeat(choice($.clause, $.query_statement, $.assertion_statement, $.fact_declaration)),
+        repeat(
+          choice(
+            $.clause,
+            $.query_statement,
+            $.assertion_statement,
+            $.fact_declaration,
+            $.runtime_assignment,
+          ),
+        ),
         "}",
         optional(";"),
       ),
@@ -97,7 +118,17 @@ module.exports = grammar({
         repeat($.fact_declaration_annotation),
         "declare",
         alias(
-          choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+          choice(
+            $.identifier,
+            "test",
+            "assert",
+            "declare",
+            "commit",
+            "delete",
+            "query",
+            "const",
+            "let",
+          ),
           $.pred_name,
         ),
         "(",
@@ -108,6 +139,20 @@ module.exports = grammar({
     declaration_types: ($) => seq($.declaration_type, repeat(seq(",", $.declaration_type))),
     declaration_type: ($) =>
       choice($.type_name, $.variable, $.identity, $.boolean, $.string, $.integer, "*", "_"),
+
+    runtime_declaration: ($) =>
+      seq(
+        "declare",
+        field("name", $.runtime_constant),
+        ":",
+        field("type", choice($.type_name, alias($.identifier, $.type_name))),
+        ";",
+      ),
+    runtime_const_declaration: ($) =>
+      seq("const", field("name", $.runtime_constant), "=", field("value", $._scalar_literal), ";"),
+    runtime_assignment: ($) =>
+      seq("let", field("name", $.runtime_constant), "=", field("value", $._scalar_literal), ";"),
+    _scalar_literal: ($) => choice($.identity, $.boolean, $.string, $.integer),
 
     test_block: ($) => seq("test", $.string, "{", repeat($._statement), "}"),
     assertion_statement: ($) =>
@@ -129,7 +174,17 @@ module.exports = grammar({
         optional(
           seq(
             alias(
-              choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+              choice(
+                $.identifier,
+                "test",
+                "assert",
+                "declare",
+                "commit",
+                "delete",
+                "query",
+                "const",
+                "let",
+              ),
               $.label,
             ),
             ":",
@@ -145,7 +200,17 @@ module.exports = grammar({
         optional(
           seq(
             alias(
-              choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+              choice(
+                $.identifier,
+                "test",
+                "assert",
+                "declare",
+                "commit",
+                "delete",
+                "query",
+                "const",
+                "let",
+              ),
               $.label,
             ),
             ":",
@@ -158,7 +223,17 @@ module.exports = grammar({
     query_predicate: ($) =>
       seq(
         alias(
-          choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+          choice(
+            $.identifier,
+            "test",
+            "assert",
+            "declare",
+            "commit",
+            "delete",
+            "query",
+            "const",
+            "let",
+          ),
           $.pred_name,
         ),
         "(",
@@ -233,7 +308,17 @@ module.exports = grammar({
     body_predicate: ($) =>
       seq(
         alias(
-          choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+          choice(
+            $.identifier,
+            "test",
+            "assert",
+            "declare",
+            "commit",
+            "delete",
+            "query",
+            "const",
+            "let",
+          ),
           $.pred_name,
         ),
         "(",
@@ -248,7 +333,17 @@ module.exports = grammar({
     predicate: ($) =>
       seq(
         alias(
-          choice($.identifier, "test", "assert", "declare", "commit", "delete", "query"),
+          choice(
+            $.identifier,
+            "test",
+            "assert",
+            "declare",
+            "commit",
+            "delete",
+            "query",
+            "const",
+            "let",
+          ),
           $.pred_name,
         ),
         "(",
@@ -281,6 +376,18 @@ module.exports = grammar({
 
     // Single identifier token — label, pred_name, and var_name are all the
     // same lexically, distinguished by syntactic position via alias().
+    _contextual_name: ($) =>
+      choice(
+        $.identifier,
+        "test",
+        "assert",
+        "declare",
+        "commit",
+        "delete",
+        "query",
+        "const",
+        "let",
+      ),
     identifier: (_) => /[a-z][a-zA-Z0-9_]*/,
     _underscore_name: (_) => /_[a-zA-Z0-9_]+/,
 

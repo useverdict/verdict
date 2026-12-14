@@ -409,3 +409,19 @@ it("round-trips wildcard arguments in heads and positive and negated body predic
   expect(await format(source)).toBe(expected);
   expect(await format(expected)).toBe(expected);
 });
+
+it("formats scalar statements and preserves their comments", async () => {
+  const source = `declare $user : User ; // input
+const $admin= User : alice ;
+query { let $user = User : // binding
+ bob ; }`;
+  expect(await format(source)).toBe(`declare $user: User; // input
+
+const $admin = User:alice;
+
+query {
+  // binding
+  let $user = User:bob;
+}
+`);
+});

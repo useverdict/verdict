@@ -33,7 +33,8 @@ it("requires source coverage and validates each mapping against its declaration"
 
 it("uses dollar runtime bindings while reserving at identifiers for metadata", () => {
   expect(
-    parseAndCompileProgram('allow(User:"a", "read", Document:"d") if $now > 0;').clauses,
+    parseAndCompileProgram('declare $now: int; allow(User:"a", "read", Document:"d") if $now > 0;')
+      .clauses,
   ).toHaveLength(1);
 });
 

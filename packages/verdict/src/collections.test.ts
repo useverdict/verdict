@@ -14,6 +14,7 @@ it("filters finite candidates with deny precedence, duplicates and request optio
  @database("sqlite")
  @context declare authenticated(User);
  @context declare blocked(Document);
+ declare $now: int;
  allow(actor, "read", resource) if authenticated(actor) and $now > 0;
  deny(actor, "read", resource) if blocked(resource);
  `,

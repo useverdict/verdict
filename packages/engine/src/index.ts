@@ -145,3 +145,5 @@ export type {
 } from "./fact-source.js";
 
 export { boundedAuthorizationRules } from "./bounded-authorization.js";
+
+export { rejectRuntimeConstantOverrides } from "./evaluation/program-operations.js";

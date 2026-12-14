@@ -146,6 +146,7 @@ export function resolveValidationOptions(
     }
   }
   const hasImperativeStatements =
+    program.scalarAssignments.length ||
     program.mutations.length ||
     program.assertions.length ||
     program.queries.length ||
