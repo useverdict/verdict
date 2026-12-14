@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/language",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Lexer, parser, validator, and catalog compiler for the Verdict policy language",
   "keywords": [
     "authorization",
