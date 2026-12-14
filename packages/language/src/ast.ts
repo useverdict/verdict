@@ -42,6 +42,15 @@ export type QualifiedVariableNode = {
   span: Span;
 };
 
+export type GroundLiteralNode = ConstantNode | IdentityNode;
+
+export type ScalarDefinition = { name: string; span: Span } & (
+  | { kind: "declare"; type: string }
+  | { kind: "const"; value: GroundLiteralNode }
+);
+
+export type ScalarAssignment = { name: string; value: GroundLiteralNode; span: Span };
+
 export type RuntimeNode = { kind: "runtime"; name: string; span: Span };
 
 export type PropertyAccessNode = {
@@ -195,6 +204,8 @@ export type ProgramNode = {
   profileSpan?: Span;
   /** Actual line comments retained for file-wide validation directives. */
   comments?: { text: string; span: Span }[];
+  scalarDefinitions: ScalarDefinition[];
+  scalarAssignments: ScalarAssignment[];
   clauses: ClauseNode[];
   factDeclarations: FactDeclarationNode[];
   tests: TestBlockNode[];

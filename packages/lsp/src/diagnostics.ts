@@ -40,7 +40,8 @@ function collectReservedTypes(node: SyntaxNode, diagnostics: Diagnostic[]): void
   const inTypePosition =
     node.type === "type_name" || (node.type === "identifier" && parent === "declaration_type");
   if (inTypePosition && !node.isMissing) {
-    const primitiveAllowed = parent === "variable" || parent === "declaration_type";
+    const primitiveAllowed =
+      parent === "variable" || parent === "declaration_type" || parent === "runtime_declaration";
     const message = reservedIdentityTypeMessage(node.text);
     if (message && !(primitiveAllowed && primitiveQualifierType(node.text))) {
       diagnostics.push({

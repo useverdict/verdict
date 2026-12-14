@@ -234,7 +234,13 @@ export function createPostgresEvaluation<Request extends PostgresEvaluationReque
     runtimeDependencies: dependencyCache.runtimeDependencies.bind(dependencyCache),
     dependencies(query, request) {
       requireBoundQuery(query);
-      const captured = captureEvaluationInput(query, request);
+      const captured = captureEvaluationInput(
+        query,
+        request,
+        undefined,
+        undefined,
+        assembly.runtimeConstants,
+      );
       const result = dependencyCache.select(captured.query, { contextFacts: captured.facts });
       if (result.kind !== "ok") return result;
       return {

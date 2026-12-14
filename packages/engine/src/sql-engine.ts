@@ -56,9 +56,13 @@ export function createSqliteProgramEvaluation(
       "Maintained closure evaluation requires an operation lease provider",
       { code: "operation-lease-required" },
     );
-  const { policy, dependencyCache, stages } = createSqlitePolicyPreparation(input, options);
+  const { policy, runtimeConstants, dependencyCache, stages } = createSqlitePolicyPreparation(
+    input,
+    options,
+  );
   const context = {
     policy,
+    runtimeConstants,
     runtimeDependencies: dependencyCache.runtimeDependencies.bind(dependencyCache),
     acquireOperationLease: source.acquireOperationLease
       ? () => source.acquireOperationLease!()
@@ -75,7 +79,13 @@ export function createSqliteProgramEvaluation(
       const directNames = query.terms
         .filter((term) => term.kind === "runtime")
         .map((term) => term.name);
-      const captured = captureEvaluationInput(query, options);
+      const captured = captureEvaluationInput(
+        query,
+        options,
+        undefined,
+        undefined,
+        runtimeConstants,
+      );
       const selection = dependencyCache.select(
         captured.query,
         contextCapabilities(readCapabilities(source), captured.facts),
@@ -109,9 +119,13 @@ export function createSqliteProgramEvaluationAsync(
       "Maintained closure evaluation requires an operation lease provider",
       { code: "operation-lease-required" },
     );
-  const { policy, dependencyCache, stages } = createSqlitePolicyPreparation(input, options);
+  const { policy, runtimeConstants, dependencyCache, stages } = createSqlitePolicyPreparation(
+    input,
+    options,
+  );
   const context = {
     policy,
+    runtimeConstants,
     runtimeDependencies: dependencyCache.runtimeDependencies.bind(dependencyCache),
     acquireOperationLease: source.acquireOperationLease
       ? () => source.acquireOperationLease!()
@@ -128,7 +142,13 @@ export function createSqliteProgramEvaluationAsync(
       const directNames = query.terms
         .filter((term) => term.kind === "runtime")
         .map((term) => term.name);
-      const captured = captureEvaluationInput(query, options);
+      const captured = captureEvaluationInput(
+        query,
+        options,
+        undefined,
+        undefined,
+        runtimeConstants,
+      );
       const selection = dependencyCache.select(
         captured.query,
         contextCapabilities(await readCapabilitiesAsync(source), captured.facts),

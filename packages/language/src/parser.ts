@@ -72,6 +72,8 @@ function parseScope(
   scopeKind: "root" | "test" | "query",
   comments: { text: string; span: Span }[] = [],
 ): ProgramNode {
+  const scalarDefinitions: ProgramNode["scalarDefinitions"] = [];
+  const scalarAssignments: ProgramNode["scalarAssignments"] = [];
   const clauses: ClauseNode[] = [];
   const factDeclarations: FactDeclarationNode[] = [];
   const queries: ProgramQueryNode[] = [];
@@ -97,6 +99,8 @@ function parseScope(
           if (
             scopeKind !== "root" ||
             (isDatabase ? database : profile) ||
+            scalarDefinitions.length ||
+            scalarAssignments.length ||
             clauses.length ||
             tests.length ||
             queries.length ||
@@ -159,7 +163,37 @@ function parseScope(
       }
       continue;
     }
-    if (cursor.peek().text === "declare" && cursor.peekAt(1)?.kind === "IDENT") {
+    const keyword = cursor.peek().text;
+    if (cursor.peekAt(1)?.kind === "RUNTIME" && ["declare", "const", "let"].includes(keyword)) {
+      const start = cursor.advance().span.start;
+      const name = cursor.expect("RUNTIME").text.slice(1);
+      if (scopeKind === "query" && keyword !== "let")
+        throw new ParseError("Scalar definitions are not allowed in query blocks", start);
+      if (keyword === "declare") {
+        cursor.expect("COLON");
+        const type = cursor.advance();
+        if (type.kind !== "TYPE_NAME" && !primitiveQualifierType(type.text))
+          throw new ParseError("Expected a scalar type", type.span.start);
+        const end = cursor.expect("SEMICOLON").span.end;
+        scalarDefinitions.push({ kind: "declare", name, type: type.text, span: { start, end } });
+      } else {
+        cursor.expect("EQ");
+        const value = parseTerm(cursor);
+        if (
+          value.kind !== "identity" &&
+          value.kind !== "integer" &&
+          value.kind !== "string" &&
+          value.kind !== "boolean"
+        )
+          throw new ParseError("Expected a ground scalar literal", value.span.start);
+        const end = cursor.expect("SEMICOLON").span.end;
+        if (keyword === "const")
+          scalarDefinitions.push({ kind: "const", name, value, span: { start, end } });
+        else scalarAssignments.push({ name, value, span: { start, end } });
+      }
+      continue;
+    }
+    if (keyword === "declare" && cursor.peekAt(1)?.kind === "IDENT") {
       factDeclarations.push(parseFactDeclaration(cursor));
       continue;
     }
@@ -259,6 +293,8 @@ function parseScope(
     kind: "program",
     ...(database ? { database } : {}),
     ...(profile ? { profile, profileSpan } : {}),
+    scalarDefinitions,
+    scalarAssignments,
     clauses,
     factDeclarations,
     queries,

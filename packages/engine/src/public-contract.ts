@@ -6,6 +6,8 @@ import type { Immutable } from "./planning/goal-ir/types.js";
 /** A program snapshot captured by the supported SQLite evaluation runtime. */
 export type ProgramDefinition = {
   rules: Rule[];
+  /** Names inlined by the language compiler and reserved against request overrides. */
+  readonly runtimeConstants?: readonly string[];
   /** Optional external identity used when describing or caching the program. */
   key?: string;
 };

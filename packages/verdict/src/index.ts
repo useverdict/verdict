@@ -1,3 +1,4 @@
+import { rejectRuntimeConstantOverrides } from "@useverdict/engine";
 export { createPostgresSqlCompiler } from "@useverdict/postgres";
 export type {
   PostgresSqlCompilation,
@@ -184,9 +185,12 @@ export function createClient<
     profile === "authorization"
       ? composeAuthorizationRules(document.clauses, "authorize")
       : document.clauses;
+  const checkRuntimeBindings = (request?: EvaluationOptions) =>
+    rejectRuntimeConstantOverrides(document.runtimeConstants, request?.runtimeBindings);
   const prepared = options.backend.evaluator.createProgram(
     {
       key: options.key,
+      runtimeConstants: document.runtimeConstants,
       rules,
     },
     options.runtimeOptions,
@@ -195,10 +199,11 @@ export function createClient<
     profile === "authorization" &&
     "compileSql" in prepared &&
     typeof prepared.compileSql === "function"
-      ? { sql: sqlMethods(prepared.compileSql.bind(prepared)) }
+      ? { sql: sqlMethods(prepared.compileSql.bind(prepared), checkRuntimeBindings) }
       : {};
   if (!("check" in prepared)) {
     const compile = (query: Query, request?: EvaluationOptions) => {
+      checkRuntimeBindings(request);
       if (profile === "authorization") validateAuthorizationContextFacts(request?.contextFacts);
       return prepared.compile(query, request);
     };
@@ -212,14 +217,16 @@ export function createClient<
       query: Parameters<ExecutionProgram["check"]>[0],
       request?: Parameters<ExecutionProgram["check"]>[1],
     ): ReturnType<ExecutionProgram["check"]> => {
+      checkRuntimeBindings(request);
       if (profile === "authorization") validateAuthorizationContextFacts(request?.contextFacts);
       return program.check(query, request) as ReturnType<ExecutionProgram["check"]>;
     }) as ExecutionProgram["check"],
-    query: createQueryMethod(program, profile === "authorization"),
+    query: createQueryMethod(program, profile === "authorization", checkRuntimeBindings),
     prove: ((
       query: Parameters<ExecutionProgram["prove"]>[0],
       request?: Parameters<ExecutionProgram["prove"]>[1],
     ): ReturnType<ExecutionProgram["prove"]> => {
+      checkRuntimeBindings(request);
       if (profile === "authorization") validateAuthorizationContextFacts(request?.contextFacts);
       return program.prove(query, request) as ReturnType<ExecutionProgram["prove"]>;
     }) as ExecutionProgram["prove"],
@@ -236,13 +243,14 @@ export function createClient<
       program,
       (rules) =>
         options.backend.evaluator.createProgram(
-          { rules },
+          { rules, runtimeConstants: document.runtimeConstants },
           options.runtimeOptions,
         ) as ExecutionProgram,
       rules,
       options.error,
       options.backend.capabilities.execution === "async",
       sources.map((source) => source.predicate),
+      checkRuntimeBindings,
     ),
     authorize(
       actor: GroundTerm,
@@ -250,6 +258,7 @@ export function createClient<
       resource: GroundTerm,
       request?: Parameters<ExecutionProgram["check"]>[1],
     ): ReturnType<ExecutionProgram["check"]> {
+      checkRuntimeBindings(request);
       validateAuthorizationContextFacts(request?.contextFacts);
       return program.check(
         { name: "authorize", terms: [actor, { kind: "constant", value: action }, resource] },

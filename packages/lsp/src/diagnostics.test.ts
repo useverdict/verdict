@@ -197,3 +197,11 @@ describe("sample policy file — exact scenarios from sample.verdict", () => {
     }
   });
 });
+
+it("offers a scalar type correction alongside unrelated syntax errors", () => {
+  const tree = parser.parse("declare $valid: int;\ndeclare $invalid: Int;\n@@@");
+  expect(extractDiagnostics(tree.rootNode)).toEqual([
+    expect.objectContaining({ code: "reserved-type-name", message: expect.stringMatching(/int/) }),
+    expect.objectContaining({ message: expect.stringContaining("Syntax error") }),
+  ]);
+});

@@ -170,7 +170,7 @@ it("preserves asynchronous options and distinct bounds on PostgreSQL", async () 
   const actor = identity("User", "a");
   const client = createClient({
     profile: "authorization",
-    program: `@database("postgres") @context declare grant(User,Document); @context declare other(User,Document); allow(a,"read",r) if grant(a,r) and $now > 0; allow(a,"read",r) if other(a,r) and $now > 0;`,
+    program: `@database("postgres") @context declare grant(User,Document); @context declare other(User,Document); declare $now: int; allow(a,"read",r) if grant(a,r) and $now > 0; allow(a,"read",r) if other(a,r) and $now > 0;`,
     backend: createPostgresBackend({ sources: [], adapter: testPostgresAdapter(executor) }),
   });
   const options = {

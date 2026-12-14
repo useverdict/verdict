@@ -37,7 +37,8 @@ function formatProgram(node: SyntaxNode): string {
       node.child(i)!.type === "query_block" ||
       node.child(i)!.type === "delete_statement" ||
       node.child(i)!.type === "test_block" ||
-      node.child(i)!.type === "fact_declaration"
+      node.child(i)!.type === "fact_declaration" ||
+      isScalarStatement(node.child(i)!)
     ) {
       const inlineIdx = findInlineCommentIndex(node, i);
       if (inlineIdx >= 0) consumedComments.add(inlineIdx);
@@ -69,7 +70,8 @@ function formatProgram(node: SyntaxNode): string {
       child.type === "query_block" ||
       child.type === "delete_statement" ||
       child.type === "test_block" ||
-      child.type === "fact_declaration"
+      child.type === "fact_declaration" ||
+      isScalarStatement(child)
     ) {
       const inlineComment =
         findInlineCommentIndex(node, i) >= 0 ? node.child(findInlineCommentIndex(node, i))! : null;
@@ -140,7 +142,34 @@ function formatStatement(node: SyntaxNode): string {
   if (node.type === "delete_statement") return formatDelete(node);
   if (node.type === "fact_declaration") return formatFactDeclaration(node);
   if (node.type === "assertion_statement") return formatAssertion(node);
+  if (isScalarStatement(node)) return formatScalarStatement(node);
   return formatClause(node);
+}
+
+function isScalarStatement(node: SyntaxNode): boolean {
+  return (
+    node.type === "runtime_declaration" ||
+    node.type === "runtime_const_declaration" ||
+    node.type === "runtime_assignment"
+  );
+}
+
+/** Move embedded comments above the statement so scalar values fit on one line. */
+function formatScalarStatement(node: SyntaxNode): string {
+  const name = node.childForFieldName("name")!.text;
+  const type = node.childForFieldName("type");
+  const comments = node.namedChildren
+    .filter(isNode)
+    .flatMap((child) =>
+      child.type === "comment"
+        ? [child]
+        : child.namedChildren.filter(isNode).filter((part) => part.type === "comment"),
+    );
+  const keyword = node.firstChild!.text;
+  const definition = type
+    ? `${name}: ${type.text}`
+    : `${name} = ${formatTerm(node.childForFieldName("value")!)}`;
+  return [...comments.map((comment) => comment.text), `${keyword} ${definition};`].join("\n");
 }
 
 /**

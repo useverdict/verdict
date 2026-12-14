@@ -241,3 +241,34 @@ describe("verdict test", () => {
     }
   });
 });
+
+it("runs inline tests with local scalar definitions and sequential assignments", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verdict-scalar-test-"));
+  const file = join(dir, "program.vd");
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    writeFileSync(
+      file,
+      `
+      test "clock progression" {
+        declare $clock: int;
+        const $label = "clock";
+        reading($label, $clock);
+        let $clock = 1;
+        assert reading("clock", 1);
+        let $clock = 2;
+        assert reading("clock", 2);
+        assert not reading("clock", 1);
+      }
+    `,
+    );
+    await command.run!({ args: { file, json: true } } as never);
+    expect(process.exitCode).toBe(0);
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      passed: true,
+      tests: [{ name: "clock progression", passed: true }],
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

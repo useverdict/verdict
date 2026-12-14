@@ -262,3 +262,17 @@ it("writes operational warnings to stderr in human output", async () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+it.each([
+  ["valid", "", 0, []],
+  ["mistyped", "query { let $clock = true; }", 1, ["runtime-variable-type-mismatch"]],
+])("validates a script with a %s scalar assignment", async (_name, suffix, exitCode, codes) => {
+  const source = "declare $clock: int; const $limit = 2; let $clock = 1; current($clock);";
+  const output = await validate(source + suffix);
+  expect(output.exitCode).toBe(exitCode);
+  expect(output.result).toMatchObject({
+    valid: exitCode === 0,
+    mode: "script",
+    diagnostics: codes.map((code) => expect.objectContaining({ code })),
+  });
+});

@@ -584,6 +584,18 @@
           "named": true
         },
         {
+          "type": "runtime_assignment",
+          "named": true
+        },
+        {
+          "type": "runtime_const_declaration",
+          "named": true
+        },
+        {
+          "type": "runtime_declaration",
+          "named": true
+        },
+        {
           "type": "test_block",
           "named": true
         }
@@ -636,6 +648,10 @@
         {
           "type": "query_statement",
           "named": true
+        },
+        {
+          "type": "runtime_assignment",
+          "named": true
         }
       ]
     }
@@ -657,6 +673,108 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "runtime_assignment",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "runtime_constant",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "identity",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "runtime_const_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "runtime_constant",
+            "named": true
+          }
+        ]
+      },
+      "value": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "boolean",
+            "named": true
+          },
+          {
+            "type": "identity",
+            "named": true
+          },
+          {
+            "type": "integer",
+            "named": true
+          },
+          {
+            "type": "string",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
+    "type": "runtime_declaration",
+    "named": true,
+    "fields": {
+      "name": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "runtime_constant",
+            "named": true
+          }
+        ]
+      },
+      "type": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "type_name",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -698,6 +816,18 @@
         },
         {
           "type": "query_statement",
+          "named": true
+        },
+        {
+          "type": "runtime_assignment",
+          "named": true
+        },
+        {
+          "type": "runtime_const_declaration",
+          "named": true
+        },
+        {
+          "type": "runtime_declaration",
           "named": true
         },
         {
@@ -820,6 +950,10 @@
     "named": false
   },
   {
+    "type": "const",
+    "named": false
+  },
+  {
     "type": "contains",
     "named": false
   },
@@ -854,6 +988,10 @@
   {
     "type": "label",
     "named": true
+  },
+  {
+    "type": "let",
+    "named": false
   },
   {
     "type": "not",

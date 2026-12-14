@@ -47,6 +47,7 @@ import type {
 /** A captured program and independently assembled computations; no operation constructs caches. */
 export type ProgramOperationContext = OperationLeaseProvider & {
   readonly policy: ProgramPlan;
+  readonly runtimeConstants?: readonly string[];
   readonly runtimeDependencies?: (query: Query) => readonly string[];
   readonly getCapabilities: () => StoreCapabilities;
   readonly check: CheckEvaluation;
@@ -69,28 +70,48 @@ export type ProgramOperationContextAsync = Omit<
 
 export type CheckOperationContext = Pick<
   ProgramOperationContext,
-  "policy" | "runtimeDependencies" | "getCapabilities" | "check" | "acquireOperationLease"
+  | "policy"
+  | "runtimeConstants"
+  | "runtimeDependencies"
+  | "getCapabilities"
+  | "check"
+  | "acquireOperationLease"
 >;
 export type ProofOperationContext = Pick<
   ProgramOperationContext,
-  "policy" | "runtimeDependencies" | "getCapabilities" | "proof" | "acquireOperationLease"
+  | "policy"
+  | "runtimeConstants"
+  | "runtimeDependencies"
+  | "getCapabilities"
+  | "proof"
+  | "acquireOperationLease"
 >;
 export type CheckOperationContextAsync = Pick<
   ProgramOperationContextAsync,
-  "policy" | "runtimeDependencies" | "getCapabilities" | "check" | "acquireOperationLease"
+  | "policy"
+  | "runtimeConstants"
+  | "runtimeDependencies"
+  | "getCapabilities"
+  | "check"
+  | "acquireOperationLease"
 >;
 export type ProofOperationContextAsync = Pick<
   ProgramOperationContextAsync,
-  "policy" | "runtimeDependencies" | "getCapabilities" | "proof" | "acquireOperationLease"
+  | "policy"
+  | "runtimeConstants"
+  | "runtimeDependencies"
+  | "getCapabilities"
+  | "proof"
+  | "acquireOperationLease"
 >;
 
 export type QueryOperationContext = Pick<
   ProgramOperationContext,
-  "policy" | "runtimeDependencies" | "getCapabilities" | "evaluateQuery"
+  "policy" | "runtimeConstants" | "runtimeDependencies" | "getCapabilities" | "evaluateQuery"
 >;
 export type QueryOperationContextAsync = Pick<
   ProgramOperationContextAsync,
-  "policy" | "runtimeDependencies" | "getCapabilities" | "evaluateQuery"
+  "policy" | "runtimeConstants" | "runtimeDependencies" | "getCapabilities" | "evaluateQuery"
 >;
 
 export function checkProgramQuery(
@@ -105,6 +126,7 @@ export function checkProgramQuery(
       options,
       context.policy,
       context.runtimeDependencies,
+      context.runtimeConstants,
     );
     const capabilities = contextCapabilities(readCapabilities(context), captured.facts);
     return checkDecision(
@@ -123,6 +145,7 @@ export function queryProgram(
     options,
     context.policy,
     context.runtimeDependencies,
+    context.runtimeConstants,
   );
   const capabilities = contextCapabilities(readCapabilities(context), captured.facts);
   return formatBindingsResult(
@@ -184,6 +207,7 @@ function captureBoundInput(
     options,
     context.policy,
     context.runtimeDependencies,
+    context.runtimeConstants,
   );
   query = captured.query;
   const capabilities = contextCapabilities(readCapabilities(context), captured.facts);
@@ -228,6 +252,7 @@ export async function queryProgramAsync(
     options,
     context.policy,
     context.runtimeDependencies,
+    context.runtimeConstants,
   );
   const capabilities = contextCapabilities(await readCapabilitiesAsync(context), captured.facts);
   return formatBindingsResult(
@@ -280,7 +305,7 @@ export async function captureBoundQueryAsync(
 }
 
 function captureBoundRequest(
-  context: Pick<ProofOperationContext, "policy" | "runtimeDependencies">,
+  context: Pick<ProofOperationContext, "policy" | "runtimeConstants" | "runtimeDependencies">,
   query: BoundQuery,
   options?: EvaluationOptions,
 ) {
@@ -290,12 +315,16 @@ function captureBoundRequest(
     options,
     context.policy,
     context.runtimeDependencies,
+    context.runtimeConstants,
   );
   return captured;
 }
 
 async function captureBoundInputAsync(
-  context: Pick<ProofOperationContextAsync, "policy" | "runtimeDependencies" | "getCapabilities">,
+  context: Pick<
+    ProofOperationContextAsync,
+    "policy" | "runtimeConstants" | "runtimeDependencies" | "getCapabilities"
+  >,
   captured: ReturnType<typeof captureBoundRequest>,
 ) {
   const capabilities = contextCapabilities(await readCapabilitiesAsync(context), captured.facts);
@@ -489,12 +518,27 @@ export function capabilityDiscoveryFailure(cause: unknown): Error & Failure {
   });
 }
 
+/** Reject attempts to change any policy constant, including constants outside the selected rules. */
+export function rejectRuntimeConstantOverrides(
+  runtimeConstants: readonly string[] | undefined,
+  bindings: EvaluationOptions["runtimeBindings"],
+): void {
+  if (!bindings) return;
+  const collision = runtimeConstants?.find((name) => Object.hasOwn(bindings, name));
+  if (collision !== undefined)
+    throw new EngineError("invalid_input", `Cannot override constant '$${collision}'.`, {
+      code: "runtime-constant-override",
+    });
+}
+
 export function captureEvaluationInput<Q extends Query>(
   query: Q,
   options?: EvaluationOptions,
   policy?: ProgramPlan,
   requirements?: (query: Query) => readonly string[],
+  runtimeConstants?: readonly string[],
 ): { query: Q; facts: Fact[] } {
+  rejectRuntimeConstantOverrides(runtimeConstants, options?.runtimeBindings);
   const capturedQuery = structuredClone(query);
   const facts = structuredClone(options?.contextFacts ?? []) as Fact[];
   facts.forEach((fact) => {

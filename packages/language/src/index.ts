@@ -1,3 +1,5 @@
+import { inlineScalarConstants, scalarScope } from "./scalars.js";
+import type { ScalarDefinition } from "./ast.js";
 import type { FactSourcePhysicalTypes, PolicyFactSource } from "@useverdict/engine";
 export type {
   PolicyFactSource,
@@ -46,6 +48,8 @@ export type {
   ProgramQueryNode,
   ProgramAssertionNode,
   ProgramMutationNode,
+  ScalarDefinition,
+  ScalarAssignment,
   QueryBlockNode,
   TestBlockNode,
   FactDeclarationNode,
@@ -106,6 +110,7 @@ export type CompiledFactDeclaration = {
 export type CompiledProgram = StorageMetadata & {
   readonly profile: ValidationProfile;
   readonly clauses: Rule[];
+  readonly runtimeConstants: readonly string[];
   readonly factDeclarations: readonly CompiledFactDeclaration[];
 };
 
@@ -214,7 +219,10 @@ export function compileProgram(
   return {
     ...storage,
     profile: resolveValidationOptions(program, { ...options, mode: "program" }).profile,
-    clauses: program.clauses.map(compile),
+    clauses: inlineScalarConstants(program, scalarScope(program)).clauses.map(compile),
+    runtimeConstants: program.scalarDefinitions
+      .filter(({ kind }) => kind === "const")
+      .map(({ name }) => name),
     factDeclarations: compileFactDeclarations(program.factDeclarations),
   };
 }
@@ -232,7 +240,7 @@ export type CompiledAssertion = {
   readonly query: Query;
   readonly comparison: "nonempty" | "equals" | "contains";
   readonly negated: boolean;
-  readonly expected: Fact[];
+  readonly expected: Query[];
   readonly span: Span;
   readonly text: string;
 };
@@ -254,8 +262,8 @@ export type CompiledQueryBlock = {
 /** One ground fact batch; the store applies deletions before insertions atomically. */
 export type CompiledMutation = {
   readonly kind: "commit" | "delete";
-  readonly inserts: Fact[];
-  readonly deletes: Fact[];
+  readonly inserts: Query[];
+  readonly deletes: Query[];
   readonly span: Span;
 };
 
@@ -269,6 +277,11 @@ export type CompiledScript = {
   readonly assertions: CompiledAssertion[];
   readonly mutations: CompiledMutation[];
   readonly tests: CompiledTest[];
+  readonly scalarAssignments?: {
+    readonly name: string;
+    readonly value: GroundTerm;
+    readonly span: Span;
+  }[];
 };
 
 /**
@@ -311,7 +324,10 @@ function compileScriptScope(
   scope: ProgramNode,
   source: string,
   profile: ValidationProfile,
+  inherited?: ReadonlyMap<string, ScalarDefinition>,
 ): CompiledScript {
+  const definitions = scalarScope(scope, inherited);
+  scope = inlineScalarConstants(scope, definitions);
   const rules: Rule[] = [];
   const facts = new Map<string, Fact>();
   for (const node of scope.clauses) {
@@ -326,6 +342,14 @@ function compileScriptScope(
   }
   return {
     profile,
+    scalarAssignments: scope.scalarAssignments.map(({ name, value, span }) => ({
+      name,
+      span,
+      value:
+        value.kind === "identity"
+          ? { kind: "identity", type: value.typeName, id: value.id }
+          : { kind: "constant", value: value.value },
+    })),
     rules,
     facts: [...facts.values()],
     queries: scope.queries.map(({ predicate, projection, label, span }) => ({
@@ -342,7 +366,7 @@ function compileScriptScope(
       expected: expected.map(
         (head) =>
           compile({ kind: "clause", head, body: undefined, label: undefined, span: head.span })
-            .head as Fact,
+            .head,
       ),
       span,
       text: source.slice(span.start, span.end),
@@ -352,24 +376,24 @@ function compileScriptScope(
       inserts: inserts.map(
         (head) =>
           compile({ kind: "clause", head, body: undefined, label: undefined, span: head.span })
-            .head as Fact,
+            .head,
       ),
       deletes: deletes.map(
         (head) =>
           compile({ kind: "clause", head, body: undefined, label: undefined, span: head.span })
-            .head as Fact,
+            .head,
       ),
       span,
     })),
     queryBlocks: scope.queryBlocks.map(({ label, scope, span }) => ({
       label,
       span,
-      program: compileScriptScope(scope, source, profile),
+      program: compileScriptScope(scope, source, profile, definitions),
     })),
     tests: scope.tests.map(({ name, scope, span }) => ({
       name,
       span,
-      program: compileScriptScope(scope, source, profile),
+      program: compileScriptScope(scope, source, profile, definitions),
     })),
   };
 }

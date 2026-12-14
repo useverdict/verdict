@@ -138,7 +138,7 @@ it("preserves async PostgreSQL connection, context and runtime options with quer
   const client = createClient({
     profile: "general",
     program:
-      '@database("postgres") @context declare tuple(string,int); result(x,y) if tuple(x,y) and $now > 0;',
+      '@database("postgres") @context declare tuple(string,int); declare $now: int; result(x,y) if tuple(x,y) and $now > 0;',
     backend: createPostgresBackend({ sources: [], adapter: testPostgresAdapter<typeof conn>() }),
   });
   const query: Query = {
@@ -261,3 +261,32 @@ it.each(["query", "enumerate"] as const)(
     }
   },
 );
+
+it("compiles SQLite constants without a runtime relation and rejects explicit overrides", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const native = createNodeSqliteAdapter(db);
+    const statements: string[] = [];
+    const adapter = {
+      ...native,
+      query(sql: string, ...parameters: unknown[]) {
+        statements.push(sql);
+        return native.query(sql, ...parameters);
+      },
+    };
+    const client = createClient({
+      profile: "general",
+      program: '@database("sqlite"); result($answer); const $answer = 42;',
+      backend: createSqliteBackend(createSqliteSource({ adapter, sources: [] })),
+    });
+    const query: Query = { name: "result", terms: [{ kind: "variable", name: "value" }] };
+    expect(client.query(query)).toEqual([{ value: constant(42) }]);
+    expect(statements.some((sql) => /SELECT/i.test(sql))).toBe(true);
+    expect(statements.join("\n")).not.toContain("verdict_runtime_");
+    expect(() => client.query(query, { runtimeBindings: { answer: constant(7) } })).toThrow(
+      expect.objectContaining({ category: "invalid_input", code: "runtime-constant-override" }),
+    );
+  } finally {
+    db.close();
+  }
+});

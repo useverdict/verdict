@@ -103,3 +103,19 @@ describe("query block scopes", () => {
     },
   );
 });
+
+it("roundtrips scalar definitions and sequential assignments across scopes", async () => {
+  const source = `declare $time:int; const $limit=10;
+let $time=1;
+test "clock" {
+  const $enabled=true;
+  declare $user:User;
+  let $user=User:alice;
+  let $time=2;
+  query { let $time=3; assert current($time); }
+  let $time=4;
+}`;
+  const formatted = await format(source);
+  expect(parseToAst(formatted)).toEqual(parseToAst(source));
+  expect(await format(formatted)).toBe(formatted);
+});
