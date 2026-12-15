@@ -148,8 +148,15 @@ jobs:
           for (const dir of candidateDirs) {
             const manifest = readManifest(dir);
             const { name, version } = manifest;
-            if (!/^[0-9]+\.[0-9]+\.[0-9]+$/.test(version)) {
-              throw new Error(`${name}: expected a stable semver version, got ${version}`);
+            if (!/^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$/.test(version)) {
+              throw new Error(`${name}: expected a semver version without build metadata, got ${version}`);
+            }
+            const prerelease = version.split("-").slice(1).join("-");
+            if (prerelease) {
+              const distTag = prerelease.split(".")[0];
+              if (!/^[A-Za-z][0-9A-Za-z-]*$/.test(distTag) || distTag.toLowerCase() === "latest") {
+                throw new Error(`${name}: invalid prerelease npm dist-tag: ${distTag}`);
+              }
             }
             const tag = `${name}@${version}`;
 
@@ -285,10 +292,18 @@ jobs:
               throw new Error(`${target.tag}: packed package.json still contains workspace: protocol.`);
             }
 
+            const args = ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public"];
+            if (target.version.includes("-")) {
+              const distTag = target.version.slice(target.version.indexOf("-") + 1).split(".")[0];
+              if (!/^[A-Za-z][0-9A-Za-z-]*$/.test(distTag) || distTag.toLowerCase() === "latest") {
+                throw new Error(`${target.tag}: invalid prerelease npm dist-tag: ${distTag}`);
+              }
+              args.push("--tag", distTag);
+            }
             console.log(`Staging ${target.tag} via OIDC Trusted Publishing...`);
             execFileSync(
               "pnpm",
-              ["dlx", "npm@11.15.0", "stage", "publish", tarball, "--access", "public"],
+              args,
               { stdio: "inherit" },
             );
           }
@@ -452,6 +467,9 @@ jobs:
               "--notes-file",
               notesFile,
             ];
+            if (target.version.includes("-")) {
+              args.push("--prerelease");
+            }
             if (target.dir === "cli") {
               args.push(...cliAssets);
             }
