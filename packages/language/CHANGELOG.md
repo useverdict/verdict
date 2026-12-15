@@ -1,5 +1,22 @@
 # @useverdict/language
 
+## 0.3.0-alpha.0
+
+### Minor Changes
+
+- d1cd2e6: Added `verdict generate sdk` to compile PostgreSQL policies into typed Go clients for pgx and `database/sql`. Added `verdict generate sdk --check` to detect when generated files are out of date.
+
+  Changed PostgreSQL filter and `@context` parameters to bind typed arrays via `unnest`, so the same SQL statement handles different row counts.
+
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
+### Patch Changes
+
+- Updated dependencies [d1cd2e6]
+- Updated dependencies [e262594]
+- Updated dependencies [a4eae08]
+  - @useverdict/engine@0.3.0-alpha.0
+
 ## 0.2.0
 
 ### Minor Changes

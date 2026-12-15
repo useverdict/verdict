@@ -1,5 +1,11 @@
 # @useverdict/tree-sitter
 
+## 0.3.0-alpha.0
+
+### Minor Changes
+
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
 ## 0.2.0
 
 ### Minor Changes

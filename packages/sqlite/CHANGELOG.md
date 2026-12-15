@@ -1,5 +1,18 @@
 # @useverdict/sqlite
 
+## 0.3.0-alpha.0
+
+### Minor Changes
+
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
+### Patch Changes
+
+- Updated dependencies [d1cd2e6]
+- Updated dependencies [e262594]
+- Updated dependencies [a4eae08]
+  - @useverdict/engine@0.3.0-alpha.0
+
 ## 0.2.0
 
 ### Minor Changes
