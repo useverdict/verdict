@@ -524,6 +524,7 @@ export type ProgramInput = {
 };
 export type SpecializeInput = {
   readonly correlatedArgument?: number;
+  readonly parameterizedPositions?: readonly number[];
   readonly query: Immutable<Query>;
   readonly result: "check" | "bindings" | "proof";
 };

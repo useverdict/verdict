@@ -1,3 +1,5 @@
+import type { ContextDeclaration } from "@useverdict/engine";
+import { encodeContextArray, declaredContextTags } from "./context-array.js";
 import {
   createProofEvidenceDecode,
   lowerRelational,
@@ -38,6 +40,7 @@ import { renderMappedCollection } from "./mapped-collection.js";
 /** Immutable catalog and PostgreSQL's statement legality limits. */
 export type PostgresCapabilities = BackendCapabilities & {
   readonly sources: readonly PostgresFactSource[];
+  readonly contextDeclarations?: readonly ContextDeclaration[];
 };
 /** Native PostgreSQL transport requires no identity registry or row codec. */
 export type PostgresBackendTypes = {
@@ -52,7 +55,7 @@ const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v16-proof-path",
+  renderer: "postgres-native-columns-v17-context-arrays",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
@@ -77,6 +80,7 @@ const strategy: Strategy = {
 
 /** Backend-owned operand validation and physical text encoding for shared binding. */
 export const postgresBackend: SqlBackend<PostgresBackendTypes> = {
+  encodeContextArray,
   prepareEncoding() {
     return null;
   },
@@ -124,7 +128,12 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         reason: diagnostics.map((d) => d.reason).join("; "),
         diagnostics,
       };
-    const plan = pruneEmptyRelations(originalPlan, capabilities.sources, capabilities.contextFacts);
+    const plan = pruneEmptyRelations(
+      originalPlan,
+      capabilities.sources,
+      capabilities.contextFacts,
+      capabilities.contextDeclarations,
+    );
     if (plan !== originalPlan) {
       const rewriteDiagnostics = verifyRelational(plan);
       if (rewriteDiagnostics.length)
@@ -141,6 +150,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       capabilities.sources,
       capabilities.contextFacts,
       composition,
+      capabilities.contextDeclarations,
     );
     if (composition) {
       const output = { result: semantic.result, bindings: [] };
@@ -214,13 +224,19 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         },
       };
     }
-    const mapped = capabilities.contextFacts?.length
-      ? undefined
-      : (renderMappedForwarding(semantic, capabilities.sources) ??
-        renderMappedReachability(semantic, capabilities.sources));
-    const collection = mapped
-      ? undefined
-      : renderMappedCollection(semantic, capabilities.sources, capabilities.contextFacts ?? []);
+    const declaredContext = semantic.definitions.some(
+      (definition) =>
+        declaredContextTags(definition, capabilities.contextDeclarations) !== undefined,
+    );
+    const mapped =
+      declaredContext || capabilities.contextFacts?.length
+        ? undefined
+        : (renderMappedForwarding(semantic, capabilities.sources) ??
+          renderMappedReachability(semantic, capabilities.sources));
+    const collection =
+      mapped || declaredContext
+        ? undefined
+        : renderMappedCollection(semantic, capabilities.sources, capabilities.contextFacts ?? []);
     const fitsCollection =
       collection &&
       collection.parameters.length <= capabilities.limits.maxParameters &&
@@ -228,7 +244,9 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
     const direct =
       mapped ??
       (fitsCollection ? collection : undefined) ??
-      renderMappedJoins(semantic, capabilities.sources, capabilities.contextFacts);
+      (declaredContext
+        ? undefined
+        : renderMappedJoins(semantic, capabilities.sources, capabilities.contextFacts));
     const omitted = direct ? undefined : selectRootInlineDefinition(plan, 10000);
     const selectedRoot = omitted ? inlineRootDefinition(plan.root, omitted) : plan.root;
     const domain = describeMappedProofDomain(semantic, renderer.sources, renderer.contextFacts);

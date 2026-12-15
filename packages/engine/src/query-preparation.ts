@@ -26,7 +26,11 @@ import { createCheckPreparation } from "./planning/experiments/result-paths.js";
 import { EngineError } from "./errors.js";
 
 /** Request inputs shared by executing callers and SQL inspection. */
-export type CompilationOptions = EvaluationOptions & { readonly result?: "check" | "bindings" };
+export type CompilationOptions = EvaluationOptions & {
+  readonly result?: "check" | "bindings";
+  /** Positions whose ground terms declare parameter types without selecting literal branches. */
+  readonly parameterizedPositions?: readonly number[];
+};
 
 /** SQL inspection retains effective inputs and backend capabilities without execution handles. */
 export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
@@ -155,11 +159,12 @@ export function createQueryCompiler<B extends SqlBackendTypes>(
       const result = options?.result ?? "bindings";
       if (result === "check") requireBoundQuery(query);
       const captured = preparation.capture(query, options, getCapabilities);
+      const input = { ...captured.input, parameterizedPositions: options?.parameterizedPositions };
       const prepared =
         result === "check" && options?.distinctLimit === undefined
-          ? check(captured.input)
+          ? check(input)
           : preparation.stages.prepare({
-              ...captured.input,
+              ...input,
               result,
               distinctLimit: options?.distinctLimit,
             });

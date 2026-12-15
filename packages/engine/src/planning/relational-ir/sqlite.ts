@@ -271,7 +271,9 @@ export function renderSqlitePhysical(
       ? "query:" + reference.querySlot + ":" + reference.encodedComponent
       : reference.kind === "context-term"
         ? `context:${reference.factIndex}:${reference.argumentPosition}:${reference.encodedComponent}`
-        : policyParameterKey(reference);
+        : reference.kind === "policy-literal"
+          ? policyParameterKey(reference)
+          : JSON.stringify(reference);
   const canonicalTokens: string[] = [];
   const tokenByKey = new Map<string, string>();
   const parameterToken = (reference: ParameterReference): string => {

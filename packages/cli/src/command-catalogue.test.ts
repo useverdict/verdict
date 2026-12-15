@@ -40,6 +40,7 @@ describe("installed command discovery", () => {
       "fmt",
       "generate",
       "generate catalog",
+      "generate sdk",
       "lsp",
       "run",
       "search",

@@ -1,3 +1,5 @@
+import type { ContextDeclaration } from "@useverdict/engine";
+import { declaredContextTags } from "./context-array.js";
 import type { Operator, RelationalPlan } from "@useverdict/engine/internal";
 import { mappedSources, matchesContextFact } from "./fact-sources.js";
 import type { ContextFact } from "./fact-sources.js";
@@ -13,6 +15,7 @@ export function pruneEmptyRelations(
   plan: RelationalPlan,
   sources: readonly PostgresFactSource[],
   context: readonly ContextFact[] = [],
+  declarations: readonly ContextDeclaration[] = [],
 ): RelationalPlan {
   const retained = [
     ...(plan.proofSource?.definitions ?? []),
@@ -52,6 +55,7 @@ export function pruneEmptyRelations(
             definition !== undefined &&
             definition.edb !== "unresolved" &&
             !mappedSources(definition, sources).length &&
+            declaredContextTags(definition, declarations) === undefined &&
             !context.some((fact) => matchesContextFact(definition, fact));
           noSources.set(op.definition, absent);
         }

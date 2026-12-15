@@ -196,6 +196,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@useverdict/engine':
+        specifier: workspace:*
+        version: link:../engine
       '@useverdict/fmt':
         specifier: workspace:*
         version: link:../fmt
@@ -205,6 +208,9 @@ importers:
       '@useverdict/lsp':
         specifier: workspace:*
         version: link:../lsp
+      '@useverdict/postgres':
+        specifier: workspace:*
+        version: link:../postgres
       '@useverdict/runtime':
         specifier: workspace:*
         version: link:../runtime
@@ -220,6 +226,9 @@ importers:
       minisearch:
         specifier: ^7.2.0
         version: 7.2.0
+      yaml:
+        specifier: ^2.9.1
+        version: 2.9.1
     devDependencies:
       '@types/node':
         specifier: ^24.19.0
