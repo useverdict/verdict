@@ -40,7 +40,10 @@ export type SqlCompositionRequest<T extends SqlPhysicalType> = {
   readonly position: number;
   readonly column: string;
   readonly kind: "enumerate" | "exists";
-  readonly options?: SqlCompositionOptions<T>;
+  readonly options?: SqlCompositionOptions<T> & {
+    /** PostgreSQL membership defaults to a semi-join. Use "correlated" to request EXISTS. */
+    readonly strategy?: "semi-join" | "correlated";
+  };
 };
 
 /** SQL shape owned by the lowering cache. Outer parameter offsets and output aliases are applied after binding. */
@@ -48,6 +51,7 @@ export type SqlCompositionShape =
   | { readonly kind: "enumerate"; readonly physicalType: SqlPhysicalType }
   | {
       readonly kind: "exists";
+      readonly strategy?: "semi-join" | "correlated";
       readonly physicalType: SqlPhysicalType;
       readonly position: number;
       readonly column: string;
@@ -150,7 +154,16 @@ function resolveCompositionRequest<T extends SqlPhysicalType>(
       `Cannot resolve SQL physical type (requested ${options?.physicalType ?? "inference"}, mapped ${types.join(", ") || "none"})`,
     );
 
-  return { ...request, column, startParameter, qualifier, candidates, physicalType };
+  return {
+    ...request,
+    column,
+    startParameter,
+    token,
+    qualifier,
+    candidates,
+    physicalType,
+    dialect,
+  };
 }
 
 /** Validate the free output and prepare the backend's selected query shape. */
@@ -171,7 +184,10 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     const captured = assembly.capture(query, options, () => capabilities);
     return {
       ...captured.input,
-      result: shape.kind === "exists" ? ("check" as const) : ("bindings" as const),
+      result:
+        shape.kind === "exists" && shape.strategy !== "semi-join"
+          ? ("check" as const)
+          : ("bindings" as const),
     };
   };
   const prepare = (query: Query, shape: SqlCompositionShape) => {
@@ -185,6 +201,7 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     request.query.name === "authorize" &&
     !hasMappedAllow &&
     !actionMayBeAllowed(assembly.policy, request.query, options);
+  let recursive = false;
   if (kind === "exists" || impossibleAction) {
     // Validate the free output before grounding it for correlated membership or
     // emitting a parameter-free denial for a statically absent action.
@@ -192,6 +209,7 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     if (isFailure(context)) throw EngineError.fromFailure(context);
     const semantic = assembly.stages.semantic(context);
     if (isFailure(semantic)) throw EngineError.fromFailure(semantic);
+    recursive = semantic.plan.regions.length > 0;
   }
   verifyParameterLimit(startParameter - 1, target.limits.maxParameters);
   if (impossibleAction) return { kind: "empty" };
@@ -208,6 +226,18 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     throw new TypeError("A correlated SQL column requires an unambiguous logical type qualifier");
 
   const terms = request.query.terms.slice();
+  if (request.dialect === "postgres" && !recursive && options?.strategy !== "correlated") {
+    const qualifier =
+      type.kind === "identity" ? type.type : type.valueType === "number" ? "int" : type.valueType;
+    terms[position] = { ...request.token, qualifier };
+    return {
+      kind: "single",
+      statement: prepare(
+        { ...request.query, terms },
+        { kind, physicalType, position, column, strategy: "semi-join" },
+      ),
+    };
+  }
   terms[position] = representative(type);
   const query = { ...request.query, terms };
   const shape = { kind, physicalType, position, column };

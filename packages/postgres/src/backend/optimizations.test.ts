@@ -50,6 +50,12 @@ it("pushes native fact restrictions while deduplicating only when rows are obser
       ],
     },
   ]);
+  const multiple = new PostgresRenderer(plan, [
+    ...renderer.sources,
+    { ...renderer.sources[0], table: "other_values" },
+  ]);
+  const multipleSql = multiple.render(plan.root);
+  expect([...multiple.ctes, multipleSql].join(" ")).toContain(" UNION ALL ");
   const sql = renderer.render(plan.root);
   const membershipSql = [...renderer.ctes, sql].join(" ");
   expect(membershipSql).toContain('s."value" = $1::bigint');

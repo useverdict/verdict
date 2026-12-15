@@ -286,6 +286,16 @@ export function abandonedDefinitionCalls(
           if (!outputs.every((output) => output!.has(variable))) bound.delete(variable);
         return true;
       }
+      if (goal.kind === "true" || goal.kind === "false") return true;
+      if (goal.kind === "compare") return goal.requiredBindings.every((v) => bound.has(v));
+      if (goal.kind === "equal") {
+        const missing = [goal.left, goal.right].filter(
+          (term) => term.kind === "variable" && !bound.has(term.variable),
+        );
+        if (missing.length !== 1 || missing[0].kind !== "variable") return false;
+        bound.add(missing[0].variable);
+        return true;
+      }
       if (goal.kind === "type") return variablesIn([goal.term]).every((v) => bound.has(v));
       if (goal.kind === "not") {
         negatedCall = true;

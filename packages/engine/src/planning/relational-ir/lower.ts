@@ -577,12 +577,15 @@ function constructRelational(
               );
               return (
                 requiresInput ||
-                (containsEquality(clause.goal) &&
-                  paths.some((path) =>
-                    clause.head.some(
-                      (term) => term.kind === "variable" && !path.bound.has(term.variable),
-                    ),
-                  ))
+                paths.some((path) =>
+                  clause.head.some(
+                    (term, position) =>
+                      term.kind === "variable" &&
+                      !path.bound.has(term.variable) &&
+                      (containsEquality(clause.goal) ||
+                        invocationVariants.get(definition.id)?.some((args) => !args[position])),
+                  ),
+                )
               );
             }),
         )
@@ -655,10 +658,11 @@ function constructRelational(
             },
             expr(head),
           );
-          const argument = arguments_[position];
-          result = argument.target
-            ? bind(id, result, argument.target, expr(head))
-            : select(id, result, { kind: "equal", left: expr(head), right: argument.value! });
+          const target = arguments_[position].target;
+          // Entry already constrained each supplied argument. Rechecking a wildcard
+          // here would correlate an otherwise independent negated call.
+          if (target && !input.columns.some((c) => c.id === target.id))
+            result = bind(id, result, target, expr(head));
         });
         inputs.push(
           project(

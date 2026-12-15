@@ -57,6 +57,7 @@ export class PostgresRenderer {
   readonly parameters: ParameterReference<"text">[] = [];
   private readonly parameterIndexes = new Map<string, number>();
   private sequence = 0;
+  private readonly inlineMembership: boolean;
 
   constructor(
     readonly plan: RelationalPlan,
@@ -85,9 +86,53 @@ export class PostgresRenderer {
         ...(plan.reachabilitySource?.semantic.regions ?? []),
       ].map((r) => [r.id, r]),
     );
+    this.inlineMembership =
+      composition?.kind === "exists" &&
+      composition.strategy === "semi-join" &&
+      this.fitsInlineBudget(plan.root);
   }
 
-  /** Renders the relation tested by an outer EXISTS, which only observes row presence. */
+  /** Charge each occurrence of a shared helper, stopping before a DAG can expand exponentially. */
+  private fitsInlineBudget(root: Operator): boolean {
+    let remaining = 48;
+    const visit = (op: Operator): boolean => {
+      switch (op.kind) {
+        case "reachability-check":
+          return false;
+        case "reference": {
+          const definition = this.definitions.get(op.definition);
+          return definition?.region === null && visit(definition.input);
+        }
+        case "join":
+          if (op.left.kind === "unit") return visit(op.right);
+          if (op.right.kind === "unit") return visit(op.left);
+          return visit(op.left) && visit(op.right);
+        case "anti":
+          return visit(op.input) && visit(op.inner);
+        case "union":
+          return op.inputs.every(visit);
+        case "select":
+        case "project":
+        case "exists":
+          return visit(op.input);
+        case "scan": {
+          const { sources, context } = this.scanRows(op.definition);
+          remaining -= sources.length + context.length;
+          return remaining >= 0;
+        }
+        default:
+          return --remaining >= 0;
+      }
+    };
+    return visit(root);
+  }
+
+  /** Enumeration deduplicates the final value after conversion to the requested SQL type. */
+  private distinct(membership: boolean): string {
+    return membership || this.composition?.kind === "enumerate" ? "" : "DISTINCT ";
+  }
+
+  /** Render a relation whose caller only observes membership. */
   renderMembership(op: Operator): string {
     while (op.kind === "exists") op = op.input;
     return this.render(op, new Map(), undefined, true);
@@ -106,7 +151,7 @@ export class PostgresRenderer {
     });
     const alias = () => `p${this.sequence++}`;
     const select = (terms: TermSql[], from = "", where = "", layout?: readonly Storage[]) =>
-      `SELECT ${op.semantics === "set" && !membership ? "DISTINCT " : ""}${this.project(op, terms, layout)}${from ? ` FROM ${from}` : ""}${where ? ` WHERE ${where}` : ""}`;
+      `SELECT ${op.semantics === "set" ? this.distinct(membership) : ""}${this.project(op, terms, layout)}${from ? ` FROM ${from}` : ""}${where ? ` WHERE ${where}` : ""}`;
     const fused = this.fuseScan(op, captures, recursive, membership);
     if (fused !== undefined) return fused;
     if (
@@ -163,6 +208,12 @@ export class PostgresRenderer {
             `${recursive.alias}.member = ${literal(op.definition)}`,
             layout,
           );
+        }
+        if (this.inlineMembership) {
+          const input = this.definitions.get(op.definition)!.input;
+          const sql = this.renderMembership(input);
+          this.layouts.set(op, this.layout(input));
+          return sql;
         }
         const name = this.ensure(op.definition, membership && !recursive);
         const layout = this.definitionLayouts.get(op.definition)!;
@@ -230,7 +281,7 @@ export class PostgresRenderer {
             end++;
           }
           const group = { ...op, inputs: op.inputs.slice(i, end) };
-          const values = end - i > 1 ? this.literalValues(group, captures) : undefined;
+          const values = end - i > 1 ? this.literalValues(group, captures, membership) : undefined;
           const input = values === undefined ? op.inputs[i] : group;
           const sql = values ?? this.render(input, captures, recursive, membership);
           chunks.push({ sql, layout: this.layout(input) });
@@ -248,11 +299,13 @@ export class PostgresRenderer {
       case "anti": {
         const a = alias(),
           input = child(op.input, a);
-        const inner = this.render(op.inner, input.terms, recursive, true);
+        const positive =
+          op.inner.kind === "anti" && op.inner.input.kind === "unit" ? op.inner.inner : undefined;
+        const inner = this.render(positive ?? op.inner, input.terms, recursive, true);
         return select(
           op.columns.map((c) => required(input.terms, c.id)),
           `(${input.sql}) AS ${a}`,
-          `NOT EXISTS (${inner})`,
+          `${positive ? "" : "NOT "}EXISTS (${inner})`,
         );
       }
       case "exists":
@@ -470,7 +523,7 @@ export class PostgresRenderer {
     return [
       ...sources.map((source) => {
         const terms = source.terms.map(mappedTerm);
-        return `SELECT ${membership ? "" : "DISTINCT "}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${this.sourceConditions(source).join(" AND ")}`;
+        return `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${this.sourceConditions(source).join(" AND ")}`;
       }),
       ...context.map(({ fact, index: factIndex }) => {
         const terms = fact.terms.map((term, argumentPosition) => {
@@ -484,7 +537,7 @@ export class PostgresRenderer {
         });
         return `SELECT ${projection(terms, layout)}`;
       }),
-    ].join(" UNION ");
+    ].join(membership ? " UNION ALL " : " UNION ");
   }
 
   /**
@@ -570,7 +623,7 @@ export class PostgresRenderer {
     };
     const restricted = restrict(input, column);
     if (!restricted) return undefined;
-    const sql = this.render(restricted, new Map([[captured, value]]));
+    const sql = this.render(restricted, new Map([[captured, value]]), undefined, true);
     this.layouts.set(input, this.layout(restricted));
     return sql;
   }
@@ -634,9 +687,9 @@ export class PostgresRenderer {
     return branches
       .map(
         ({ source, terms, where }) =>
-          `SELECT ${membership ? "" : "DISTINCT "}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${where.join(" AND ")}`,
+          `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${where.join(" AND ")}`,
       )
-      .join(" UNION ");
+      .join(membership ? " UNION ALL " : " UNION ");
   }
 
   /** Fuses compatible unary wrappers over a complete relation without crossing its set boundary. */
@@ -666,15 +719,20 @@ export class PostgresRenderer {
       else if (operator.kind === "project")
         terms = new Map(operator.values.map((v) => [v.column.id, this.expression(v.value, terms)]));
     }
-    return `SELECT ${op.semantics === "set" && !membership ? "DISTINCT " : ""}${this.project(
+    return `SELECT ${op.semantics === "set" ? this.distinct(membership) : ""}${this.project(
       op,
       op.columns.map((c) => required(terms, c.id)),
     )} FROM ${from}${where.length ? ` WHERE ${where.join(" AND ")}` : ""}`;
   }
 
   /** Native VALUES preserves duplicate literal rows only when positional logical types agree. */
-  private literalValues(op: Operator, captures: Terms): string | undefined {
-    if (op.kind !== "union" || op.semantics !== "bag" || op.inputs.length < 2 || !op.columns.length)
+  private literalValues(op: Operator, captures: Terms, membership: boolean): string | undefined {
+    if (
+      op.kind !== "union" ||
+      (!membership && op.semantics !== "bag") ||
+      op.inputs.length < 2 ||
+      !op.columns.length
+    )
       return undefined;
     const rows: TermSql[][] = [];
     for (const input of op.inputs) {
