@@ -73,6 +73,18 @@ Rows where any mapped column is `NULL` are excluded from evaluation.
 
 Call `client.verifyTables()` at startup or in tests to check the tables and views declared with `@table(...)`. It uses `PRAGMA table_xinfo` to check that the tables, views, and mapped columns exist and that column types match where SQLite reports a declared type. It checks read access to the mapped columns with `SELECT ... LIMIT 0` and throws `TableVerificationError` on a mismatch.
 
+## Filter rows
+
+Place `@where(...)` between `@table(...)` and `declare` to limit which rows supply facts. The filter can reference columns that the fact omits.
+
+```verdict
+@table("documents", id: "text")
+@where(deleted_at == null and visibility != "private")
+declare document(Document);
+```
+
+This example excludes rows with a null `visibility`. To include them, use `(visibility == null or visibility != "private")` in the second condition. Regenerate the catalog after changing a filter so your application uses the updated mapping.
+
 ## License
 
 Apache-2.0

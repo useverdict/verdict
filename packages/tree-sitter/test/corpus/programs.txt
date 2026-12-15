@@ -140,3 +140,38 @@ Scalar assignments require ground literals
 let $count = $other;
 ---
 (program)
+
+==================
+Row filters on table declarations
+==================
+@table("documents", id: "varchar")
+@where(_deleted == null or ("role" != $excluded and active == true) and rank != -1)
+declare document(Document);
+---
+
+(program
+  (fact_declaration
+    (fact_declaration_annotation
+      (string)
+      (identifier)
+      (string))
+    (fact_declaration_annotation
+      (where_or
+        (where_comparison
+          (identifier))
+        (where_and
+          (where_group
+            (where_and
+              (where_comparison
+                (string)
+                (runtime_constant))
+              (where_comparison
+                (identifier)
+                (boolean))))
+          (where_comparison
+            (identifier)
+            (integer)))))
+    (pred_name)
+    (declaration_types
+      (declaration_type
+        (type_name)))))

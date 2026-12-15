@@ -1,3 +1,4 @@
+import { whereColumns } from "@useverdict/engine/internal";
 import { TableVerificationError } from "@useverdict/engine";
 import type { TableMismatchIssue } from "@useverdict/engine";
 import type { SqliteFactSource, SqliteAdapter, SqliteAdapterAsync } from "./source.js";
@@ -23,7 +24,7 @@ export function verifySqliteTables(
     if (!rows.length) continue;
     if (
       group.some((mapping) =>
-        mapping.terms.some((term) => !rows.some((row) => row.name === term.column)),
+        columns(mapping).some((term) => !rows.some((row) => row.name === term.column)),
       )
     )
       continue;
@@ -56,7 +57,7 @@ export async function verifySqliteTablesAsync(
     if (!rows.length) continue;
     if (
       group.some((mapping) =>
-        mapping.terms.some((term) => !rows.some((row) => row.name === term.column)),
+        columns(mapping).some((term) => !rows.some((row) => row.name === term.column)),
       )
     )
       continue;
@@ -67,6 +68,21 @@ export async function verifySqliteTablesAsync(
     }
   }
   if (issues.length) throw new TableVerificationError(issues);
+}
+function columns(source: SqliteFactSource) {
+  return [
+    ...source.terms.map((term) => ({
+      column: term.column,
+      type:
+        term.physicalType ??
+        (term.type.kind === "identity" || term.type.valueType === "string"
+          ? "text"
+          : term.type.valueType === "number"
+            ? "integer"
+            : "boolean"),
+    })),
+    ...whereColumns(source.where),
+  ];
 }
 function inspect(
   source: SqliteFactSource,
@@ -88,7 +104,7 @@ function inspect(
     });
     return;
   }
-  for (const term of source.terms) {
+  for (const term of columns(source)) {
     const column = rows.find((row) => row.name === term.column);
     if (!column) {
       issues.push({
@@ -102,13 +118,8 @@ function inspect(
       continue;
     }
     const declared = String(column.type ?? "").toUpperCase();
-    const expected =
-      term.physicalType ??
-      (term.type.kind === "identity" || term.type.valueType === "string"
-        ? "text"
-        : term.type.valueType === "number"
-          ? "integer"
-          : "boolean");
+    const expected = term.type;
+    if (expected === "any") continue;
     // Views can omit declared types. Their zero-row projection verifies expansion and column names.
     if (!declared) continue;
     const valid =
@@ -146,7 +157,7 @@ function unreadable(source: SqliteFactSource, error: unknown, issues: TableMisma
 }
 function projection(group: readonly SqliteFactSource[]): string {
   const source = group[0];
-  return `SELECT ${[...new Set(group.flatMap((mapping) => mapping.terms.map((t) => quote(t.column))))].join(", ")} FROM ${quote(source.schema ?? "main")}.${quote(source.table)} LIMIT 0`;
+  return `SELECT ${[...new Set(group.flatMap((mapping) => columns(mapping).map((t) => quote(t.column))))].join(", ")} FROM ${quote(source.schema ?? "main")}.${quote(source.table)} LIMIT 0`;
 }
 function quote(value: string): string {
   return '"' + value.replaceAll('"', '""') + '"';

@@ -1,3 +1,4 @@
+import { renderWhere, whereColumns } from "@useverdict/engine/internal";
 import { TableVerificationError } from "@useverdict/engine";
 import type { TableMismatchIssue } from "@useverdict/engine";
 import { identifier } from "./config.js";
@@ -49,11 +50,28 @@ export async function verifyPostgresTables(
       });
       continue;
     }
-    for (const term of source.terms) {
+    const start = issues.length;
+    const checks = source.terms.map((term) => ({
+      column: term.column,
+      allowed: {
+        text: ["text", "varchar"],
+        uuid: ["uuid"],
+        integer: ["int4"],
+        bigint: ["int8"],
+        boolean: ["bool"],
+      }[term.physicalType],
+    }));
+    const filters = whereColumns(source.where).map(({ column, type }) => ({
+      column,
+      allowed: { text: ["text", "varchar"], integer: ["int4", "int8"], boolean: ["bool"], any: [] }[
+        type
+      ],
+    }));
+    const columns = new Set<string>();
+    for (const term of [...checks, ...filters]) {
+      columns.add(identifier(term.column));
       const column = rows.find((row) => row.column === term.column);
-      const expected = (
-        { text: "text", uuid: "uuid", integer: "int4", bigint: "int8", boolean: "bool" } as const
-      )[term.physicalType];
+      const expected = term.allowed.join(" or ") || "any";
       if (!column)
         issues.push({
           ...base,
@@ -63,7 +81,7 @@ export async function verifyPostgresTables(
           actual: null,
           message: `Missing column ${relation}.${term.column}`,
         });
-      else if (column.type !== expected)
+      else if (term.allowed.length && !term.allowed.includes(String(column.type)))
         issues.push({
           ...base,
           column: term.column,
@@ -72,7 +90,7 @@ export async function verifyPostgresTables(
           actual: String(column.type),
           message: `Column ${relation}.${term.column} needs ${expected}, got ${column.type}`,
         });
-      else if (expected === "text" && column.deterministic !== true)
+      else if (term.allowed.includes("text") && column.deterministic !== true)
         issues.push({
           ...base,
           column: term.column,
@@ -82,10 +100,11 @@ export async function verifyPostgresTables(
           message: `Column ${relation}.${term.column} requires deterministic collation`,
         });
     }
-    if (source.terms.some((term) => !rows.some((row) => row.column === term.column))) continue;
+    if (issues.length !== start) continue;
+    const where = source.where ? ` WHERE (${renderWhere(source.where, "postgres", "")})` : "";
     try {
       await probeSession.query(
-        `SELECT ${source.terms.map((t) => identifier(t.column)).join(", ")} FROM ${relation} LIMIT 0`,
+        `SELECT ${[...columns].join(", ")} FROM ${relation}${where} LIMIT 0`,
         [],
       );
     } catch (error) {

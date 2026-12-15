@@ -1,6 +1,6 @@
 import type { SemanticPlan } from "@useverdict/engine/internal";
 import { textValue } from "./columns.js";
-import { identifier, typeTag } from "./config.js";
+import { sourceRelation, identifier, typeTag } from "./config.js";
 import { groundTag, mappedSources } from "./fact-sources.js";
 import { mappedTextGraph, sameVariable } from "./mapped-reachability.js";
 import type { PostgresRenderer } from "./sql.js";
@@ -112,18 +112,16 @@ export function prepareMappedProofDomain(
 
   const { edges, grants } = graph;
   const column = (name: string) => `s.${identifier(name)} COLLATE "C"`;
-  const table = (mapping: typeof edges) =>
-    `${identifier(mapping.schema)}.${identifier(mapping.table)}`;
   const nodes = '"__verdict_pg_proof_nodes"';
   const admitted = '"__verdict_pg_proof_admitted"';
   const parent = column(edges.terms[1].column);
   const child = column(edges.terms[0].column);
   renderer.ctes.push(
-    `${nodes}(node) AS (${seed} UNION SELECT ${parent} FROM ${nodes} AS w JOIN ${table(edges)} AS s ON ${child} = w.node WHERE ${parent} IS NOT NULL)`,
+    `${nodes}(node) AS (${seed} UNION SELECT ${parent} FROM ${nodes} AS w JOIN ${sourceRelation(edges)} AS s ON ${child} = w.node WHERE ${parent} IS NOT NULL)`,
     `${admitted} AS (SELECT 1 FROM ${nodes} AS w WHERE ${grants
       .map(
         (grant) =>
-          `EXISTS (SELECT 1 FROM ${table(grant)} AS s WHERE ${column(grant.terms[0].column)} = ${actor} AND ${column(grant.terms[1].column)} = w.node)`,
+          `EXISTS (SELECT 1 FROM ${sourceRelation(grant)} AS s WHERE ${column(grant.terms[0].column)} = ${actor} AND ${column(grant.terms[1].column)} = w.node)`,
       )
       .join(" OR ")} LIMIT 1)`,
   );

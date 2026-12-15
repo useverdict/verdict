@@ -1,3 +1,4 @@
+import { validateWhere, renderWhere } from "@useverdict/engine/internal";
 import { validateIdentityType } from "@useverdict/engine";
 import type { FactSourceTerm, FactSourcePhysicalTypes, PolicyFactSource } from "@useverdict/engine";
 import type { GroundType } from "@useverdict/engine/internal";
@@ -25,6 +26,7 @@ export function captureSources(
   if (!Array.isArray(sources)) throw new TypeError("PostgreSQL sources must be an array.");
   const captured: readonly PostgresFactSource[] = structuredClone(sources);
   for (const source of captured) {
+    validateWhere(source.where, "postgres");
     for (const identifier of [
       source.predicate,
       source.schema,
@@ -90,4 +92,12 @@ export function typeTag(type: GroundType): string {
     : type.valueType === "number"
       ? "integer"
       : type.valueType;
+}
+
+/** Keep the row filter inside the relation used by every scan, join, and recursive step. */
+export function sourceRelation(source: PostgresFactSource): string {
+  const table = `${identifier(source.schema)}.${identifier(source.table)}`;
+  if (!source.where) return table;
+  const columns = [...new Set(source.terms.map((term) => identifier(term.column)))];
+  return `(SELECT ${columns.join(", ") || "1"} FROM ${table} AS s WHERE ${renderWhere(source.where, "postgres", "s")})`;
 }

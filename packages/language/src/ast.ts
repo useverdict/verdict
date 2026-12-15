@@ -218,11 +218,21 @@ export type ProgramNode = {
 
 /** Runtime-owned physical source metadata, independent of logical rule terms. */
 export type DatabaseDialect = "sqlite" | "postgres";
+export type WhereNode =
+  | { kind: "and" | "or"; left: WhereNode; right: WhereNode }
+  | {
+      kind: "cmp";
+      column: string;
+      span: Span;
+      op: "==" | "!=";
+      value: ConstantNode | RuntimeNode | null;
+    };
 export type FactDeclarationAnnotation =
   | { kind: "context"; span: Span }
   | {
       kind: "table";
       table: string;
+      where?: WhereNode;
       /** Physical column names decoded from bare identifiers or string literals. */
       columns: { column: string; physicalType: string; span?: Span }[];
       span: Span;

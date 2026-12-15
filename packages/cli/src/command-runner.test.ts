@@ -79,3 +79,45 @@ describe("shared command invocation", () => {
     }
   });
 });
+
+it("formats, validates, tests and exports a filtered authorization policy", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verdict-where-"));
+  const file = join(dir, "policy.vd");
+  try {
+    writeFileSync(
+      file,
+      `@profile("authorization")
+      @database("postgres")
+      declare $org_id: Organization;
+      const $excluded = "client";
+      @table("documents", id: "varchar")
+      @where(deleted_at==null and role!=$excluded)
+      declare document(Document);
+      allow(User:alice, "read", doc) if document(doc);
+      test "uses supplied rows" {
+        document(Document:report);
+        assert allow(User:alice, "read", Document:report);
+      }`,
+    );
+    for (const [command, ...args] of [
+      ["fmt", "--write"],
+      ["fmt", "--check"],
+      ["validate"],
+      ["test"],
+      ["run"],
+    ]) {
+      const result = await invoke([command], [file, ...args]);
+      expect(result.exitCode, JSON.stringify(result.stderr)).toBe(0);
+      if (command === "test")
+        expect(result.stdout.join("")).toContain("uses supplied rows (1 assertion)");
+      vi.restoreAllMocks();
+    }
+    const catalog = await invoke(["generate", "catalog"], [file]);
+    expect(JSON.parse(catalog.rawStdout)[0]).toMatchObject({
+      terms: [{ physicalType: "text" }],
+      where: { kind: "and", right: { value: "client" } },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

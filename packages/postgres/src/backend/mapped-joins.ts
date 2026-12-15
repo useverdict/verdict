@@ -1,7 +1,7 @@
 import type { ParameterReference, SemanticPlan } from "@useverdict/engine/internal";
 import { stringifyValues } from "@useverdict/values";
 import { uuidFromText } from "./columns.js";
-import { identifier, typeTag } from "./config.js";
+import { sourceRelation, identifier, typeTag } from "./config.js";
 import type { PostgresFactSource, PostgresTerm } from "./config.js";
 import { groundTag, mappedSources, matchesContextFact } from "./fact-sources.js";
 import type { ContextFact, FactDefinition } from "./fact-sources.js";
@@ -287,7 +287,7 @@ function where(conditions: readonly string[]): string {
 function scanMapping(source: PostgresFactSource, alias: string, membership: boolean) {
   if (!source.terms.length || source.terms.some((term) => term.type.literal !== undefined))
     return undefined;
-  const table = `${identifier(source.schema)}.${identifier(source.table)}`;
+  const table = sourceRelation(source);
   const columns = source.terms.map(({ column }) => identifier(column));
   const unique = new Map(columns.map((column, i) => [column, source.terms[i].physicalType]));
   const notNull = [...unique.keys()].map((column) => `${column} IS NOT NULL`);

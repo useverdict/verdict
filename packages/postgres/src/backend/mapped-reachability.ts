@@ -1,5 +1,5 @@
 import type { ParameterReference, SemanticPlan } from "@useverdict/engine/internal";
-import { identifier, typeTag } from "./config.js";
+import { sourceRelation, identifier, typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { groundTag, mappedSources } from "./fact-sources.js";
 import { followForwarding } from "./mapped-forwarding.js";
@@ -62,15 +62,13 @@ export function renderMappedReachability(
   if (!graph) return undefined;
   const { edges, grants } = graph;
 
-  const table = (mapping: PostgresFactSource) =>
-    `${identifier(mapping.schema)}.${identifier(mapping.table)}`;
   const column = (mapping: PostgresFactSource, index: number) =>
     `s.${identifier(mapping.terms[index].column)}`;
   const walk = "verdict_walk";
-  const steps = `SELECT ${column(edges, 1)} COLLATE "C" FROM ${walk} AS path JOIN ${table(edges)} AS s ON ${column(edges, 0)} COLLATE "C" = path.node WHERE ${column(edges, 1)} IS NOT NULL`;
+  const steps = `SELECT ${column(edges, 1)} COLLATE "C" FROM ${walk} AS path JOIN ${sourceRelation(edges)} AS s ON ${column(edges, 0)} COLLATE "C" = path.node WHERE ${column(edges, 1)} IS NOT NULL`;
   const matches = grants.map(
     (grant) =>
-      `EXISTS (SELECT 1 FROM ${table(grant)} AS s WHERE ${column(grant, 0)} COLLATE "C" = $${actorPosition + 1}::text AND ${column(grant, 1)} COLLATE "C" = path.node)`,
+      `EXISTS (SELECT 1 FROM ${sourceRelation(grant)} AS s WHERE ${column(grant, 0)} COLLATE "C" = $${actorPosition + 1}::text AND ${column(grant, 1)} COLLATE "C" = path.node)`,
   );
   const parameters: ParameterReference<"text">[] = slots.map(({ id, type }) => ({
     kind: "query-slot",
@@ -92,7 +90,7 @@ export function renderMappedReachability(
       return `$2::text COLLATE "C" = $${parameters.length}::text`;
     };
     seed += ` WHERE ${actionMatch(denial.allowAction)}`;
-    predicate = `(${predicate}) AND NOT EXISTS (SELECT 1 FROM ${table(source)} AS s WHERE ${actionMatch(denial.denyAction)} AND ${column(source, 0)} COLLATE "C" = $1::text AND ${column(source, 1)} COLLATE "C" = $3::text)`;
+    predicate = `(${predicate}) AND NOT EXISTS (SELECT 1 FROM ${sourceRelation(source)} AS s WHERE ${actionMatch(denial.denyAction)} AND ${column(source, 0)} COLLATE "C" = $1::text AND ${column(source, 1)} COLLATE "C" = $3::text)`;
   }
   const sql = `WITH RECURSIVE ${walk}(node) AS (${seed} UNION ${steps}) SELECT EXISTS (SELECT 1 FROM ${walk} AS path WHERE ${predicate}) AS result`;
   return { sql, parameters };

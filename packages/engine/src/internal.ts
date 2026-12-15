@@ -511,3 +511,4 @@ export type {
   SqlCompositionShape,
   SqlFragment,
 } from "./sql-composition.js";
+export { validateWhere, whereColumns, renderWhere } from "./where.js";

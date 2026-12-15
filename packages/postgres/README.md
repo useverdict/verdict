@@ -65,15 +65,27 @@ When using `createPostgresJsAdapter`, pass a `ReservedSql` handle for `conn` or 
 
 Declare column types in `@table(...)` using PostgreSQL column type names:
 
-| `@table` type | PostgreSQL column type           | Compatible Verdict type                   |
-| :------------ | :------------------------------- | :---------------------------------------- |
-| `"text"`      | `text` (deterministic collation) | Entity identity, `string`, string literal |
-| `"uuid"`      | `uuid`                           | Entity identity, `string`                 |
-| `"integer"`   | `int4` (`INTEGER`)               | `int`, integer literal                    |
-| `"bigint"`    | `int8` (`BIGINT`)                | `int`, integer literal                    |
-| `"boolean"`   | `bool` (`BOOLEAN`)               | `boolean`, boolean literal                |
+| `@table` type         | PostgreSQL column type                        | Compatible Verdict type                   |
+| :-------------------- | :-------------------------------------------- | :---------------------------------------- |
+| `"text"`, `"varchar"` | `text` or `varchar` (deterministic collation) | Entity identity, `string`, string literal |
+| `"uuid"`              | `uuid`                                        | Entity identity, `string`                 |
+| `"integer"`           | `int4` (`INTEGER`)                            | `int`, integer literal                    |
+| `"bigint"`            | `int8` (`BIGINT`)                             | `int`, integer literal                    |
+| `"boolean"`           | `bool` (`BOOLEAN`)                            | `boolean`, boolean literal                |
 
-Call `client.verifyTables()` at startup or in tests to check the tables and views declared with `@table(...)`. It checks that the tables, views, and mapped columns exist, the column types match, and `text` columns use deterministic collations. It checks read access to the mapped columns with `SELECT ... LIMIT 0` and throws `TableVerificationError` on a mismatch.
+Call `client.verifyTables()` at startup or in tests to check the tables and views declared with `@table(...)`. It checks that the tables, views, and mapped columns exist, the column types match, and `text` and `varchar` columns use deterministic collations. It checks read access to the mapped columns with `SELECT ... LIMIT 0` and throws `TableVerificationError` on a mismatch.
+
+## Filter rows
+
+Place `@where(...)` between `@table(...)` and `declare` to limit which rows supply facts. The filter can reference columns that the fact omits.
+
+```verdict
+@table("documents", id: "text")
+@where(deleted_at == null and visibility != "private")
+declare document(Document);
+```
+
+This example excludes rows with a null `visibility`. To include them, use `(visibility == null or visibility != "private")` in the second condition. Regenerate the catalog after changing a filter so your application uses the updated mapping.
 
 ## License
 

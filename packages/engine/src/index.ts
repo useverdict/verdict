@@ -135,6 +135,9 @@ export type {
 export { TableVerificationError } from "./fact-source.js";
 export type {
   FactSource,
+  WhereExpr,
+  WhereComparison,
+  WhereValue,
   FactSourcePhysicalTypes,
   FactSourceTerm,
   SourceProvenance,

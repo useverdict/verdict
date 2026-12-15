@@ -86,6 +86,7 @@ function readToken(source: string, start: number): Token {
     return tok("GT", start, start + 1, source);
   }
   if (ch === "=") {
+    if (source[start + 1] === "=") return tok("EQEQ", start, start + 2, source);
     return tok("EQ", start, start + 1, source);
   }
   if (ch === "!") {

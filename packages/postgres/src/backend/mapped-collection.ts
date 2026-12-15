@@ -1,6 +1,6 @@
 import { recognizeAuthorizationReachability } from "@useverdict/engine/internal";
 import type { ParameterReference, SemanticPlan } from "@useverdict/engine/internal";
-import { identifier, typeTag } from "./config.js";
+import { sourceRelation, identifier, typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { groundTag, mappedSources, matchesContextFact } from "./fact-sources.js";
 import type { ContextFact } from "./fact-sources.js";
@@ -112,24 +112,22 @@ export function renderMappedCollection(
     { kind: "policy-literal", policyLiteral: denial.allowAction, encodedComponent: "text" },
     { kind: "policy-literal", policyLiteral: denial.denyAction, encodedComponent: "text" },
   ];
-  const table = (mapping: PostgresFactSource) =>
-    `${identifier(mapping.schema)}.${identifier(mapping.table)}`;
   const column = (mapping: PostgresFactSource, index: number) =>
     `s.${identifier(mapping.terms[index].column)}`;
   const actorMatches = (mapping: PostgresFactSource) =>
     `${column(mapping, 0)} COLLATE "C" = $1::text`;
   const guard = '$2::text COLLATE "C" = $3::text';
   const denied = (resource: string) =>
-    `NOT EXISTS (SELECT 1 FROM ${table(blocked)} AS s WHERE $2::text COLLATE "C" = $4::text AND ${actorMatches(blocked)} AND ${column(blocked, 1)} COLLATE "C" = ${resource})`;
+    `NOT EXISTS (SELECT 1 FROM ${sourceRelation(blocked)} AS s WHERE $2::text COLLATE "C" = $4::text AND ${actorMatches(blocked)} AND ${column(blocked, 1)} COLLATE "C" = ${resource})`;
   const projection = (resource: string) =>
     `${tagLiteral(nodeTag)} AS t0_tag, ${resource} AS t0_value`;
   const from = candidate ? 0 : 1;
   const to = candidate ? 1 : 0;
-  const step = `SELECT ${candidate ? "path.candidate, " : ""}${column(edges, to)} COLLATE "C" FROM verdict_walk AS path JOIN ${table(edges)} AS s ON ${column(edges, from)} COLLATE "C" = path.node WHERE ${column(edges, to)} IS NOT NULL`;
+  const step = `SELECT ${candidate ? "path.candidate, " : ""}${column(edges, to)} COLLATE "C" FROM verdict_walk AS path JOIN ${sourceRelation(edges)} AS s ON ${column(edges, from)} COLLATE "C" = path.node WHERE ${column(edges, to)} IS NOT NULL`;
   if (!candidate) {
     const seeds = grants.map(
       (grant) =>
-        `SELECT ${column(grant, 1)} COLLATE "C" FROM ${table(grant)} AS s WHERE ${guard} AND ${actorMatches(grant)} AND ${column(grant, 1)} IS NOT NULL`,
+        `SELECT ${column(grant, 1)}::text COLLATE "C" FROM ${sourceRelation(grant)} AS s WHERE ${guard} AND ${actorMatches(grant)} AND ${column(grant, 1)} IS NOT NULL`,
     );
     const sql = `WITH RECURSIVE verdict_walk(node) AS (${[...seeds, step].join(" UNION ")}) SELECT ${projection("path.node")} FROM verdict_walk AS path WHERE ${denied("path.node")}`;
     return { sql, parameters };
@@ -145,7 +143,7 @@ export function renderMappedCollection(
   });
   const exists = grants.map(
     (grant) =>
-      `EXISTS (SELECT 1 FROM ${table(grant)} AS s WHERE ${actorMatches(grant)} AND ${column(grant, 1)} COLLATE "C" = path.node)`,
+      `EXISTS (SELECT 1 FROM ${sourceRelation(grant)} AS s WHERE ${actorMatches(grant)} AND ${column(grant, 1)} COLLATE "C" = path.node)`,
   );
   const sql = `WITH RECURSIVE filter_candidates(node) AS (VALUES ${values.join(", ")}), verdict_walk(candidate, node) AS (SELECT node, node FROM filter_candidates WHERE ${guard} UNION ${step}) SELECT DISTINCT ${projection("path.candidate")} FROM verdict_walk AS path WHERE (${exists.join(" OR ")}) AND ${denied("path.candidate")}`;
   return { sql, parameters };

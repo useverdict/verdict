@@ -14,6 +14,22 @@ Start a SQL-backed program with `@database("postgres")` or `@database("sqlite")`
 
 Add an optional `@profile("authorization")` or `@profile("general")` header before declarations to set the file's validation and execution profile. When combined with `@database(...)`, either header can come first.
 
+## Filter table rows
+
+Add one `@where(...)` after a table mapping to select the rows that supply facts.
+
+```verdict
+@database("postgres")
+const $excluded = "private";
+@table("documents", id: "varchar")
+@where(deleted_at == null and (visibility == null or visibility != $excluded))
+declare document(Document);
+```
+
+Compare a column with `null`, a string, a boolean, an integer, or a scalar `const` using `==` or `!=`. Quote column names such as `"deleted-at"`. A comparison with a non-null value excludes null rows. The `and` operator binds more tightly than `or`.
+
+`createFactSources` resolves constants and includes the filter in the mapping’s `where` field. Runtime variables cannot appear in filters. Inline tests supply facts directly and do not evaluate database filters.
+
 ## Installation
 
 ```sh

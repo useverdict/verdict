@@ -45,6 +45,7 @@ export {
 export type { ParseResult, ProgramParseResult } from "./parser.js";
 export type {
   ProgramNode,
+  WhereNode,
   ProgramQueryNode,
   ProgramAssertionNode,
   ProgramMutationNode,
