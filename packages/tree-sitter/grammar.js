@@ -105,13 +105,31 @@ module.exports = grammar({
     fact_declaration_annotation: ($) =>
       choice(
         "@context",
+        seq("@where", "(", $._where_expression, ")"),
         seq(
           "@table",
           "(",
           $.string,
-          repeat1(seq(",", choice($.identifier, $.string), ":", $.string)),
+          repeat1(
+            seq(
+              ",",
+              choice($.identifier, alias($._underscore_name, $.identifier), $.string),
+              ":",
+              $.string,
+            ),
+          ),
           ")",
         ),
+      ),
+    _where_expression: ($) => choice($.where_comparison, $.where_and, $.where_or, $.where_group),
+    where_group: ($) => seq("(", $._where_expression, ")"),
+    where_and: ($) => prec.left(2, seq($._where_expression, "and", $._where_expression)),
+    where_or: ($) => prec.left(1, seq($._where_expression, "or", $._where_expression)),
+    where_comparison: ($) =>
+      seq(
+        choice($.identifier, alias($._underscore_name, $.identifier), $.string),
+        choice("==", "!="),
+        choice("null", $.string, $.boolean, $.integer, $.runtime_constant),
       ),
     fact_declaration: ($) =>
       seq(

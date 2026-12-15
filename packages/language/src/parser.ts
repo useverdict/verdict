@@ -7,6 +7,7 @@ import type { Token } from "./token.js";
 import type {
   ProgramNode,
   DatabaseDialect,
+  WhereNode,
   FactDeclarationAnnotation,
   ProgramQueryNode,
   FactDeclarationNode,
@@ -150,6 +151,22 @@ function parseScope(
             columns,
             span: { start: directive.span.start, end },
           });
+        } else if (directive.text === "@where") {
+          const table = annotations.at(-1);
+          if (
+            table?.kind !== "table" ||
+            table.where ||
+            annotations.some((a) => a.kind === "context")
+          )
+            throw new ParseError(
+              "@where must follow @table and precede declare",
+              directive.span.start,
+            );
+          cursor.expect("LPAREN");
+          table.where = parseWhere(cursor);
+          cursor.expect("RPAREN");
+          if (cursor.peek().text !== "declare")
+            throw new ParseError("Expected declare after @where", cursor.peek().span.start);
         } else throw new ParseError(`Unknown directive ${directive.text}`, directive.span.start);
       }
       if (annotations.length) {
@@ -780,6 +797,49 @@ function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
 // ---------------------------------------------------------------------------
 // Terms
 // ---------------------------------------------------------------------------
+
+function parseWhere(cursor: Cursor, precedence = 0): WhereNode {
+  let left: WhereNode;
+  if (cursor.peek().kind === "LPAREN") {
+    cursor.advance();
+    left = parseWhere(cursor);
+    cursor.expect("RPAREN");
+  } else {
+    const token = cursor.peek().kind === "STRING" ? cursor.advance() : cursor.expect("IDENT");
+    const column = token.kind === "STRING" ? JSON.parse(token.text) : token.text;
+    const operator = cursor.advance();
+    if (operator.kind !== "EQEQ" && operator.kind !== "NEQ")
+      throw new ParseError("Expected == or != in @where", operator.span.start);
+    let value: TermNode | null = null;
+    if (cursor.peek().text === "null") cursor.advance();
+    else value = parseTerm(cursor);
+    if (
+      value &&
+      value.kind !== "runtime" &&
+      value.kind !== "string" &&
+      value.kind !== "integer" &&
+      value.kind !== "boolean"
+    )
+      throw new ParseError(
+        "Expected null, a scalar literal, or a constant in @where",
+        value.span.start,
+      );
+    left = {
+      kind: "cmp",
+      column,
+      op: operator.kind === "EQEQ" ? "==" : "!=",
+      value,
+      span: token.span,
+    };
+  }
+  while (true) {
+    const kind = cursor.peek().kind;
+    const next = kind === "AND" ? 2 : kind === "OR" ? 1 : 0;
+    if (next <= precedence) return left;
+    cursor.advance();
+    left = { kind: kind === "AND" ? "and" : "or", left, right: parseWhere(cursor, next) };
+  }
+}
 
 function parseTerm(cursor: Cursor, allowProperty = false): TermNode {
   const tok = cursor.peek();

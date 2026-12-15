@@ -99,11 +99,31 @@ function formatProgram(node: SyntaxNode): string {
   return parts.join("\n") + "\n";
 }
 
+function formatAnnotation(node: SyntaxNode): string {
+  if (node.firstChild?.text !== "@where" || node.descendantsOfType("comment").length)
+    return node.text;
+  function expression(part: SyntaxNode, parent = 0): string {
+    if (part.type === "where_group") return expression(part.namedChild(0)!, parent);
+    if (part.type === "where_comparison")
+      return part.children
+        .filter(isNode)
+        .map((token) => token.text)
+        .join(" ");
+    const precedence = part.type === "where_or" ? 1 : 2;
+    const text = [
+      expression(part.namedChild(0)!, precedence),
+      part.child(1)!.text,
+      expression(part.namedChild(1)!, precedence),
+    ].join(" ");
+    return precedence < parent ? `(${text})` : text;
+  }
+  return `@where(${expression(node.namedChild(0)!)})`;
+}
 function formatFactDeclaration(node: SyntaxNode): string {
   const annotations = node.namedChildren
     .filter(isNode)
     .filter((child) => child.type === "fact_declaration_annotation")
-    .map((child) => child.text);
+    .map(formatAnnotation);
   const name = findChildByType(node, "pred_name")!.text;
   const types = findChildByType(node, "declaration_types");
   const constraints =

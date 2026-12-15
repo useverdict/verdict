@@ -30,6 +30,7 @@ export type TokenKind =
   | "UNDERSCORE"
   // Comparison operators
   | "EQ" // =
+  | "EQEQ" // ==
   | "NEQ" // !=
   | "LT" // <
   | "LTE" // <=

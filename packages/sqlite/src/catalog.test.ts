@@ -64,3 +64,32 @@ it("queries quoted mapped columns with reserved words, dashes and preserved case
     db.close();
   }
 });
+
+it("filters SQLite rows with binary string comparisons and verifies unprojected columns", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`
+      CREATE TABLE documents(id TEXT, role TEXT COLLATE NOCASE, visible INTEGER, rank INTEGER, deleted_at DATETIME);
+      INSERT INTO documents VALUES
+        ('a','Client',1,-1,NULL), ('b','client',1,-1,NULL), ('c',NULL,1,-1,NULL),
+        ('d','member',0,-1,NULL), ('e','member',1,0,NULL), ('f','member',1,-1,123);
+    `);
+    const sources = createFactSources(
+      parseAndCompileProgram(`@database("sqlite")
+        @table("documents", id: "text")
+        @where(role != "client" and visible == true and rank == -1 and deleted_at == null)
+        declare document(Document);`),
+      "sqlite",
+    );
+    const source = createSqliteSource({ adapter: createNodeSqliteAdapter(db), sources });
+    source.verifyTables();
+    const program = createSqliteBackend(source).evaluator.createProgram({ rules: [] });
+    expect(program.query({ name: "document", terms: [{ kind: "variable", name: "doc" }] })).toEqual(
+      [{ doc: { kind: "identity", type: "Document", id: "a" } }],
+    );
+    db.exec("ALTER TABLE documents DROP COLUMN deleted_at");
+    expect(() => source.verifyTables()).toThrow(/deleted_at/);
+  } finally {
+    db.close();
+  }
+});

@@ -220,7 +220,7 @@ function validateScope(
         factDeclarations: program.factDeclarations.filter(({ annotations }) => annotations?.length),
       }
     : program;
-  errors.push(...compileStorage(storageProgram, options.sources).errors);
+  errors.push(...compileStorage(storageProgram, options.sources, undefined, definitions).errors);
   checkUndefinedPredicates(program, options, errors);
   return errors;
 }

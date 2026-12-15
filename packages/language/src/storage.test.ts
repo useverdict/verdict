@@ -85,3 +85,52 @@ it("recognizes functional comparisons at their built-in arity", () => {
     /eq\/1/,
   );
 });
+
+it("compiles row filters with scalar constants and lossless integers", () => {
+  const policy = parseAndCompileProgram(`@database("postgres")
+@table("documents", id: "varchar", title: "varchar")
+@where("deleted-at" == null or role != $excluded and rank == -9223372036854775808)
+declare document(Document,string);
+const $excluded = "client";`);
+  expect(policy.sources[0].terms.map((t) => t.physicalType)).toEqual(["text", "text"]);
+  expect(policy.sources[0].where).toEqual({
+    kind: "or",
+    left: { kind: "cmp", column: "deleted-at", op: "==", null: true },
+    right: {
+      kind: "and",
+      left: { kind: "cmp", column: "role", op: "!=", value: "client" },
+      right: { kind: "cmp", column: "rank", op: "==", value: { integer: "-9223372036854775808" } },
+    },
+  });
+});
+
+it.each([
+  ["declare $role: string;", "unsupported-where-runtime"],
+  ["", "undeclared-runtime-variable"],
+  ["const $role = User:alice;", "invalid-constant"],
+])("rejects a nonscalar or unavailable filter operand with %s", (definition, code) => {
+  expect(() =>
+    parseAndCompileProgram(
+      `@database("postgres") ${definition} @table("documents",id:"text") @where(role == $role) declare document(Document);`,
+    ),
+  ).toThrow(
+    expect.objectContaining({
+      errors: expect.arrayContaining([expect.objectContaining({ code })]),
+    }),
+  );
+});
+
+it.each([
+  "@context @where(id == null)",
+  "@where(id == null)",
+  '@table("docs",id:"text") @where(id == null) @where(id != null)',
+  '@table("docs",id:"text") @where(id = null)',
+  '@table("docs",id:"text") @where(id > 1)',
+  '@table("docs",id:"text") @where(id == other)',
+  '@table("docs",id:"text") @where("" == null)',
+  '@table("docs",id:"varchar")',
+])("rejects invalid SQLite mappings %s", (annotation) => {
+  expect(() =>
+    parseAndCompileProgram(`@database("sqlite") ${annotation} declare document(Document);`),
+  ).toThrow();
+});

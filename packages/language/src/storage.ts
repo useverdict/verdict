@@ -1,8 +1,10 @@
-import type { ProgramNode, FactDeclarationType, DatabaseDialect } from "./ast.js";
+import { scalarScope } from "./scalars.js";
+import type { WhereNode, ProgramNode, FactDeclarationType, DatabaseDialect } from "./ast.js";
 import type { ValidationError } from "./validate.js";
 import type { Span } from "./span.js";
 
 import type {
+  WhereExpr,
   LogicalSourceTerm,
   PolicyFactSource,
   SourceProvenance,
@@ -26,12 +28,14 @@ export type StorageMetadata = {
  * @param program Parsed policy with source annotations.
  * @param external Logical declarations from the supplied table mappings.
  * @param locate Optional conversion from source offsets to policy positions.
+ * @param definitions Scalar definitions visible in this scope, including inherited constants.
  * @returns Storage metadata and source-located static errors.
  */
 export function compileStorage(
   program: ProgramNode,
   external: readonly FactSourceDeclaration[] = [],
   locate?: (offset: number) => SourceProvenance,
+  definitions: ReturnType<typeof scalarScope> = scalarScope(program),
 ): StorageMetadata & { errors: ValidationError[] } {
   const { database } = program;
   const errors: ValidationError[] = [];
@@ -46,6 +50,55 @@ export function compileStorage(
     ),
   );
   const fail = (code: string, message: string, span: Span) => errors.push({ code, message, span });
+
+  function invalidIdentifier(id: string): boolean {
+    return (
+      !id ||
+      id.includes("\0") ||
+      (database === "postgres" && new TextEncoder().encode(id).length > 63)
+    );
+  }
+
+  function resolveWhere(node: WhereNode): WhereExpr | undefined {
+    if (node.kind !== "cmp") {
+      const left = resolveWhere(node.left),
+        right = resolveWhere(node.right);
+      return left && right ? { kind: node.kind, left, right } : undefined;
+    }
+    if (invalidIdentifier(node.column))
+      fail("invalid-table-identifier", "Invalid @where column identifier", node.span);
+    const cmp = { kind: node.kind, column: node.column, op: node.op };
+    let term = node.value;
+    if (!term) return { ...cmp, null: true };
+    if (term.kind === "runtime") {
+      const def = definitions.get(term.name);
+      if (!def || def.kind === "declare") {
+        fail(
+          def ? "unsupported-where-runtime" : "undeclared-runtime-variable",
+          def
+            ? `@where cannot use runtime variable $${term.name}`
+            : `Undeclared runtime variable $${term.name}`,
+          term.span,
+        );
+        return;
+      }
+      if (def.value.kind === "identity") {
+        fail(
+          "invalid-constant",
+          "@where requires a string, boolean, or integer constant",
+          term.span,
+        );
+        return;
+      }
+      term = def.value;
+    }
+    if (term.kind === "string" && term.value.includes("\0"))
+      fail("invalid-constant", "@where strings cannot contain NUL bytes", term.span);
+    return {
+      ...cmp,
+      value: term.kind === "integer" ? { integer: String(term.value) } : term.value,
+    };
+  }
   for (const fact of program.factDeclarations) {
     const terms = fact.types.map(logicalType);
     for (const annotation of fact.annotations ?? []) {
@@ -78,15 +131,7 @@ export function compileStorage(
       const table = parts.at(-1)!;
       const schema = parts.length === 2 ? parts[0] : database === "sqlite" ? "main" : "public";
       const identifiers = [schema, table, ...annotation.columns.map((c) => c.column)];
-      if (
-        parts.length > 2 ||
-        identifiers.some(
-          (id) =>
-            !id ||
-            id.includes("\0") ||
-            (database === "postgres" && new TextEncoder().encode(id).length > 63),
-        )
-      )
+      if (parts.length > 2 || identifiers.some(invalidIdentifier))
         fail("invalid-table-identifier", "Invalid table mapping identifier", annotation.span);
       if (terms.some((t) => t === null)) {
         fail("non-concrete-table-fact", "Table mapping needs concrete logical types", fact.span);
@@ -96,7 +141,7 @@ export function compileStorage(
         const allowed =
           database === "sqlite"
             ? ["text", "integer", "boolean"]
-            : ["text", "uuid", "integer", "bigint", "boolean"];
+            : ["text", "varchar", "uuid", "integer", "bigint", "boolean"];
         if (!allowed.includes(column.physicalType))
           fail(
             "unknown-physical-type",
@@ -107,7 +152,7 @@ export function compileStorage(
         if (!term) return;
         const expected =
           term.kind === "identity" || term.valueType === "string"
-            ? ["text", "uuid"]
+            ? ["text", "varchar", "uuid"]
             : term.valueType === "number"
               ? ["integer", "bigint"]
               : ["boolean"];
@@ -122,9 +167,12 @@ export function compileStorage(
         predicate: fact.name,
         schema,
         table,
+        ...(annotation.where ? { where: resolveWhere(annotation.where) } : {}),
         terms: annotation.columns.map(({ column, physicalType, span }, i) => ({
           column,
-          physicalType: physicalType as PolicyFactSource["terms"][number]["physicalType"],
+          physicalType: (physicalType === "varchar"
+            ? "text"
+            : physicalType) as PolicyFactSource["terms"][number]["physicalType"],
           type: terms[i]!,
           ...(locate && span ? { provenance: locate(span.start) } : {}),
         })),

@@ -495,3 +495,16 @@ it.each(["ok(_value) if p(_value);", "ok(1) if p(1) and _value = 1;", "ok(1) if 
     ]);
   },
 );
+
+it("parses filtered PostgreSQL mappings and diagnoses runtime operands", () => {
+  const source = `@database("postgres")
+declare $org_id: Organization;
+@table("documents",id:"varchar")
+@where(deleted_at == null and (visible == true or rank == -1))
+declare document(Document);`;
+  expect(parser.parse(source).rootNode.hasError).toBe(false);
+  expect(semanticDiagnosticsFor(source)).toEqual([]);
+  expect(semanticDiagnosticsFor(source.replace("-1", "$org_id"))).toContainEqual(
+    expect.objectContaining({ code: "unsupported-where-runtime" }),
+  );
+});

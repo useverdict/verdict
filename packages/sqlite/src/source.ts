@@ -3,6 +3,8 @@ import { verifySqliteTables, verifySqliteTablesAsync } from "./schema.js";
 import { validateIdentityType } from "@useverdict/engine";
 import type { IdentityCodecSnapshot } from "@useverdict/engine";
 import {
+  validateWhere,
+  renderWhere,
   isRuntimePredicate,
   readSqliteCapabilities,
   readSqliteCapabilitiesAsync,
@@ -136,6 +138,7 @@ function captureSources(input: readonly SqliteFactSource[]): {
   const identities = new Set<string>();
   const arities = new Map<string, number>();
   for (const source of sources) {
+    validateWhere(source.where, "sqlite");
     for (const name of [
       source.predicate,
       source.schema ?? "main",
@@ -236,7 +239,7 @@ function sourceLayout(
  */
 function mappedSelect(source: SqliteFactSource, codec: IdentityCodecSnapshot): string {
   const alias = quote("application_source");
-  const filters: string[] = [];
+  const filters: string[] = source.where ? [renderWhere(source.where, "sqlite", alias)] : [];
   const guards: string[] = [];
   const invalid = "json_extract('invalid SQLite source value', '$')";
   const columns = source.terms.flatMap((term, i) => {

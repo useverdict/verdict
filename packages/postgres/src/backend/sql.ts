@@ -14,7 +14,7 @@ import type { GroundTerm } from "@useverdict/engine";
 import type { ParameterReference } from "@useverdict/engine/internal";
 import { renderPostgresReachability } from "./reachability.js";
 import { normalizeInteger, parseInt64 } from "@useverdict/values";
-import { identifier, literal, PostgresBackendError, typeTag } from "./config.js";
+import { sourceRelation, identifier, literal, PostgresBackendError, typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { groundTag, mappedSources, matchesContextFact } from "./fact-sources.js";
 import type { ContextFact } from "./fact-sources.js";
@@ -304,7 +304,7 @@ export class PostgresRenderer {
           this.composition?.kind === "exists" &&
           slot.argumentPosition === this.composition.position
         ) {
-          const sql = sqlOuterColumn();
+          const sql = sqlOuterColumn() + (this.composition.physicalType === "text" ? "::text" : "");
           return nativeTerm(
             literal(typeTag(slot.type)),
             sql,
@@ -470,7 +470,7 @@ export class PostgresRenderer {
     return [
       ...sources.map((source) => {
         const terms = source.terms.map(mappedTerm);
-        return `SELECT ${membership ? "" : "DISTINCT "}${projection(terms, layout)} FROM ${identifier(source.schema)}.${identifier(source.table)} AS s WHERE ${this.sourceConditions(source).join(" AND ")}`;
+        return `SELECT ${membership ? "" : "DISTINCT "}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${this.sourceConditions(source).join(" AND ")}`;
       }),
       ...context.map(({ fact, index: factIndex }) => {
         const terms = fact.terms.map((term, argumentPosition) => {
@@ -634,7 +634,7 @@ export class PostgresRenderer {
     return branches
       .map(
         ({ source, terms, where }) =>
-          `SELECT ${membership ? "" : "DISTINCT "}${projection(terms, layout)} FROM ${identifier(source.schema)}.${identifier(source.table)} AS s WHERE ${where.join(" AND ")}`,
+          `SELECT ${membership ? "" : "DISTINCT "}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${where.join(" AND ")}`,
       )
       .join(" UNION ");
   }
@@ -942,7 +942,7 @@ function emptyTerm(): TermSql {
 function mappedTerm(term: PostgresFactSource["terms"][number]): TermSql {
   return nativeTerm(
     `${literal(typeTag(term.type))}::text`,
-    `s.${identifier(term.column)}`,
+    `s.${identifier(term.column)}${term.physicalType === "text" ? "::text" : ""}`,
     term.physicalType,
   );
 }

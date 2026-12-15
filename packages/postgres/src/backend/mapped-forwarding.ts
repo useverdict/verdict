@@ -1,5 +1,5 @@
 import type { ParameterReference, SemanticPlan } from "@useverdict/engine/internal";
-import { identifier, typeTag } from "./config.js";
+import { sourceRelation, identifier, typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { mappedSources } from "./fact-sources.js";
 
@@ -87,9 +87,7 @@ export function renderMappedForwarding(
       .join(", ");
     const select =
       result.kind === "check" ? "SELECT 1" : `SELECT DISTINCT ${projection || "1 AS unit"}`;
-    return [
-      `${select} FROM ${identifier(source.schema)}.${identifier(source.table)} AS s WHERE ${predicates.join(" AND ")}`,
-    ];
+    return [`${select} FROM ${sourceRelation(source)} AS s WHERE ${predicates.join(" AND ")}`];
   });
   if (!branches.length) return undefined;
   return {

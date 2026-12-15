@@ -7,7 +7,7 @@ import type {
 } from "@useverdict/engine/internal";
 import { stringifyValues } from "@useverdict/values";
 import type { PostgresBackendTypes, PostgresCapabilities } from "./backend.js";
-import { identifier, typeTag } from "./config.js";
+import { sourceRelation, identifier, typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { tagLiteral } from "./mapped-forwarding.js";
 import type { describeMappedProofDomain } from "./proof-domain.js";
@@ -194,8 +194,6 @@ export function renderMappedProofPath(
 /** Rank nodes by their shortest distance to a grant, then follow decreasing ranks. */
 function renderPath(graph: Domain["graph"], guardAction: boolean): string {
   const { edges, grants } = graph;
-  const table = (source: PostgresFactSource) =>
-    `${identifier(source.schema)}.${identifier(source.table)}`;
   const column = (source: PostgresFactSource, index: number) =>
     `s.${identifier(source.terms[index].column)} COLLATE "C"`;
   const child = column(edges, 0);
@@ -204,21 +202,21 @@ function renderPath(graph: Domain["graph"], guardAction: boolean): string {
   const grantRows = grants
     .map(
       (grant) =>
-        `SELECT ${column(grant, 1)}, ${tagLiteral(grant.predicate)} FROM ${table(grant)} AS s WHERE ${column(grant, 0)} = $1::text AND ${column(grant, 1)} IN (SELECT node FROM verdict_proof_nodes)`,
+        `SELECT ${column(grant, 1)}::text, ${tagLiteral(grant.predicate)} FROM ${sourceRelation(grant)} AS s WHERE ${column(grant, 0)} = $1::text AND ${column(grant, 1)} IN (SELECT node FROM verdict_proof_nodes)`,
     )
     .join(" UNION ALL ");
   const ctes = [
     `verdict_proof_nodes(node) AS (SELECT $2::text COLLATE "C"${guard} UNION ` +
-      `SELECT ${parent} FROM verdict_proof_nodes AS w JOIN ${table(edges)} AS s ON ${child} = w.node WHERE ${parent} IS NOT NULL)`,
+      `SELECT ${parent} FROM verdict_proof_nodes AS w JOIN ${sourceRelation(edges)} AS s ON ${child} = w.node WHERE ${parent} IS NOT NULL)`,
     `verdict_proof_grants(node, route) AS (${grantRows})`,
     "verdict_proof_admitted AS (SELECT 1 FROM verdict_proof_grants LIMIT 1)",
     "verdict_proof_distances(node, depth) AS (SELECT node, 0 FROM verdict_proof_grants UNION " +
-      `SELECT ${child}, d.depth + 1 FROM verdict_proof_distances AS d JOIN ${table(edges)} AS s ON ${parent} = d.node ` +
+      `SELECT ${child}, d.depth + 1 FROM verdict_proof_distances AS d JOIN ${sourceRelation(edges)} AS s ON ${parent} = d.node ` +
       `WHERE d.depth < (SELECT count(*) - 1 FROM verdict_proof_nodes) AND ${child} IN (SELECT node FROM verdict_proof_nodes))`,
     "verdict_proof_ranks(node, depth) AS (SELECT node, min(depth) FROM verdict_proof_distances GROUP BY node)",
     "verdict_proof_path(node, path, depth) AS (SELECT r.node, ARRAY[r.node], r.depth FROM verdict_proof_ranks AS r WHERE r.node = $2::text UNION ALL " +
       "SELECT next.node, p.path || next.node, next.depth FROM verdict_proof_path AS p CROSS JOIN LATERAL (" +
-      `SELECT r.node, r.depth FROM ${table(edges)} AS s JOIN verdict_proof_ranks AS r ON ${parent} = r.node ` +
+      `SELECT r.node, r.depth FROM ${sourceRelation(edges)} AS s JOIN verdict_proof_ranks AS r ON ${parent} = r.node ` +
       `WHERE ${child} = p.node AND r.depth = p.depth - 1 ORDER BY r.node LIMIT 1) AS next)`,
   ];
   return (

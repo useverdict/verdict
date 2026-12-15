@@ -17,10 +17,24 @@ export type FactSourceTerm = {
   readonly physicalType?: string;
   readonly provenance?: SourceProvenance;
 };
+export type WhereValue = string | boolean | { readonly integer: string };
+export type WhereComparison = {
+  readonly kind: "cmp";
+  readonly column: string;
+  readonly op: "==" | "!=";
+} & (
+  | { readonly null: true; readonly value?: never }
+  | { readonly value: WhereValue; readonly null?: never }
+);
+export type WhereExpr =
+  | WhereComparison
+  | { readonly kind: "and" | "or"; readonly left: WhereExpr; readonly right: WhereExpr };
+
 export type FactSource<Term extends FactSourceTerm = FactSourceTerm> = {
   readonly predicate: string;
   readonly schema?: string;
   readonly table: string;
+  readonly where?: WhereExpr;
   readonly terms: readonly Term[];
   readonly provenance?: SourceProvenance;
 };
