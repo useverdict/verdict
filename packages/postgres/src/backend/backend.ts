@@ -148,7 +148,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         renderer.ctes.length ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ` : "";
       let sql: string;
       let parameters = renderer.parameters as readonly (typeof renderer.parameters)[number][];
-      if (composition.kind === "exists") {
+      if (composition.kind === "exists" && composition.strategy !== "semi-join") {
         const root = renderer.renderMembership(plan.root);
         if (plan.root.kind === "empty") sql = "FALSE";
         else {
@@ -163,33 +163,41 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         }
       } else {
         const cast = composition.physicalType;
+        const distinct = composition.kind === "exists" ? "" : "DISTINCT ";
         if (plan.root.kind === "empty") sql = `SELECT NULL::${cast} AS "value" WHERE FALSE`;
         else {
-          const omitted = selectRootInlineDefinition(plan, 10000);
-          const selectedRoot = omitted ? inlineRootDefinition(plan.root, omitted) : plan.root;
-          const root = renderer.render(selectedRoot);
-          const term = renderer.bind(selectedRoot, "result").values().next().value!;
+          const root =
+            composition.kind === "exists"
+              ? renderer.renderMembership(plan.root)
+              : renderer.render(plan.root);
+          const term = renderer.bind(plan.root, "result").values().next().value!;
           if (cast === "uuid" && term.native?.type !== "uuid") {
             const value = uuidFromText({ sql: `(${textValue(term)})`, type: "text" });
-            sql = `${ctePrefix()}SELECT DISTINCT "value" FROM (SELECT ${value} AS "value" FROM (${root}) AS result) AS verdict_uuid WHERE "value" IS NOT NULL`;
+            sql = `${ctePrefix()}SELECT ${distinct}"value" FROM (SELECT ${value} AS "value" FROM (${root}) AS result) AS verdict_uuid WHERE "value" IS NOT NULL`;
           } else if (cast === "integer" && term.native?.type !== "integer") {
             const wide = `(${textValue(term)})::bigint`;
             const value = `CASE WHEN ${wide} BETWEEN -2147483648 AND 2147483647 THEN ${wide}::integer END`;
-            sql = `${ctePrefix()}SELECT DISTINCT "value" FROM (SELECT ${value} AS "value" FROM (${root}) AS result) AS verdict_integer WHERE "value" IS NOT NULL`;
+            sql = `${ctePrefix()}SELECT ${distinct}"value" FROM (SELECT ${value} AS "value" FROM (${root}) AS result) AS verdict_integer WHERE "value" IS NOT NULL`;
           } else {
             const value =
               term.native?.type === cast
                 ? physicalValue(term, term.native.type)
                 : `(${textValue(term)})::${cast}`;
-            sql = `${ctePrefix()}SELECT DISTINCT ${value} AS "value" FROM (${root}) AS result`;
+            sql = `${ctePrefix()}SELECT ${distinct}${value} AS "value" FROM (${root}) AS result`;
           }
+        }
+        if (composition.kind === "exists") {
+          const outer = composition.column + (cast === "text" ? '::text COLLATE "C"' : "");
+          sql = plan.root.kind === "empty" ? "FALSE" : `${outer} IN (${sql})`;
         }
       }
       if (renderComparisonValidation(renderer, originalPlan))
-        return unsupported(
-          "unsupported-subquery-comparison",
-          "SQL composition requires statically valid comparison operands.",
-        );
+        return {
+          kind: "invalid",
+          code: "invalid-identity-operand",
+          reason: "SQL ordering requires operands that cannot contain identities.",
+          diagnostics: [],
+        };
       return {
         kind: "ok",
         executable: {

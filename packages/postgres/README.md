@@ -48,6 +48,8 @@ Use `createPostgresSqlCompiler({ sources })` as the client’s backend to inspec
 
 With the authorization profile, use `client.sql.exists` to build a condition that refers to a column in your SQL query. Use `client.sql.enumerate` to build a query fragment that returns the allowed values for an authorization argument.
 
+For nonrecursive rules, `client.sql.exists` defaults to `strategy: "semi-join"`. It generates an `IN` condition so PostgreSQL can choose the join order. A null outer column does not match in a `WHERE` clause. If your query runs faster with a correlated lookup, pass `{ strategy: "correlated" }` as the fourth argument. Recursive rules use correlated `EXISTS` automatically.
+
 ## Driver adapters
 
 All adapters run inside your existing pool, client, or transaction and preserve exact 64-bit integer encoding. Each adapter is also re-exported from `@useverdict/postgres` and `@useverdict/postgres/adapters`:

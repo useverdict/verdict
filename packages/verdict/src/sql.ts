@@ -25,8 +25,9 @@ export type SqlColumnReference = {
 
 export type SqlEnumerateOptions<T extends SqlPhysicalType = SqlPhysicalType> =
   SqlCompositionOptions<T> & { readonly column?: string };
-export type SqlExistsOptions<T extends SqlPhysicalType = SqlPhysicalType> =
-  SqlCompositionOptions<T>;
+export type SqlExistsOptions<T extends SqlPhysicalType = SqlPhysicalType> = NonNullable<
+  SqlCompositionRequest<T>["options"]
+>;
 export type SqlEnumerateArguments = EnumerationArguments;
 export type SqlExistsArguments =
   | [actor: SqlColumnReference, action: string, resource: GroundTerm]
