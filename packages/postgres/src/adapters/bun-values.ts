@@ -8,7 +8,7 @@ export function encodeBunParameters(values: unknown[]): unknown[] {
 }
 
 /** Quotes PostgreSQL array elements so delimiters, NULL text, quotes and backslashes remain data. */
-function arrayLiteral(values: unknown[]): string {
+export function arrayLiteral(values: unknown[]): string {
   return `{${values
     .map((value) => {
       if (Array.isArray(value)) return arrayLiteral(value);

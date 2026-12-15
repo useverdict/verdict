@@ -1,3 +1,5 @@
+import { arrayPhysicalType, declaredContextTags } from "./context-array.js";
+import type { ContextArray } from "./context-array.js";
 import type {
   Column,
   GroundType,
@@ -10,7 +12,7 @@ import type {
   SqlCompositionShape,
 } from "@useverdict/engine/internal";
 import { isRuntimePredicate, sqlOuterColumn } from "@useverdict/engine/internal";
-import type { GroundTerm } from "@useverdict/engine";
+import type { ContextDeclaration, GroundTerm } from "@useverdict/engine";
 import type { ParameterReference } from "@useverdict/engine/internal";
 import { renderPostgresReachability } from "./reachability.js";
 import { normalizeInteger, parseInt64 } from "@useverdict/values";
@@ -64,6 +66,7 @@ export class PostgresRenderer {
     readonly sources: readonly PostgresFactSource[],
     readonly contextFacts: readonly ContextFact[] = [],
     readonly composition?: SqlCompositionShape,
+    readonly contextDeclarations: readonly ContextDeclaration[] = [],
   ) {
     this.definitions = new Map(
       [
@@ -502,9 +505,19 @@ export class PostgresRenderer {
     if (!definition || definition.edb === "unresolved")
       throw new PostgresBackendError("invalid-plan", `Unresolved source definition ${id}.`);
     const sources = mappedSources(definition, this.sources);
-    const context = this.contextFacts.flatMap((fact, index) =>
-      matchesContextFact(definition, fact) ? [{ fact, index }] : [],
-    );
+    const declared = declaredContextTags(definition, this.contextDeclarations);
+    const groups = new Map<string, readonly (string | null)[]>();
+    if (declared) groups.set(JSON.stringify(declared), declared);
+    else
+      for (const fact of this.contextFacts) {
+        if (matchesContextFact(definition, fact)) {
+          const tags = fact.terms.map(groundTag);
+          groups.set(JSON.stringify(tags), tags);
+        }
+      }
+    const context = [...groups]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, tags]) => ({ predicate: definition.predicate.name, tags }));
     return { sources, context };
   }
 
@@ -525,17 +538,41 @@ export class PostgresRenderer {
         const terms = source.terms.map(mappedTerm);
         return `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${this.sourceConditions(source).join(" AND ")}`;
       }),
-      ...context.map(({ fact, index: factIndex }) => {
-        const terms = fact.terms.map((term, argumentPosition) => {
-          const parameter = this.parameter(`context:${factIndex}:${argumentPosition}`, {
-            kind: "context-term",
-            factIndex,
-            argumentPosition,
-            encodedComponent: "text",
-          });
-          return parameterTerm(groundTag(term), parameter, postgresTypeFromTerm(term));
+      ...context.map(({ predicate, tags }) => {
+        const columns: string[] = [];
+        const parameters: string[] = [];
+        const add = (
+          position: number,
+          column: string,
+          type: string,
+          component: ContextArray["arrayComponent"],
+        ) => {
+          const reference = {
+            kind: "context-array" as const,
+            predicate,
+            tags,
+            argumentPosition: position,
+            arrayComponent: component,
+          };
+          columns.push(column);
+          parameters.push(
+            `$${this.parameter(JSON.stringify(reference), reference)}::text::${type}[]`,
+          );
+        };
+        const terms = tags.map((tag, position) => {
+          const value = `v${position}`;
+          const type = arrayPhysicalType(tag);
+          add(position, value, type, "value");
+          const tagColumn = `t${position}`;
+          if (tag === null) add(position, tagColumn, "text", "tag");
+          return nativeTerm(
+            tag === null ? `incoming.${tagColumn}` : `${literal(tag)}::text`,
+            `incoming.${value}`,
+            type,
+          );
         });
-        return `SELECT ${projection(terms, layout)}`;
+        if (!tags.length) add(0, "unit", "boolean", "unit");
+        return `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM unnest(${parameters.join(", ")}) AS incoming(${columns.join(", ")})`;
       }),
     ].join(membership ? " UNION ALL " : " UNION ");
   }
@@ -601,6 +638,7 @@ export class PostgresRenderer {
           definition.edb === "exclude" ||
           isRuntimePredicate(definition.predicate.name) ||
           (op.kind === "reference" && definition.clauses.length) ||
+          declaredContextTags(definition, this.contextDeclarations) !== undefined ||
           this.contextFacts.some((fact) => fact.name === definition.predicate.name) ||
           !this.sources.some(
             (source) =>
@@ -1029,12 +1067,12 @@ function sourceConditions(source: PostgresFactSource): string {
 function scanLayout(
   columns: readonly Column[],
   sources: readonly PostgresFactSource[],
-  context: readonly { fact: { terms: readonly GroundTerm[] } }[],
+  context: readonly { tags: readonly (string | null)[] }[],
 ): Storage[] {
   return columns.map((_, i) =>
     [
       ...sources.map((source) => source.terms[i].physicalType),
-      ...context.map(({ fact }) => postgresTypeFromTerm(fact.terms[i])),
+      ...context.map(({ tags }) => arrayPhysicalType(tags[i])),
     ].reduce<Storage>(mergeStorage, undefined),
   );
 }
@@ -1076,12 +1114,7 @@ function postgresType(type: GroundType): "text" | "bigint" | "boolean" {
       : "text";
 }
 function postgresTypeFromTerm(term: GroundTerm): "text" | "bigint" | "boolean" {
-  return term.kind === "constant" &&
-    (typeof term.value === "number" || typeof term.value === "bigint")
-    ? "bigint"
-    : term.kind === "constant" && typeof term.value === "boolean"
-      ? "boolean"
-      : "text";
+  return arrayPhysicalType(groundTag(term));
 }
 
 /** Splits alternatives before recursive legality checks, preserving union positional bindings. */

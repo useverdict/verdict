@@ -64,6 +64,10 @@ export type SqlBackend<B extends SqlBackendTypes = SqliteBackendTypes> = {
     component: B["component"],
     encoding: B["encoding"],
   ) => { readonly kind: "ok"; readonly value: B["value"] } | Failure;
+  readonly encodeContextArray?: (
+    reference: Extract<ParameterReference<B["component"]>, { kind: "context-array" }>,
+    capabilities: B["capabilities"],
+  ) => { readonly kind: "ok"; readonly value: B["value"] } | Failure;
   /** A change retires all SQL templates owned by this cache, even when individual identities differ. */
   readonly cacheScope?: (capabilities: B["capabilities"]) => unknown;
 };
@@ -132,6 +136,13 @@ export type ParameterReference<Component = EncodedComponent> =
       readonly factIndex: number;
       readonly argumentPosition: number;
       readonly encodedComponent: Component;
+    }
+  | {
+      readonly kind: "context-array";
+      readonly predicate: string;
+      readonly tags: readonly (string | null)[];
+      readonly argumentPosition: number;
+      readonly arrayComponent: "tag" | "value" | "unit";
     }
   | {
       readonly kind: "query-slot";

@@ -321,22 +321,21 @@ function scanContext(
   )
     return undefined;
   const columns = tags.map((_, index) => `c${index}`);
-  const statements = rows.map(({ fact, index }) => {
-    const slots = fact.terms.map((_, position) =>
+  const arrays = tags.map(
+    (tag, position) =>
       parameter(
         {
-          kind: "context-term",
-          factIndex: index,
+          kind: "context-array",
+          predicate: rows[0].fact.name,
+          tags,
           argumentPosition: position,
-          encodedComponent: "text",
+          arrayComponent: "value",
         },
-        tags[position],
-      ),
-    );
-    return `SELECT ${slots.map(({ sql }, i) => `${sql} AS ${columns[i]}`).join(", ")}`;
-  });
+        tag,
+      ).sql + "::text[]",
+  );
   return {
-    sql: `(${statements.join(" UNION ")}) AS ${alias}`,
+    sql: `(SELECT DISTINCT * FROM unnest(${arrays.join(", ")}) AS incoming(${columns.join(", ")})) AS ${alias}`,
     tests: [],
     values: tags.map((tag, index) => ({
       tag,

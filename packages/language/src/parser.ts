@@ -501,7 +501,7 @@ function parseTestBlock(cursor: Cursor): TestBlockNode {
  *   Term         ← Identity | Variable | Constant
  */
 /** Parse one query predicate, retaining variable names and qualifiers. */
-export function parseQuery(source: string): Query {
+export function parseQuery(source: string, options: { runtimeTerms?: boolean } = {}): Query {
   const cursor = new Cursor(lex(source), source, true);
   const head = parsePredicate(cursor);
   if (cursor.peek().kind === "SEMICOLON") cursor.advance();
@@ -515,7 +515,7 @@ export function parseQuery(source: string): Query {
   }).head;
   if (query.terms.length < 1 || query.terms.length > 3)
     throw new ParseError("Queries require one to three terms", head.span.start);
-  if (query.terms.some((term) => term.kind === "runtime"))
+  if (!options.runtimeTerms && query.terms.some((term) => term.kind === "runtime"))
     throw new ParseError("Runtime constants belong in program rules", head.span.start);
   return query;
 }

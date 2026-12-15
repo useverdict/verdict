@@ -652,7 +652,12 @@ function literalAssumptions(
   const rootId = stringifyValues([input.query.name, input.query.terms.length]);
   for (const slot of slots) {
     const value = input.query.terms[slot.argumentPosition];
-    if (value.kind !== "constant" || slot.argumentPosition === input.correlatedArgument) continue;
+    if (
+      value.kind !== "constant" ||
+      slot.argumentPosition === input.correlatedArgument ||
+      input.parameterizedPositions?.includes(slot.argumentPosition)
+    )
+      continue;
     const analysis = literalAnalysis(
       policy,
       rootId,

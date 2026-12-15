@@ -1,3 +1,4 @@
+import { generateSdkDefinition } from "./commands/generate-sdk.js";
 import { generateCatalogDefinition } from "./commands/generate-catalog.js";
 import { CommandFailure, type CommandDefinition } from "./command-definition.js";
 import { createCommandsDefinition } from "./commands/commands.js";
@@ -27,6 +28,7 @@ const group = (path: string[], summary: string, children: string[][]): CommandDe
 export const commandDefinitions: CommandDefinition[] = [
   validateDefinition,
   generateCatalogDefinition,
+  generateSdkDefinition,
   fmtDefinition,
   testDefinition,
   runDefinition,
@@ -34,7 +36,10 @@ export const commandDefinitions: CommandDefinition[] = [
   createCommandsDefinition(() => commandRegistry),
   createDescribeDefinition(() => commandRegistry),
   createSearchDefinition(() => commandRegistry),
-  group(["generate"], "Generate artifacts from Verdict programs", [["generate", "catalog"]]),
+  group(["generate"], "Generate artifacts from Verdict programs", [
+    ["generate", "catalog"],
+    ["generate", "sdk"],
+  ]),
   group([], "Command-line tools for Verdict", [
     ["generate"],
     ["commands"],

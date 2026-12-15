@@ -1,4 +1,6 @@
-import type { ProgramDefinition } from "@useverdict/engine";
+import { validateDeclaredContext } from "./context-array.js";
+import { groundTag } from "./fact-sources.js";
+import type { ContextDeclaration, ProgramDefinition } from "@useverdict/engine";
 import {
   EngineError,
   createPolicyPreparation,
@@ -17,6 +19,7 @@ import type { PostgresRuntimeOptions } from "./evaluation.js";
 /** Mappings and SQL legality constraints, independent of executor and transaction state. */
 export type PostgresCompilationOptions = {
   readonly sources: readonly PostgresFactSource[];
+  readonly contextDeclarations?: readonly ContextDeclaration[];
   readonly limits?: PostgresCapabilities["limits"];
 };
 
@@ -28,7 +31,8 @@ export function createPostgresCapabilities(
   const limits = { ...(options.limits ?? { maxParameters: 65535, maxSqlBytes: 32 * 1024 * 1024 }) };
   if (Object.values(limits).some((value) => !Number.isSafeInteger(value) || value < 1))
     throw new TypeError("Invalid PostgreSQL compilation limits");
-  const descriptor = { sources, limits };
+  const contextDeclarations = structuredClone(options.contextDeclarations ?? []);
+  const descriptor = { sources, limits, contextDeclarations };
   return freeze({ ...descriptor, key: `verdict-postgres:v1:${stringifyValues(descriptor)}` });
 }
 
@@ -47,6 +51,7 @@ export function createPostgresPolicyPreparation(
       "PostgreSQL evaluation does not support maintained closure.",
       { code: "unsupported-maintained-closure" },
     );
+  const declared = structuredClone(definition.contextDeclarations ?? []);
   return createPolicyPreparation<PostgresBackendTypes>(
     { ...definition, key: definition.key ?? "verdict-postgres" },
     {
@@ -58,18 +63,21 @@ export function createPostgresPolicyPreparation(
     },
     runtimeOptions,
     (base, facts) => {
+      const declarations = [...(base.contextDeclarations ?? []), ...declared];
+      validateDeclaredContext(declarations, facts);
       const capabilities = contextCapabilities(base, facts);
       return {
         ...capabilities,
+        contextDeclarations: declarations,
         key: JSON.stringify([
-          capabilities.key,
-          (capabilities.contextFacts ?? []).map((fact) =>
-            fact.terms.map((term) =>
-              term.kind === "identity"
-                ? [term.kind, term.type]
-                : [term.kind, typeof term.value === "bigint" ? "number" : typeof term.value],
+          base.key,
+          [
+            ...new Set(
+              (capabilities.contextFacts ?? []).map((fact) =>
+                JSON.stringify([fact.name, ...fact.terms.map(groundTag)]),
+              ),
             ),
-          ),
+          ].sort(),
         ]),
       };
     },

@@ -191,6 +191,7 @@ export function createClient<
     {
       key: options.key,
       runtimeConstants: document.runtimeConstants,
+      contextDeclarations: document.contextDeclarations,
       rules,
     },
     options.runtimeOptions,

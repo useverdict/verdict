@@ -132,19 +132,18 @@ export function renderMappedCollection(
     const sql = `WITH RECURSIVE verdict_walk(node) AS (${[...seeds, step].join(" UNION ")}) SELECT ${projection("path.node")} FROM verdict_walk AS path WHERE ${denied("path.node")}`;
     return { sql, parameters };
   }
-  const values = context.map((_, factIndex) => {
-    parameters.push({
-      kind: "context-term",
-      factIndex,
-      argumentPosition: 0,
-      encodedComponent: "text",
-    });
-    return `($${parameters.length}::text COLLATE "C")`;
+  parameters.push({
+    kind: "context-array",
+    predicate: context[0].name,
+    tags: [nodeTag],
+    argumentPosition: 0,
+    arrayComponent: "value",
   });
+  const values = `SELECT node COLLATE "C" FROM unnest($${parameters.length}::text::text[]) AS candidate(node)`;
   const exists = grants.map(
     (grant) =>
       `EXISTS (SELECT 1 FROM ${sourceRelation(grant)} AS s WHERE ${actorMatches(grant)} AND ${column(grant, 1)} COLLATE "C" = path.node)`,
   );
-  const sql = `WITH RECURSIVE filter_candidates(node) AS (VALUES ${values.join(", ")}), verdict_walk(candidate, node) AS (SELECT node, node FROM filter_candidates WHERE ${guard} UNION ${step}) SELECT DISTINCT ${projection("path.candidate")} FROM verdict_walk AS path WHERE (${exists.join(" OR ")}) AND ${denied("path.candidate")}`;
+  const sql = `WITH RECURSIVE filter_candidates(node) AS (${values}), verdict_walk(candidate, node) AS (SELECT node, node FROM filter_candidates WHERE ${guard} UNION ${step}) SELECT DISTINCT ${projection("path.candidate")} FROM verdict_walk AS path WHERE (${exists.join(" OR ")}) AND ${denied("path.candidate")}`;
   return { sql, parameters };
 }

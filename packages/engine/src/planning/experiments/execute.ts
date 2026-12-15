@@ -58,6 +58,7 @@ export type SqlRuntimeInput<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly policy: ProgramPlan;
   readonly query: Immutable<Query>;
   readonly result: SpecializeInput["result"];
+  readonly parameterizedPositions?: readonly number[];
   readonly capabilities: B["capabilities"];
   /** Optional post-query completeness check, not an adapter execution bound. */
   readonly maxRows?: number;
@@ -281,6 +282,7 @@ function specializationInput<B extends SqlBackendTypes>(
   return {
     query,
     result: input.result,
+    parameterizedPositions: input.parameterizedPositions,
     ...(shape?.kind === "exists" ? { correlatedArgument: shape.position } : {}),
   };
 }
@@ -687,6 +689,17 @@ function bindParameters<B extends SqlBackendTypes = SqliteBackendTypes>(
   const parameters: B["value"][] = [];
 
   for (const reference of references) {
+    if (reference.kind === "context-array") {
+      if (!backend.encodeContextArray)
+        return unsupportedFailure(
+          "unsupported-context-array",
+          "The backend cannot encode context arrays.",
+        );
+      const encoded = invoke(() => backend.encodeContextArray!(reference, capabilities));
+      if (isFailure(encoded)) return encoded;
+      parameters.push(encoded.value);
+      continue;
+    }
     if (reference.kind === "context-term") {
       const value =
         capabilities.contextFacts?.[reference.factIndex]?.terms[reference.argumentPosition];

@@ -29,7 +29,6 @@ export function captureSources(
     validateWhere(source.where, "postgres");
     for (const identifier of [
       source.predicate,
-      source.schema,
       source.table,
       ...source.terms.map((t) => t.column),
     ]) {
@@ -39,6 +38,8 @@ export function captureSources(
           "Source names must be nonempty strings without NUL bytes.",
         );
     }
+    if (typeof source.schema !== "string" || source.schema.includes("\0"))
+      throw new PostgresBackendError("source-config", "Invalid PostgreSQL source schema.");
     for (const term of source.terms) {
       const type = term.type;
       if (type.kind === "identity") {
@@ -81,6 +82,13 @@ export function captureSources(
 export function identifier(value: string): string {
   return '"' + value.replaceAll('"', '""') + '"';
 }
+/** Resolves a table through search_path when its schema is empty. */
+export function relationName(source: Pick<PostgresFactSource, "schema" | "table">): string {
+  return source.schema
+    ? `${identifier(source.schema)}.${identifier(source.table)}`
+    : identifier(source.table);
+}
+
 /** Quotes renderer-owned text constants; caller values use query parameters. */
 export function literal(value: string): string {
   return "'" + value.replaceAll("'", "''") + "'";
@@ -96,7 +104,7 @@ export function typeTag(type: GroundType): string {
 
 /** Keep the row filter inside the relation used by every scan, join, and recursive step. */
 export function sourceRelation(source: PostgresFactSource): string {
-  const table = `${identifier(source.schema)}.${identifier(source.table)}`;
+  const table = relationName(source);
   if (!source.where) return table;
   const columns = [...new Set(source.terms.map((term) => identifier(term.column)))];
   return `(SELECT ${columns.join(", ") || "1"} FROM ${table} AS s WHERE ${renderWhere(source.where, "postgres", "s")})`;

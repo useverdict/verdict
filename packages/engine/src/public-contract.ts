@@ -1,11 +1,13 @@
 import type { GroundTerm, BoundQuery, Rule } from "./types.js";
 import type { ExecutionScope, TraceEvidence } from "./planning/experiments/contracts.js";
+import type { ContextDeclaration } from "./fact-source.js";
 import type { Fact } from "./types.js";
 import type { Immutable } from "./planning/goal-ir/types.js";
 
 /** A program snapshot captured by the supported SQLite evaluation runtime. */
 export type ProgramDefinition = {
   rules: Rule[];
+  readonly contextDeclarations?: readonly ContextDeclaration[];
   /** Names inlined by the language compiler and reserved against request overrides. */
   readonly runtimeConstants?: readonly string[];
   /** Optional external identity used when describing or caching the program. */

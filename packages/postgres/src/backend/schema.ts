@@ -1,7 +1,7 @@
 import { renderWhere, whereColumns } from "@useverdict/engine/internal";
 import { TableVerificationError } from "@useverdict/engine";
 import type { TableMismatchIssue } from "@useverdict/engine";
-import { identifier } from "./config.js";
+import { identifier, relationName } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { isolatePostgresStatements } from "../adapters/lifecycle.js";
 import type { PostgresSavepointSession } from "../adapters/types.js";
@@ -25,7 +25,7 @@ export async function verifyPostgresTables(
   const issues: TableMismatchIssue[] = [];
   for (const source of sources) {
     const base = { predicate: source.predicate, schema: source.schema, table: source.table };
-    const relation = `${identifier(source.schema)}.${identifier(source.table)}`;
+    const relation = relationName(source);
     const { rows } = await session.query(
       `SELECT a.attname AS column, t.typname AS type, c.relkind AS relation_kind, coll.collisdeterministic AS deterministic FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid JOIN pg_type t ON t.oid=a.atttypid LEFT JOIN pg_collation coll ON coll.oid=a.attcollation WHERE c.oid=to_regclass($1) AND a.attnum>0 AND NOT a.attisdropped`,
       [relation],

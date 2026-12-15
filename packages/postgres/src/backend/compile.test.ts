@@ -148,3 +148,39 @@ it("falls back when a mapped resource walk cannot fit the bind budget", () => {
   expect(statements[0].parameters).toHaveLength(3);
   expect(statements[0].parameters).toContain("alice");
 });
+
+it("reuses typed context SQL for empty and populated multi-column inputs", async () => {
+  const compiler = createPostgresCompiler(
+    { rules: [] },
+    {
+      sources: [],
+      contextDeclarations: [
+        {
+          predicate: "membership",
+          terms: [
+            { kind: "identity", type: "User" },
+            { kind: "constant", valueType: "number" },
+          ],
+        },
+      ],
+    },
+  );
+  const query = {
+    name: "membership",
+    terms: [
+      { kind: "identity" as const, type: "User", id: "alice" },
+      { kind: "constant" as const, value: 9223372036854775807n },
+    ],
+  };
+  const [empty] = compiler.compile(query, { result: "check" }).statements;
+  const [full] = compiler.compile(query, { result: "check", contextFacts: [query] }).statements;
+  expect(empty.sql).toBe(full.sql);
+  expect(full.sql).toContain("::bigint[]");
+  const db = new PGlite();
+  try {
+    expect((await db.query(full.sql, [...full.parameters])).rows).toEqual([{ result: true }]);
+    expect((await db.query(empty.sql, [...empty.parameters])).rows).toEqual([{ result: false }]);
+  } finally {
+    await db.close();
+  }
+});
