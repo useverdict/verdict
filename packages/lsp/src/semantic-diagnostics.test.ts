@@ -412,12 +412,16 @@ it("validates query-local rules against inherited declarations without leaking t
   );
 });
 
-it("reports undefined predicates in database policies as editor errors", () => {
-  const diagnostics = semanticDiagnosticsFor(`@database("sqlite")
-    @context declare authenticated(User);
-    allow(user, "read", resource) if authenticated(user) and missing(resource);`);
+it("reports semantic errors in policies with late root directives", () => {
+  const tree = parser.parse(`@context declare authenticated(User);
+    @database("sqlite")
+    allow(user, "read", resource) if authenticated(user) and missing(resource);
+    @profile("general")`);
+  expect(tree.rootNode.hasError).toBe(false);
   expect(
-    diagnostics.filter((d) => d.code === "undefined-predicate").map((d) => d.severity),
+    errorAndWarningDiagnostics(tree.rootNode)
+      .filter((d) => d.code === "undefined-predicate")
+      .map((d) => d.severity),
   ).toEqual([DiagnosticSeverity.Error]);
 });
 

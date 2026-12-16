@@ -30,15 +30,7 @@ module.exports = grammar({
   rules: {
     // A program contains declarative statements, queries, and tests.
     program: ($) =>
-      seq(
-        optional(
-          choice(
-            seq($.database_directive, optional($.profile_directive)),
-            seq($.profile_directive, optional($.database_directive)),
-          ),
-        ),
-        repeat(choice($._statement, $.test_block)),
-      ),
+      repeat(choice($._statement, $.test_block, $.database_directive, $.profile_directive)),
     _statement: ($) =>
       choice(
         $.clause,
