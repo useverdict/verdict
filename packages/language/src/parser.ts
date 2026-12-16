@@ -97,22 +97,14 @@ function parseScope(
         const directive = cursor.advance();
         if (directive.text === "@database" || directive.text === "@profile") {
           const isDatabase = directive.text === "@database";
-          if (
-            scopeKind !== "root" ||
-            (isDatabase ? database : profile) ||
-            scalarDefinitions.length ||
-            scalarAssignments.length ||
-            clauses.length ||
-            tests.length ||
-            queries.length ||
-            queryBlocks.length ||
-            assertions.length ||
-            mutations.length ||
-            factDeclarations.length ||
-            annotations.length
-          )
+          if (scopeKind !== "root" || (isDatabase ? database : profile))
             throw new ParseError(
-              `${directive.text} must appear once before declarations`,
+              `${directive.text} must appear at most once at root scope`,
+              directive.span.start,
+            );
+          if (annotations.length)
+            throw new ParseError(
+              `${directive.text} cannot appear between an annotation and its declaration`,
               directive.span.start,
             );
           cursor.expect("LPAREN");

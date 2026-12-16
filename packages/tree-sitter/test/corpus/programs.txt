@@ -83,14 +83,18 @@ Profile before database
   (database_directive (string)))
 
 ==================
-Database before profile
+Database before profile among root statements
 ==================
+p(1);
 @database("sqlite")
+p(2);
 @profile("general")
 ---
 
 (program
+  (clause (predicate (pred_name) (arg_list (integer))))
   (database_directive (string))
+  (clause (predicate (pred_name) (arg_list (integer))))
   (profile_directive (string)))
 
 ==================
