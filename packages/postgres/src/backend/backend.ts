@@ -1,3 +1,4 @@
+import { isTimestampStorage, sqlTypeName, timestampBound } from "./timestamptz.js";
 import type { ContextDeclaration } from "@useverdict/engine";
 import { encodeContextArray, declaredContextTags } from "./context-array.js";
 import {
@@ -174,7 +175,8 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       } else {
         const cast = composition.physicalType;
         const distinct = composition.kind === "exists" ? "" : "DISTINCT ";
-        if (plan.root.kind === "empty") sql = `SELECT NULL::${cast} AS "value" WHERE FALSE`;
+        if (plan.root.kind === "empty")
+          sql = `SELECT NULL::${sqlTypeName(cast)} AS "value" WHERE FALSE`;
         else {
           const root =
             composition.kind === "exists"
@@ -188,11 +190,14 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
             const wide = `(${textValue(term)})::bigint`;
             const value = `CASE WHEN ${wide} BETWEEN -2147483648 AND 2147483647 THEN ${wide}::integer END`;
             sql = `${ctePrefix()}SELECT ${distinct}"value" FROM (SELECT ${value} AS "value" FROM (${root}) AS result) AS verdict_integer WHERE "value" IS NOT NULL`;
+          } else if (isTimestampStorage(cast) && term.native?.type !== cast) {
+            const value = timestampBound(textValue(term), cast, false);
+            sql = `${ctePrefix()}SELECT ${distinct}"value" FROM (SELECT ${value} AS "value" FROM (${root}) AS result) AS verdict_ts WHERE "value" IS NOT NULL`;
           } else {
             const value =
               term.native?.type === cast
                 ? physicalValue(term, term.native.type)
-                : `(${textValue(term)})::${cast}`;
+                : `(${textValue(term)})::${sqlTypeName(cast)}`;
             sql = `${ctePrefix()}SELECT ${distinct}${value} AS "value" FROM (${root}) AS result`;
           }
         }

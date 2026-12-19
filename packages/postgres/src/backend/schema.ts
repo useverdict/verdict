@@ -58,6 +58,8 @@ export async function verifyPostgresTables(
         uuid: ["uuid"],
         integer: ["int4"],
         bigint: ["int8"],
+        "timestamptz:s": ["timestamptz"],
+        "timestamptz:ms": ["timestamptz"],
         boolean: ["bool"],
       }[term.physicalType],
     }));
