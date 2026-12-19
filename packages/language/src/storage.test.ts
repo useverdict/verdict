@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseAndCompileProgram } from "./index.js";
+import { createFactSources, parseAndCompileProgram } from "./index.js";
 
 it("accepts script declarations and compiles alternative table signatures into a stable catalog", () => {
   expect(parseAndCompileProgram("declare member(User, Team);").database).toBeUndefined();
@@ -132,5 +132,35 @@ it.each([
 ])("rejects invalid SQLite mappings %s", (annotation) => {
   expect(() =>
     parseAndCompileProgram(`@database("sqlite") ${annotation} declare document(Document);`),
+  ).toThrow();
+});
+
+it.each(["timestamptz:s", "timestamptz:ms"])(
+  "preserves %s epoch mappings in the catalog",
+  (physicalType) => {
+    const mapping = `@table("events", occurred_at: "${physicalType}")`;
+    const policy = parseAndCompileProgram(
+      `@database("postgres") ${mapping} @where(occurred_at != null) declare event(int);`,
+    );
+    expect(createFactSources(policy, "postgres")[0]).toMatchObject({
+      terms: [
+        { column: "occurred_at", physicalType, type: { kind: "constant", valueType: "number" } },
+      ],
+      where: { kind: "cmp", column: "occurred_at", op: "!=", null: true },
+    });
+    expect(() =>
+      parseAndCompileProgram(`@database("sqlite") ${mapping} declare event(int);`),
+    ).toThrow();
+    expect(() =>
+      parseAndCompileProgram(`@database("postgres") ${mapping} declare event(string);`),
+    ).toThrow();
+  },
+);
+
+it("rejects timezone-naive timestamp mappings", () => {
+  expect(() =>
+    parseAndCompileProgram(
+      '@database("postgres") @table("events", occurred_at: "timestamp") declare event(int);',
+    ),
   ).toThrow();
 });

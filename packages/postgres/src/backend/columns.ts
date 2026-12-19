@@ -1,6 +1,13 @@
 import { PostgresBackendError } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 
+import {
+  epochBigintExpr,
+  isTimestampStorage,
+  sqlTypeName,
+  timestampOperands,
+} from "./timestamptz.js";
+
 type NativeType = PostgresFactSource["terms"][number]["physicalType"];
 /** Undefined denotes a column with no contributing rows. Null denotes tagged JSONB. */
 export type Storage = NativeType | null | undefined;
@@ -24,7 +31,13 @@ export function mergeStorage(left: Storage, right: Storage): Storage {
 
 /** Attach the native SQL expression and its canonical boxed form to a logical tag. */
 export function nativeTerm(tag: string, sql: string, type: NativeType): TermSql {
-  return { tag, value: `to_jsonb(${sql}::text)`, native: { sql, type } };
+  return {
+    tag,
+    value: isTimestampStorage(type)
+      ? `to_jsonb((${epochBigintExpr(sql, type)})::text)`
+      : `to_jsonb(${sql}::text)`,
+    native: { sql, type },
+  };
 }
 
 /** Bind one projected PostgreSQL position using its producer's storage type. */
@@ -53,16 +66,19 @@ export function projection(terms: readonly TermSql[], layout: readonly Storage[]
 /** Render a scalar with the type and collation required by its output position. */
 export function physicalValue(term: TermSql, storage: Storage): string {
   if (!storage) return term.value;
-  if (term.empty) return `NULL::${storage}${collation(storage)}`;
+  if (term.empty) return `NULL::${sqlTypeName(storage)}${collation(storage)}`;
   if (!term.native || mergeStorage(term.native.type, storage) !== storage)
     throw new PostgresBackendError("invalid-plan", "Incompatible PostgreSQL column layout.");
   const { sql, type } = term.native;
-  return `${sql}${storage === type ? "" : `::${storage}`}${term.native.inheritsC ? "" : collation(storage)}`;
+  if (isTimestampStorage(type) && storage === "bigint") return epochBigintExpr(sql, type);
+  return `${sql}${storage === type ? "" : `::${sqlTypeName(storage)}`}${term.native.inheritsC ? "" : collation(storage)}`;
 }
 
 /** Convert a result value to the text transport consumed by the ground-term decoder. */
 export function textValue(term: TermSql): string {
   if (!term.native) return `${term.value} #>> '{}'`;
+  if (isTimestampStorage(term.native.type))
+    return `(${epochBigintExpr(term.native.sql, term.native.type)})::text`;
   return term.native.type === "text" ? term.native.sql : `${term.native.sql}::text`;
 }
 
@@ -73,6 +89,8 @@ export function nativeComparison(
   operator: string,
 ): string | undefined {
   if (!left.native || !right.native) return undefined;
+  const ts = timestampOperands(left, right, operator !== "=");
+  if (ts) return `${ts[0]} ${operator} ${ts[1]}`;
   const l = left.native,
     r = right.native;
   if (l.type === r.type || (numeric(l.type) && numeric(r.type))) {
@@ -94,7 +112,7 @@ export function equality(left: TermSql, right: TermSql, negate = false): string 
 }
 
 function numeric(type: Storage): boolean {
-  return type === "integer" || type === "bigint";
+  return type === "integer" || type === "bigint" || isTimestampStorage(type);
 }
 
 function collation(type: Storage): string {

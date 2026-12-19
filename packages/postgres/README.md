@@ -74,6 +74,10 @@ Declare column types in `@table(...)` using PostgreSQL column type names:
 | `"integer"`           | `int4` (`INTEGER`)                            | `int`, integer literal                    |
 | `"bigint"`            | `int8` (`BIGINT`)                             | `int`, integer literal                    |
 | `"boolean"`           | `bool` (`BOOLEAN`)                            | `boolean`, boolean literal                |
+| `"timestamptz:s"`     | `timestamptz`                                 | `int` epoch seconds                       |
+| `"timestamptz:ms"`    | `timestamptz`                                 | `int` epoch milliseconds                  |
+
+`timestamptz:s` and `timestamptz:ms` keep the native `timestamptz` column and its indexes in play while exposing epoch integers to policy comparisons. `verifyTables()` checks that the underlying column is `timestamptz`.
 
 Call `client.verifyTables()` at startup or in tests to check the tables and views declared with `@table(...)`. It checks that the tables, views, and mapped columns exist, the column types match, and `text` and `varchar` columns use deterministic collations. It checks read access to the mapped columns with `SELECT ... LIMIT 0` and throws `TableVerificationError` on a mismatch.
 
