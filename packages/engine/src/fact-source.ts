@@ -40,7 +40,14 @@ export type FactSource<Term extends FactSourceTerm = FactSourceTerm> = {
 };
 export type FactSourcePhysicalTypes = {
   readonly sqlite: "text" | "integer" | "boolean";
-  readonly postgres: "text" | "uuid" | "integer" | "bigint" | "boolean";
+  readonly postgres:
+    | "text"
+    | "uuid"
+    | "integer"
+    | "bigint"
+    | "boolean"
+    | "timestamptz:s"
+    | "timestamptz:ms";
 };
 type FactSourceDatabase = keyof FactSourcePhysicalTypes;
 
