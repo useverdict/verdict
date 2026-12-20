@@ -459,6 +459,11 @@ export function renderSqlitePhysical(
     }
     if (e.kind === "query-slot" && composition?.kind === "exists") {
       const slot = slots.get(e.slot)!;
+      if (composition.actorColumn && slot.argumentPosition === 0)
+        return {
+          typeCode: String(typeCode(slot.type)),
+          val: '(SELECT "actor" FROM "verdict_outer_column") COLLATE BINARY',
+        };
       if (slot.argumentPosition === composition.position)
         return { typeCode: String(typeCode(slot.type)), val: `${sqlOuterColumn()} COLLATE BINARY` };
     }
@@ -1870,15 +1875,20 @@ export function renderSqlitePhysical(
         : `SELECT DISTINCT CAST("t0_val" AS ${cast}) AS "value" FROM (${raw}) AS verdict_values`;
   } else if (composition?.kind === "exists") {
     const column = sqlOuterColumn();
+    const actor = composition.actorColumn ? `, ${composition.actorColumn} AS "actor"` : "";
     const ctes = [
-      `"verdict_outer_column" AS (SELECT ${composition.column} AS "value")`,
+      `"verdict_outer_column" AS (SELECT ${composition.column} AS "value"${actor})`,
       ...renderedCtes,
     ];
     const storageType = composition.physicalType === "text" ? "text" : "integer";
+    const actorStorage = composition.actorPhysicalType === "text" ? "text" : "integer";
+    const actorCheck = composition.actorColumn
+      ? ` AND typeof((SELECT "actor" FROM "verdict_outer_column")) = '${actorStorage}'`
+      : "";
     raw =
       renderedRoot.kind === "empty"
         ? "FALSE"
-        : `EXISTS (WITH RECURSIVE ${ctes.join(", ")} SELECT 1 WHERE typeof(${column}) = '${storageType}' AND EXISTS (${result}))`;
+        : `EXISTS (WITH RECURSIVE ${ctes.join(", ")} SELECT 1 WHERE typeof(${column}) = '${storageType}'${actorCheck} AND EXISTS (${result}))`;
   }
   const parameters: ParameterReference[] = [];
   const parameterIndexes = new Map<string, number>();

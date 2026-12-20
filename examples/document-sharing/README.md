@@ -2,7 +2,7 @@
 
 A runnable PostgreSQL example modeling a simple document-sharing app: workspace members can read every document in their workspace, and a direct share grants another user access to an individual document.
 
-The example uses one policy for both individual authorization checks (`client.authorize`) and a SQL list query (`client.sql.exists`). With the seeded data in [`schema.sql`](schema.sql) (two documents, `handbook` and `roadmap`, in the `acme` workspace):
+The example uses one policy for both individual authorization checks (`client.authorize`) and a SQL list query (`client.sql.isAuthorized`). With the seeded data in [`schema.sql`](schema.sql) (two documents, `handbook` and `roadmap`, in the `acme` workspace):
 
 | User  | Relationship                 | Read access          |
 | :---- | :--------------------------- | :------------------- |

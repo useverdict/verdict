@@ -1,3 +1,6 @@
+import { DatabaseSync } from "node:sqlite";
+import { createSqliteBackend, createSqliteSource } from "@useverdict/sqlite";
+import { createNodeSqliteAdapter } from "@useverdict/sqlite/node";
 import { expect, it } from "vitest";
 import pg from "pg";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
@@ -49,8 +52,8 @@ const folder = column("f.id", "Folder");
 
 it("specializes forwarded actions and keeps membership comparisons native", () => {
   const client = clientFor();
-  const edit = client.sql.exists(actor, "edit", folder, options);
-  const enumeration = client.sql.enumerate(actor, "edit", wildcard("Folder"), options);
+  const edit = client.sql.isAuthorized(actor, "edit", folder, options);
+  const enumeration = client.sql.authorizedIds(actor, "edit", wildcard("Folder"), options);
   expect(edit.sql).toContain('"f"."id" IN (SELECT');
   expect(edit.sql).not.toMatch(/\bWITH\b|DISTINCT|to_jsonb|#>>|UNION(?! ALL)/);
   expect(edit.sql).toContain(" < ");
@@ -59,11 +62,138 @@ it("specializes forwarded actions and keeps membership comparisons native", () =
   expect(edit.sql).toContain("VALUES");
   expect(edit.sql).not.toContain("'view'");
   expect(edit.sql).not.toContain("'viewer'");
-  expect(client.sql.exists(actor, "view", folder, options).sql).toContain("'viewer'");
+  expect(client.sql.isAuthorized(actor, "view", folder, options).sql).toContain("'viewer'");
   expect(
-    client.sql.exists(actor, "edit", folder, { ...options, strategy: "correlated" }).sql,
+    client.sql.isAuthorized(actor, "edit", folder, { ...options, correlated: true }).sql,
   ).toContain("EXISTS (");
   expect(enumeration.sql.match(/SELECT DISTINCT/g)).toHaveLength(1);
+});
+
+it("supports two-column outer correlation with distinct-alias validation and collision avoidance", () => {
+  const client = clientFor();
+  const correlated = client.sql.isAuthorized(
+    column("s.id", "User"),
+    "edit",
+    column("d.id", "Folder"),
+    options,
+  );
+  expect(correlated.sql).toContain('"s"."id" IS NOT NULL AND "d"."id" IS NOT NULL');
+  expect(correlated.sql).toContain('"s"."id"');
+  expect(correlated.sql).toContain('"d"."id"');
+  // Internal scan alias must not shadow the caller's "s" alias.
+  expect(correlated.sql).not.toMatch(/\bAS s\b/);
+  expect(correlated.sql).toContain("AS verdict_s");
+
+  expect(() =>
+    client.sql.isAuthorized(
+      column("u.actor_id", "User"),
+      "edit",
+      column("u.folder_id", "Folder"),
+      options,
+    ),
+  ).toThrow(/distinct table aliases/i);
+  expect(() =>
+    client.sql.isAuthorized(column("id", "User"), "edit", column("d.id", "Folder"), options),
+  ).toThrow(/qualified outer columns/i);
+  expect(() =>
+    client.sql.isAuthorized(column("u.id", "User"), "edit", column("d.id", "Folder"), {
+      ...options,
+      physicalType: "uuid",
+    }),
+  ).toThrow(/physical types on each column/i);
+  expect(() =>
+    client.sql.isAuthorized(actor, "edit", folder, {
+      ...options,
+      traversal: "invalid" as "auto",
+    }),
+  ).toThrow(/traversal/i);
+
+  // Outer aliases p0 and f must never collide with internal aliases p0 / f.
+  const aliasCheck = client.sql.isAuthorized(
+    column("p0.id", "User"),
+    "edit",
+    column("f.id", "Folder"),
+    options,
+  );
+  expect(aliasCheck.sql).not.toMatch(/\bAS p0\b/);
+  expect(aliasCheck.sql).not.toMatch(/\bAS f\b/);
+});
+
+it("preserves doc comments in sqlComments output through createClient and supports actor traversal on recursive hierarchies", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  try {
+    await db.exec(`
+      CREATE TABLE rec_grants (user_id uuid NOT NULL, folder_id uuid NOT NULL);
+      CREATE TABLE rec_parents (child_id uuid NOT NULL, parent_id uuid NOT NULL);
+      CREATE TABLE rec_folders (id uuid NOT NULL);
+      INSERT INTO rec_folders VALUES
+        ('00000000-0000-0000-0000-000000000101'),
+        ('00000000-0000-0000-0000-000000000102'),
+        ('00000000-0000-0000-0000-000000000103');
+      INSERT INTO rec_parents VALUES
+        ('00000000-0000-0000-0000-000000000102', '00000000-0000-0000-0000-000000000101');
+      INSERT INTO rec_grants VALUES
+        ('00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000101');
+    `);
+    const recSource = `@database("postgres")
+      @table("rec_grants", user_id: "uuid", folder_id: "uuid") declare grant(User, Folder);
+      @table("rec_parents", child_id: "uuid", parent_id: "uuid") declare parent(Folder, Folder);
+      // Direct or inherited folder read access.
+      can_read(u: User, f: Folder) if grant(u, f);
+      can_read(u: User, f: Folder) if parent(f, p) and can_read(u, p);
+      // Allow read on reachable folders.
+      allow(u: User, "read", f: Folder) if can_read(u, f);`;
+    const client = createClient({
+      profile: "authorization",
+      program: recSource,
+      backend: createPostgresBackend({
+        adapter: createNodePostgresAdapter(),
+        sources: createFactSources(parseAndCompileProgram(recSource), "postgres"),
+        sqlComments: true,
+      }),
+    });
+
+    const actorFrag = client.sql.isAuthorized(actor, "read", column("f.id", "Folder"), {
+      traversal: "actor",
+    });
+    // Actor-first traversal seeds from terminal grants rather than invocation start.
+    expect(actorFrag.sql).toContain("FROM pg_reach_");
+    expect(actorFrag.sql).toContain("_terminal0");
+    expect(actorFrag.sql).toContain("SELECT terminal.");
+    const rows = (
+      await db.query<{ id: string }>(
+        `SELECT f.id FROM rec_folders f WHERE ${actorFrag.sql} ORDER BY f.id`,
+        [...actorFrag.parameters],
+      )
+    ).rows;
+    expect(rows.map((r) => r.id)).toEqual([
+      "00000000-0000-0000-0000-000000000101",
+      "00000000-0000-0000-0000-000000000102",
+    ]);
+
+    // createClient preserves preceding `//` doc comments for sqlComments: true.
+    const nonRecSource = `@database("postgres")
+      @table("rec_grants", user_id: "uuid", folder_id: "uuid") declare grant(User, Folder);
+      // Direct folder grant allows reading.
+      allow(u: User, "read", f: Folder) if grant(u, f);`;
+    const commentClient = createClient({
+      profile: "authorization",
+      program: nonRecSource,
+      backend: createPostgresBackend({
+        adapter: createNodePostgresAdapter(),
+        sources: createFactSources(parseAndCompileProgram(nonRecSource), "postgres"),
+        sqlComments: true,
+      }),
+    });
+    const frag = commentClient.sql.isAuthorized(actor, "read", column("f.id", "Folder"), {
+      correlated: true,
+    });
+    expect(frag.sql).toContain("Direct folder grant allows reading.");
+    expect(frag.sql).not.toContain("-- " + "Via" + ":");
+  } finally {
+    await db.close();
+  }
 });
 
 it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
@@ -92,7 +222,7 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
       ANALYZE users; ANALYZE folders; ANALYZE shares; ANALYZE limits; ANALYZE suspensions;
       SET LOCAL ROLE pg_read_all_data;`);
       const client = clientFor();
-      const edit = client.sql.exists(actor, "edit", folder, options);
+      const edit = client.sql.isAuthorized(actor, "edit", folder, options);
       const sql = `SELECT count(*)::int AS n FROM folders f WHERE ${edit.sql}`;
       const count = async () => (await tx.query(sql, [...edit.parameters])).rows[0].n;
       expect(await count()).toBe(97);
@@ -119,9 +249,9 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
           Filter: expect.stringContaining("visible"),
         }),
       );
-      const correlated = client.sql.exists(actor, "edit", folder, {
+      const correlated = client.sql.isAuthorized(actor, "edit", folder, {
         ...options,
-        strategy: "correlated",
+        correlated: true,
       });
       for (const filter of [edit, correlated]) {
         const sample = `SELECT id FROM (VALUES (NULL::uuid), ('00000000-0000-0000-0000-000000000001'::uuid), ('00000000-0000-0000-0000-000000000002'::uuid)) f(id) WHERE ${filter.sql}`;
@@ -129,7 +259,7 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
           { id: "00000000-0000-0000-0000-000000000001" },
         ]);
       }
-      const enumeration = client.sql.enumerate(actor, "edit", wildcard("Folder"), options);
+      const enumeration = client.sql.authorizedIds(actor, "edit", wildcard("Folder"), options);
       expect((await tx.query(enumeration.sql, [...enumeration.parameters])).rows).toHaveLength(97);
       await tx.query(
         "RESET ROLE; INSERT INTO suspensions VALUES ('00000000-0000-0000-0000-000000000001'); SET LOCAL ROLE pg_read_all_data",
@@ -156,7 +286,7 @@ it("limits expansion of repeated helper references", () => {
     rules.push(`access${i}(u,f) if access${i - 1}(u,f) and access${i - 1}(u,f);`);
   }
   const compile = (level: number) =>
-    clientFor(rules.join("\n") + `allow(u,"edit",f) if access${level}(u,f);`).sql.exists(
+    clientFor(rules.join("\n") + `allow(u,"edit",f) if access${level}(u,f);`).sql.isAuthorized(
       actor,
       "edit",
       folder,
@@ -171,7 +301,48 @@ it("rejects identity operands in composed ordering filters", () => {
       .replace('distance: "integer"', 'distance: "uuid"')
       .replace("limits(Folder, int, int)", "limits(Folder, User, int)"),
   );
-  expect(() => client.sql.exists(actor, "edit", folder, options)).toThrowError(
+  expect(() => client.sql.isAuthorized(actor, "edit", folder, options)).toThrowError(
     expect.objectContaining({ code: "invalid-identity-operand" }),
   );
+});
+
+it("correlates both outer columns in SQLite, including null checks", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`CREATE TABLE grants(actor TEXT, doc TEXT);
+      INSERT INTO grants VALUES ('alice', 'one'), ('bob', 'two');
+      CREATE TABLE users(id TEXT);
+      INSERT INTO users VALUES ('alice'), ('bob'), (NULL);
+      CREATE TABLE docs(id TEXT);
+      INSERT INTO docs VALUES ('one'), ('two'), (NULL);`);
+    const program = `@database("sqlite")
+      @table("grants", actor: "text", doc: "text") declare grant(User, Document);
+      allow(u, "read", d) if grant(u, d);`;
+    const client = createClient({
+      profile: "authorization",
+      program,
+      backend: createSqliteBackend(
+        createSqliteSource({
+          adapter: createNodeSqliteAdapter(db),
+          sources: createFactSources(parseAndCompileProgram(program), "sqlite"),
+        }),
+      ),
+    });
+    const fragment = client.sql.isAuthorized(
+      column("u.id", "User"),
+      "read",
+      column("d.id", "Document"),
+    );
+    const rows = db
+      .prepare(
+        `SELECT u.id AS actor, d.id AS doc FROM users u CROSS JOIN docs d WHERE ${fragment.sql} ORDER BY actor, doc`,
+      )
+      .all(...fragment.parameters);
+    expect(rows).toEqual([
+      { actor: "alice", doc: "one" },
+      { actor: "bob", doc: "two" },
+    ]);
+  } finally {
+    db.close();
+  }
 });

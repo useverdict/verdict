@@ -84,8 +84,8 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL)).each([false, true])(
           const proof = await client.prove({ name: "access", terms: [actor, doc(id)] }, { tx });
           expect(proof.evidence !== null, id).toBe(id === "child");
         }
-      const exists = client.sql.exists(actor, "read", column("d.id", "Document"));
-      const enumeration = client.sql.enumerate(actor, "read", wildcard("Document"));
+      const exists = client.sql.isAuthorized(actor, "read", column("d.id", "Document"));
+      const enumeration = client.sql.authorizedIds(actor, "read", wildcard("Document"));
       expect(
         (
           await tx.query(

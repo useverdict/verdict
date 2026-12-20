@@ -19,6 +19,8 @@ export type PostgresPhysicalType =
 export type SqlitePhysicalType = "text" | "integer" | "boolean";
 export type SqlPhysicalType = PostgresPhysicalType | SqlitePhysicalType;
 
+export type SqlTraversalDirection = "auto" | "resource" | "actor";
+
 export type SqlCompositionOptions<T extends SqlPhysicalType = SqlPhysicalType> = Pick<
   EvaluationOptions,
   "contextFacts" | "runtimeBindings"
@@ -46,8 +48,19 @@ export type SqlCompositionRequest<T extends SqlPhysicalType> = {
   readonly query: Query;
   readonly position: number;
   readonly column: string;
+  /** Optional physical type attached directly to the primary outer column. */
+  readonly columnPhysicalType?: T;
+  /** Optional second outer column (actor at position 0) for two-column correlation. */
+  readonly actorColumn?: {
+    readonly ref: string;
+    readonly physicalType?: T;
+  };
   readonly kind: "enumerate" | "exists";
   readonly options?: SqlCompositionOptions<T> & {
+    /** Force a correlated EXISTS subquery instead of the default semi-join. */
+    readonly correlated?: boolean;
+    /** Select traversal direction for recursive resource checks. */
+    readonly traversal?: SqlTraversalDirection;
     /** PostgreSQL membership defaults to a semi-join. Use "correlated" to request EXISTS. */
     readonly strategy?: "semi-join" | "correlated";
   };
@@ -59,9 +72,12 @@ export type SqlCompositionShape =
   | {
       readonly kind: "exists";
       readonly strategy?: "semi-join" | "correlated";
+      readonly traversal?: SqlTraversalDirection;
       readonly physicalType: SqlPhysicalType;
       readonly position: number;
       readonly column: string;
+      readonly actorColumn?: string;
+      readonly actorPhysicalType?: SqlPhysicalType;
     };
 
 type PreparedDecision<B extends SqlBackendTypes> =
@@ -138,6 +154,15 @@ function resolveCompositionRequest<T extends SqlPhysicalType>(
   dialect: "postgres" | "sqlite",
 ) {
   const { options, position, kind } = request;
+  const traversal = options?.traversal;
+  if (
+    traversal !== undefined &&
+    traversal !== "auto" &&
+    traversal !== "resource" &&
+    traversal !== "actor"
+  ) {
+    throw new TypeError(`Unknown traversal direction: ${String(traversal)}`);
+  }
   const startParameter = options?.startParameter === undefined ? 1 : options.startParameter;
   if (!Number.isSafeInteger(startParameter) || startParameter < 1)
     throw new TypeError("startParameter must be a positive integer");
@@ -147,23 +172,74 @@ function resolveCompositionRequest<T extends SqlPhysicalType>(
   const qualifier = qualifierType(token.qualifier);
   if (kind === "enumerate" && qualifier.kind === "any")
     throw new TypeError("SQL enumeration requires a logical type qualifier");
+
+  let actorColumn: string | undefined;
+  let actorToken: (typeof request.query.terms)[number] | undefined;
+  let actorQualifier: TermType | undefined;
+  let actorCandidates: readonly PhysicalMapping<T>[] | undefined;
+  let actorPhysicalType: T | undefined;
+
+  if (request.actorColumn) {
+    if (kind !== "exists" || position !== 2)
+      throw new TypeError("Two-column SQL correlation requires actor and resource columns");
+    if (options?.physicalType !== undefined)
+      throw new TypeError(
+        "Specify physical types on each column when correlating two outer columns",
+      );
+    actorColumn = quoteSqlCompositionIdentifier(request.actorColumn.ref, 3);
+    const actorParts = request.actorColumn.ref.split(".");
+    const resourceParts = request.column.split(".");
+    if (actorParts.length < 2 || resourceParts.length < 2)
+      throw new TypeError("Two-column correlated SQL requires qualified outer columns");
+    const actorAlias = actorParts[actorParts.length - 2];
+    const resourceAlias = resourceParts[resourceParts.length - 2];
+    if (actorAlias === resourceAlias)
+      throw new TypeError(
+        `Two-column correlated SQL requires distinct table aliases (both use "${actorAlias}")`,
+      );
+    actorToken = request.query.terms[0];
+    if (actorToken.kind !== "variable")
+      throw new TypeError("Two-column SQL correlation requires an actor target variable");
+    actorQualifier = qualifierType(actorToken.qualifier);
+    actorCandidates = mappings.filter(
+      ({ type }) => actorQualifier!.kind === "any" || sameTermType(type, actorQualifier!),
+    );
+    const actorTypes = [...new Set(actorCandidates.map(({ physicalType }) => physicalType))];
+    actorPhysicalType =
+      request.actorColumn.physicalType ?? (actorTypes.length === 1 ? actorTypes[0] : undefined);
+    if (
+      !actorPhysicalType ||
+      !compatible(actorQualifier, actorPhysicalType, dialect) ||
+      (actorTypes.length > 0 && !actorTypes.includes(actorPhysicalType))
+    )
+      throw new TypeError(
+        `Cannot resolve actor SQL physical type (requested ${request.actorColumn.physicalType ?? "inference"}, mapped ${actorTypes.join(", ") || "none"})`,
+      );
+  }
+
   const candidates = mappings.filter(
     ({ type }) => qualifier.kind === "any" || sameTermType(type, qualifier),
   );
   const types = [...new Set(candidates.map(({ physicalType }) => physicalType))];
-  const physicalType = options?.physicalType ?? (types.length === 1 ? types[0] : undefined);
+  const requestedPhysical = request.columnPhysicalType ?? options?.physicalType;
+  const physicalType = requestedPhysical ?? (types.length === 1 ? types[0] : undefined);
   if (
     !physicalType ||
     !compatible(qualifier, physicalType, dialect) ||
     (types.length > 0 && !types.includes(physicalType))
   )
     throw new TypeError(
-      `Cannot resolve SQL physical type (requested ${options?.physicalType ?? "inference"}, mapped ${types.join(", ") || "none"})`,
+      `Cannot resolve SQL physical type (requested ${requestedPhysical ?? "inference"}, mapped ${types.join(", ") || "none"})`,
     );
 
   return {
     ...request,
     column,
+    actorColumn,
+    actorToken,
+    actorQualifier,
+    actorCandidates,
+    actorPhysicalType,
     startParameter,
     token,
     qualifier,
@@ -233,7 +309,12 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     throw new TypeError("A correlated SQL column requires an unambiguous logical type qualifier");
 
   const terms = request.query.terms.slice();
-  if (request.dialect === "postgres" && !recursive && options?.strategy !== "correlated") {
+  const forceCorrelated =
+    Boolean(options?.correlated) ||
+    options?.strategy === "correlated" ||
+    request.actorColumn !== undefined;
+  const traversal = options?.traversal;
+  if (request.dialect === "postgres" && !recursive && !forceCorrelated && traversal !== "actor") {
     const qualifier =
       type.kind === "identity" ? type.type : type.valueType === "number" ? "int" : type.valueType;
     terms[position] = { ...request.token, qualifier };
@@ -241,13 +322,44 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
       kind: "single",
       statement: prepare(
         { ...request.query, terms },
-        { kind, physicalType, position, column, strategy: "semi-join" },
+        { kind, physicalType, position, column, strategy: "semi-join", traversal },
       ),
     };
   }
   terms[position] = representative(type);
+  if (
+    request.actorColumn &&
+    request.actorQualifier &&
+    request.actorCandidates &&
+    request.actorPhysicalType
+  ) {
+    const actorMatches = request.actorCandidates.filter(
+      (c) => c.physicalType === request.actorPhysicalType,
+    );
+    const actorType =
+      request.actorQualifier.kind !== "any" ? request.actorQualifier : actorMatches[0]?.type;
+    if (
+      !actorType ||
+      (request.actorQualifier.kind === "any" &&
+        actorMatches.some((match) => !sameTermType(actorType, match.type)))
+    )
+      throw new TypeError(
+        "A correlated SQL actor column requires an unambiguous logical type qualifier",
+      );
+    terms[0] = representative(actorType);
+  }
   const query = { ...request.query, terms };
-  const shape = { kind, physicalType, position, column };
+  const shape: SqlCompositionShape = {
+    kind,
+    physicalType,
+    position,
+    column,
+    ...(forceCorrelated ? { strategy: "correlated" as const } : {}),
+    ...(traversal ? { traversal } : {}),
+    ...(request.actorColumn
+      ? { actorColumn: request.actorColumn, actorPhysicalType: request.actorPhysicalType }
+      : {}),
+  };
   return prepareCorrelated
     ? prepareCorrelated(query, (probe) => prepare(probe, shape))
     : { kind: "single", statement: prepare(query, shape) };

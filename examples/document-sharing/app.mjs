@@ -31,7 +31,7 @@ try {
   console.log("Bob can read roadmap:", await client.authorize(bob, "read", roadmap));
   console.log("Carol can read handbook:", await client.authorize(carol, "read", handbook));
 
-  const auth = client.sql.exists(
+  const auth = client.sql.isAuthorized(
     identity("User", "bob"),
     "read",
     column("documents.id", "Document"),

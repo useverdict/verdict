@@ -137,7 +137,10 @@ export function postgresSqlIdentity(
 /** Lower shared relational operators into a native PostgreSQL executable and decoder. */
 export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capabilities) => {
   try {
-    const reachabilityStrategy = "resource-first-v1";
+    const reachabilityStrategy =
+      capabilities.composition?.kind === "exists" && capabilities.composition.traversal === "actor"
+        ? "actor-first-v1"
+        : "resource-first-v1";
     const originalPlan = lowerRelational(
       semantic,
       semantic.result.kind === "bindings" && !capabilities.composition ? "public-bag" : "typed-set",
@@ -210,10 +213,14 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
               ? renderArm({ sql: rawRoot, provenance: operatorProvenance(plan.root, plan) })
               : rawRoot;
           const predicate = distributed ?? `EXISTS (${root})`;
-          const nonnull = `${sqlOuterColumn()} IS NOT NULL`;
-          renderer.ctes.unshift(
-            `"verdict_outer_column" AS (SELECT ${composition.column} AS "value")`,
-          );
+          const nonnull = composition.actorColumn
+            ? `${composition.actorColumn} IS NOT NULL AND ${composition.column} IS NOT NULL`
+            : `${sqlOuterColumn()} IS NOT NULL`;
+          if (!composition.actorColumn) {
+            renderer.ctes.unshift(
+              `"verdict_outer_column" AS (SELECT ${composition.column} AS "value")`,
+            );
+          }
           ({ sql, parameters } = finalizeExists(
             `SELECT 1 WHERE ${nonnull} AND ${predicate}`,
             renderer.ctes,

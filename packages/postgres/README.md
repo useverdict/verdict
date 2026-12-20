@@ -46,9 +46,34 @@ Pass `{ conn }` to use an existing connection. If your application has started a
 
 Use `createPostgresSqlCompiler({ sources })` as the client’s backend to inspect SQL without a database connection. Pass a query to `client.compile(query, { result: "check" })` to get the SQL and its bound parameters. Use `"bindings"` to inspect a query that returns variable values, or `"proof"` to inspect the SQL that retrieves evidence for a fully specified query.
 
-With the authorization profile, use `client.sql.exists` to build a condition that refers to a column in your SQL query. Use `client.sql.enumerate` to build a query fragment that returns the allowed values for an authorization argument.
+With the authorization profile, use `client.sql.isAuthorized` to build a condition that refers to one or two columns in your SQL query. Use `client.sql.authorizedIds` to build a one-column fragment of allowed values for an authorization argument.
 
-For nonrecursive rules, `client.sql.exists` defaults to `strategy: "semi-join"`. It generates an `IN` condition so PostgreSQL can choose the join order. A null outer column does not match in a `WHERE` clause. If your query runs faster with a correlated lookup, pass `{ strategy: "correlated" }` as the fourth argument. Recursive rules use correlated `EXISTS` automatically.
+For nonrecursive rules, `client.sql.isAuthorized` defaults to a set-based semi-join (`IN`) so PostgreSQL can choose the join order. A null outer column does not match in a `WHERE` clause. Pass `{ correlated: true }` as the fourth argument for a correlated `EXISTS` lookup. Recursive rules use correlated `EXISTS` automatically; `{ traversal: "auto" | "resource" | "actor" }` selects the recursive traversal direction.
+
+```ts
+const auth = client.sql.isAuthorized(user, "read", column("documents.id", "Document"));
+
+const correlated = client.sql.isAuthorized(user, "read", column("documents.id", "Document"), {
+  correlated: true,
+  traversal: "resource",
+});
+
+const permitted = client.sql.authorizedIds(user, "read", wildcard("Document"));
+const { rows } = await pool.query(
+  `SELECT id, title FROM documents WHERE id IN (${permitted.sql}) ORDER BY id`,
+  permitted.parameters,
+);
+```
+
+Pass `column(...)` for both actor and resource to correlate two outer columns. Each reference must be qualified with a distinct table alias; supply the third `physicalType` argument when the logical type maps to multiple physical types:
+
+```ts
+const auth = client.sql.isAuthorized(
+  column("u.id", "User"),
+  "read",
+  column("d.id", "Document", "uuid"),
+);
+```
 
 ## Driver adapters
 
