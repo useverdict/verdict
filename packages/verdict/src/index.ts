@@ -11,16 +11,17 @@ export { column } from "./sql.js";
 export type {
   SqlColumnReference,
   SqlCompositionOptions,
-  SqlEnumerateOptions,
-  SqlExistsOptions,
+  SqlAuthorizedIdsOptions,
+  SqlIsAuthorizedOptions,
   SqlFragment,
-  SqlEnumerateResult,
-  SqlExistsResult,
-  SqlEnumerateArguments,
-  SqlExistsArguments,
+  SqlAuthorizedIdsResult,
+  SqlIsAuthorizedResult,
+  SqlAuthorizedIdsArguments,
+  SqlIsAuthorizedArguments,
   PostgresPhysicalType,
   SqlitePhysicalType,
   SqlMethods,
+  SqlTraversalDirection,
 } from "./sql.js";
 export type { ResultBoundOptions, ResultOverflowMode } from "./result-bounds.js";
 import { createQueryMethod } from "./query.js";

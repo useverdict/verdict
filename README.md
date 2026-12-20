@@ -92,7 +92,7 @@ const allowed = await client.authorize(user, "read", doc);
 await client.enforce(user, "read", doc);
 
 // Or compose the same policy directly into your own SQL list queries:
-const auth = client.sql.exists(
+const auth = client.sql.isAuthorized(
   identity("User", userId),
   "read",
   column("documents.id", "Document"),
@@ -106,6 +106,17 @@ const { rows } = await pool.query(
 The optional `verifyTables()` call checks that the tables, views, and columns declared with `@table(...)` exist and that the column types match. PostgreSQL also checks that `text` columns use deterministic collations. Verdict checks read access to the mapped columns with `SELECT ... LIMIT 0` and reports mismatches in a `TableVerificationError`.
 
 To evaluate against uncommitted writes in an active transaction, pass `{ tx }` (or `{ conn }` for a reserved connection) to the client method, such as `client.enforce(user, "read", doc, { tx })`. Verdict also includes native adapters for `postgres` (`postgres.js`), `@neondatabase/serverless`, and Bun.
+
+`client.sql.isAuthorized` defaults to a set-based semi-join for nonrecursive PostgreSQL rules. Pass `{ correlated: true }` to force a correlated `EXISTS`, or `{ traversal: "auto" | "resource" | "actor" }` to choose the traversal direction for recursive resource checks. Pass `column(...)` for both actor and resource to correlate two outer columns; use distinct qualified aliases and supply the third `physicalType` argument when a mapping is ambiguous:
+
+```ts
+const auth = client.sql.isAuthorized(column("u.id", "User"), "read", column("d.id", "Document"), {
+  correlated: true,
+  traversal: "resource",
+});
+```
+
+`client.sql.authorizedIds(actor, action, wildcard("Document"))` returns a one-column fragment of distinct authorized IDs for `IN` or `JOIN` composition.
 
 See [`examples/document-sharing/`](examples/document-sharing/) for a complete runnable PostgreSQL project with schema and seed data, [`@useverdict/postgres`](packages/postgres/README.md) for adapters and transactions, and [`@useverdict/verdict`](packages/verdict/README.md) for the SDK API.
 

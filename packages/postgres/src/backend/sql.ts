@@ -80,7 +80,7 @@ export class PostgresRenderer {
     this.contextUuidTags = new Set(options?.contextUuidTags ?? []);
     const qualifiers = new Set<string>();
     if (composition?.kind === "exists") {
-      for (const ref of [composition.column]) {
+      for (const ref of [composition.column, composition.actorColumn]) {
         if (!ref) continue;
         const parts = ref.split(".");
         if (parts.length >= 2) qualifiers.add(parts[parts.length - 2].replaceAll('"', ""));
@@ -389,8 +389,14 @@ export class PostgresRenderer {
       case "query-slot": {
         const slot = this.querySlot(expression.slot);
         if (this.composition?.kind === "exists") {
+          if (this.composition.actorColumn && slot.argumentPosition === 0) {
+            const actorType = (this.composition.actorPhysicalType ??
+              "text") as PostgresFactSource["terms"][number]["physicalType"];
+            const sql = this.composition.actorColumn + (actorType === "text" ? "::text" : "");
+            return nativeTerm(literal(typeTag(slot.type)), sql, actorType);
+          }
           if (slot.argumentPosition === this.composition.position) {
-            const base = sqlOuterColumn();
+            const base = this.composition.actorColumn ? this.composition.column : sqlOuterColumn();
             const sql = base + (this.composition.physicalType === "text" ? "::text" : "");
             return nativeTerm(
               literal(typeTag(slot.type)),

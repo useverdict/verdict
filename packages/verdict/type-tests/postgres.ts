@@ -104,8 +104,8 @@ function compilationRequests(conn: PgConnection, tx: PostgresJsTransaction) {
   void compilation;
   client.compile(query, { result: "check" });
   client.compile(query, { result: "bindings" });
-  client.sql.exists(actor, "read", column("doc.id", "Document"));
-  client.sql.enumerate(actor, "read", wildcard("Document"));
+  client.sql.isAuthorized(actor, "read", column("doc.id", "Document"));
+  client.sql.authorizedIds(actor, "read", wildcard("Document"));
   // @ts-expect-error SQL composition helpers require the authorization profile.
   void general.sql;
   // @ts-expect-error Compilation does not take a connection.

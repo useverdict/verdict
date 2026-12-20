@@ -42,7 +42,7 @@ const allowed = client.authorize(
   identity("Document", "handbook"),
 );
 
-const auth = client.sql.exists(
+const auth = client.sql.isAuthorized(
   identity("User", "alice"),
   "read",
   column("documents.id", "Document"),
