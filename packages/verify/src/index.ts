@@ -3,6 +3,16 @@ import type { ProgramNode, TermNode } from "@useverdict/language";
 import { Lowering, predicates, variable } from "./lowering.js";
 import { Z3Solver, type SmtSolver } from "./solver.js";
 export { Z3Solver, type SmtSolver } from "./solver.js";
+export { diffPrograms, diffSources } from "./diff.js";
+export type {
+  DiffOptions,
+  DiffReport,
+  DiffStatus,
+  PredicateDiffResult,
+  DiffDirectionResult,
+  DiffCounterexample,
+  ImplicatedRule,
+} from "./diff.js";
 
 /** Verification status for a single invariant block or assertion. */
 export type Status = "pass" | "fail" | "unknown";
