@@ -39,8 +39,6 @@ describe("installed command discovery", () => {
       "describe",
       "fmt",
       "generate",
-      "generate catalog",
-      "generate sdk",
       "lsp",
       "run",
       "search",

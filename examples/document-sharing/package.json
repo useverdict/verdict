@@ -4,7 +4,8 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "catalog": "verdict generate catalog policy.vd --output verdict.catalog.json",
+    "catalog": "verdict generate",
+    "catalog:check": "verdict generate --check",
     "start": "node app.mjs",
     "test": "verdict test policy.vd"
   },

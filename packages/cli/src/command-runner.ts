@@ -16,13 +16,17 @@ function optionNames(name: string, arg: ArgsDef[string]) {
     ...new Set([name, camel, kebab, ...[("alias" in arg ? arg.alias : undefined) ?? []].flat()]),
   ];
 }
-function optionsFor(args: ArgsDef) {
-  const options: Record<string, { type: "boolean" | "string"; short?: string }> = {};
+function optionsFor(args: ArgsDef, multipleStrings = false) {
+  const options: Record<
+    string,
+    { type: "boolean" | "string"; short?: string; multiple?: boolean }
+  > = {};
   for (const [name, arg] of Object.entries(args)) {
     if (arg.type === "positional") continue;
     for (const alias of optionNames(name, arg))
       options[alias] = {
         type: arg.type === "boolean" ? "boolean" : "string",
+        ...(arg.type !== "boolean" && multipleStrings ? { multiple: true } : {}),
         ...(alias.length === 1 && { short: alias }),
       };
   }
@@ -30,7 +34,7 @@ function optionsFor(args: ArgsDef) {
 }
 
 export function preflight(rawArgs: string[], args: ArgsDef, variadic?: string) {
-  const options = optionsFor(args);
+  const options = optionsFor(args, true);
   const normalized: string[] = [];
   let terminated = false;
   for (const token of rawArgs) {
@@ -55,6 +59,7 @@ export function preflight(rawArgs: string[], args: ArgsDef, variadic?: string) {
     const positionalCount = Object.values(args).filter((arg) => arg.type === "positional").length;
     if (!variadic && parsed.positionals.length > positionalCount)
       throw new CommandFailure("invalid-arguments", "Too many positional arguments");
+    return parsed.values;
   } catch (error) {
     if (error instanceof CommandFailure) throw error;
     throw new CommandFailure("invalid-arguments", "Unknown option or invalid option value");
@@ -191,8 +196,19 @@ export async function runCli(rawArgs: string[], registry: CommandRegistry, versi
       throw new CommandFailure("invalid-arguments", "No command specified");
     if (definition.availability.status === "unavailable")
       throw new CommandFailure("unavailable", definition.availability.reason);
-    preflight(remaining, definition.args, definition.variadic);
-    const parsed = parseArgs(remaining, definition.args);
+    const preflightValues = preflight(remaining, definition.args, definition.variadic);
+    const parsed = parseArgs(remaining, definition.args) as InvocationArgs;
+    for (const [name, arg] of Object.entries(definition.args)) {
+      if (arg.type === "positional" || arg.type === "boolean") continue;
+      const repeated: string[] = [];
+      for (const alias of optionNames(name, arg)) {
+        const value = preflightValues[alias];
+        if (Array.isArray(value)) {
+          for (const item of value) if (typeof item === "string") repeated.push(item);
+        }
+      }
+      if (repeated.length > 1) parsed[name] = repeated;
+    }
     if (definition.kind === "finite") {
       await execute(definition, parsed, jsonRequested(remaining, definition.args));
     } else {

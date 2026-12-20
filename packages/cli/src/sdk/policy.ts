@@ -7,7 +7,6 @@ import type {
   Term,
 } from "@useverdict/engine";
 import type { LogicalSourceTerm } from "@useverdict/language";
-import { goName } from "./config.js";
 
 export type LogicalType =
   | Omit<Extract<LogicalSourceTerm, { kind: "identity" }>, "literal">
@@ -33,6 +32,7 @@ export function termType(term: Term): ColumnType | undefined {
           : "int",
     );
   if (term.kind === "variable" && term.qualifier) return logicalType(term.qualifier);
+  return undefined;
 }
 
 export function sample(type: ColumnType): GroundTerm {
@@ -51,13 +51,13 @@ export function positionalTypes(
   const types = new Map<string, Map<string, ColumnType>[]>();
   const positions = (name: string, arity: number) => {
     const key = JSON.stringify([name, arity]);
-    let positions = types.get(key);
-    if (!positions) types.set(key, (positions = Array.from({ length: arity }, () => new Map())));
-    return positions;
+    let pos = types.get(key);
+    if (!pos) types.set(key, (pos = Array.from({ length: arity }, () => new Map())));
+    return pos;
   };
-  for (const { name, types } of declarations) {
-    types.forEach((type, index) => {
-      if (type) positions(name, types.length)[index].set(type.key, type);
+  for (const { name, types: declTypes } of declarations) {
+    declTypes.forEach((type, index) => {
+      if (type) positions(name, declTypes.length)[index].set(type.key, type);
     });
   }
   function infer(rule: Rule, head: Term) {
@@ -101,15 +101,6 @@ function visit(condition: Condition | undefined, read: (predicate: Predicate) =>
   }
 }
 
-export function field(name: string) {
-  const result = goName(name);
-  if (!/^[A-Z][A-Za-z0-9]*$/.test(result))
-    throw new Error(`Cannot derive a Go identifier from ${name}`);
-  return result;
-}
-
-export const goString = (text: string) => JSON.stringify(text);
-
 type ActionDomain = { literals: Set<string>; open: boolean };
 
 /** Follow the selected action through positive predicate arguments and equalities. */
@@ -126,11 +117,11 @@ export function actionDomain(
     open: domains.some(({ open }) => open),
   });
   const literal = (value: string): ActionDomain => ({ literals: new Set([value]), open: false });
-  function derive(rule: Rule, index: number): ActionDomain {
-    const term = rule.head.terms[index];
+  function derive(currentRule: Rule, index: number): ActionDomain {
+    const term = currentRule.head.terms[index];
     if (term.kind === "constant" && typeof term.value === "string") return literal(term.value);
     if (term.kind !== "variable") return unbounded();
-    return body(rule.body, term.name);
+    return body(currentRule.body, term.name);
   }
   function body(condition: Condition | undefined, name: string): ActionDomain {
     if (!condition || condition.kind === "not") return unbounded();
@@ -164,7 +155,7 @@ export function actionDomain(
       .filter(
         ({ head }) => head.name === predicate.name && head.terms.length === predicate.terms.length,
       )
-      .map((rule) => derive(rule, index));
+      .map((r) => derive(r, index));
     for (const { terms } of mappings.filter(
       (mapping) =>
         mapping.predicate === predicate.name && mapping.terms.length === predicate.terms.length,
@@ -178,8 +169,8 @@ export function actionDomain(
     }
     if (
       context.some(
-        ({ predicate: name, terms }) =>
-          name === predicate.name && terms.length === predicate.terms.length,
+        ({ predicate: predName, terms }) =>
+          predName === predicate.name && terms.length === predicate.terms.length,
       )
     )
       domains.push(unbounded());

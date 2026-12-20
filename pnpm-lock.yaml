@@ -217,6 +217,9 @@ importers:
       '@useverdict/values':
         specifier: workspace:*
         version: link:../values
+      '@useverdict/verdict':
+        specifier: workspace:*
+        version: link:../verdict
       ajv:
         specifier: ^8.18.0
         version: 8.20.0

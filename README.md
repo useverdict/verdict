@@ -52,10 +52,16 @@ npm install @useverdict/verdict @useverdict/postgres pg
 npm install -D @useverdict/cli
 ```
 
-Save the document-sharing policy from [How it works](#how-it-works) as `policy.vd`. Generate a JSON array of the tables and columns declared with `@table(...)`. Pass the array to the PostgreSQL backend as `sources`.
+Save the document-sharing policy from [How it works](#how-it-works) as `policy.vd`. Create `verdict.gen.yaml` to generate the JSON array of tables and columns declared with `@table(...)`:
+
+```yaml
+version: 1
+policy: policy.vd
+catalog: verdict.catalog.json
+```
 
 ```sh
-npx verdict generate catalog policy.vd --output verdict.catalog.json
+npx verdict generate
 ```
 
 With `profile: "authorization"`, pass the contents of `policy.vd` to `createClient` as `program` to evaluate its `allow` and `deny` rules. The adapter obtains a connection from the pool when a check needs to query the database.
@@ -107,6 +113,20 @@ The optional `verifyTables()` call checks that the tables, views, and columns de
 
 To evaluate against uncommitted writes in an active transaction, pass `{ tx }` (or `{ conn }` for a reserved connection) to the client method, such as `client.enforce(user, "read", doc, { tx })`. Verdict also includes native adapters for `postgres` (`postgres.js`), `@neondatabase/serverless`, and Bun.
 
+PostgreSQL `@table` mappings also accept `"timestamptz:s"` and `"timestamptz:ms"` for `int` values stored as native `timestamptz` epoch seconds or milliseconds. For example, `@table("leases", id: "text", starts_at: "timestamptz:s")` maps `starts_at` to an `int` epoch-seconds value while keeping the column natively indexable. `verifyTables()` checks that the underlying column is `timestamptz`.
+
+See [`examples/document-sharing/`](examples/document-sharing/) for a complete runnable PostgreSQL project with schema and seed data, [`@useverdict/postgres`](packages/postgres/README.md) for adapters and transactions, and [`@useverdict/verdict`](packages/verdict/README.md) for the SDK API.
+
+## Choose where to authorize
+
+Verdict runs over your existing tables and connections alongside whatever drives your business queries. Default to dedicated client calls for single-resource operations and reach for SQL composition when you need set filtering in the database.
+
+| Operation                                                              | Recommended Verdict surface                                  | Why                                                                                                                               |
+| :--------------------------------------------------------------------- | :----------------------------------------------------------- | :-------------------------------------------------------------------------------------------------------------------------------- |
+| Single-row reads, mutations (`INSERT`, `UPDATE`, `DELETE`), RPC guards | Client `authorize` or `enforce` on the same pool or `{ tx }` | Keeps one auditable authorization boundary, preserves `403` vs. `404` semantics, supports `@context` facts, and leaves CRUD plain |
+| Bounded candidate slices already in memory                             | Client `filter` (or generated `filter` / `filterIds`)        | Checks a batch in one query without coupling query files to a SQL preprocessor                                                    |
+| Paginated, sorted, or searched lists and multi-entity fan-out joins    | `sql.isAuthorized`, `sql.authorizedIds`, or `sql.inline`     | Filters rows before sorting, pagination, or counting without N+1 round trips                                                      |
+
 `client.sql.isAuthorized` defaults to a set-based semi-join for nonrecursive PostgreSQL rules. Pass `{ correlated: true }` to force a correlated `EXISTS`, or `{ traversal: "auto" | "resource" | "actor" }` to choose the traversal direction for recursive resource checks. Pass `column(...)` for both actor and resource to correlate two outer columns; use distinct qualified aliases and supply the third `physicalType` argument when a mapping is ambiguous:
 
 ```ts
@@ -118,7 +138,192 @@ const auth = client.sql.isAuthorized(column("u.id", "User"), "read", column("d.i
 
 `client.sql.authorizedIds(actor, action, wildcard("Document"))` returns a one-column fragment of distinct authorized IDs for `IN` or `JOIN` composition.
 
-See [`examples/document-sharing/`](examples/document-sharing/) for a complete runnable PostgreSQL project with schema and seed data, [`@useverdict/postgres`](packages/postgres/README.md) for adapters and transactions, and [`@useverdict/verdict`](packages/verdict/README.md) for the SDK API.
+Routing single-resource checks through `authorize` and `enforce` gives your application one place for structured audit logs, denial metrics, and distinguishing a denied request (`403`) from a missing record (`404`). Baking an authorization predicate into single-row `GET`, `UPDATE`, or `DELETE` statements turns denials into silent `0 rows` results, prevents request-scoped `@context` facts, and exposes surrounding `OR`, `LEFT JOIN ... ON`, or `ON CONFLICT DO UPDATE` clauses to SQL precedence mistakes. Treat single-row or mutation SQL inlining as a specialized escape hatch rather than the default pattern.
+
+## Generate a typed TypeScript client
+
+Start with `createClient` when you want runtime policy compilation and no code generation. Step up to `verdict generate` when you want typed entity and action methods, reviewable `sql/*.gen.sql` diffs in git, generated test doubles, and production code that imports only the compiler-free `@useverdict/verdict/aot` runtime.
+
+Save `verdict.gen.yaml` beside `policy.vd`:
+
+```yaml
+version: 1
+policy: policy.vd
+authorize:
+  Document:
+    actions: "*"
+    operations: [authorize, enforce, enumerate, filter, sql.is_authorized, sql.authorized_ids]
+catalog: verdict.catalog.json
+typescript:
+  out: src/generated/verdict
+  emit_test_fake: true
+```
+
+Run `npx verdict generate`. The TypeScript target writes `verdict.gen.ts`, `templates.gen.ts`, `sql/*.gen.sql`, and, with `emit_test_fake: true`, an isolated `fake.gen.ts`. The `catalog:` target writes the table mappings used by runtime clients.
+
+Set `authorize` and `queries` at the root to share defaults across TypeScript targets; a target can override either key. `queries` declares custom methods with `name`, `query`, `inputs`, and `mode` (`check` or `query`):
+
+```yaml
+queries:
+  - name: readableDocuments
+    query: "readable_documents(user: User, doc: Document)"
+    inputs: [user]
+    mode: query
+```
+
+Use the generated client with any Verdict adapter:
+
+```ts
+import { createVerdict, createVerdictSql } from "./generated/verdict/verdict.gen.js";
+import { createNodePostgresAdapter } from "@useverdict/postgres/adapters/node-postgres";
+
+const client = createVerdict(createNodePostgresAdapter(pool));
+
+const allowed = await client.document.authorize("alice", "read", "handbook");
+const ids = await client.document.enumerate("alice", "read");
+const visible = await client.document.filter("alice", "read", rows, (row) => row.id);
+
+const fragment = client.document.sql.isAuthorized("alice", "read", "d.id");
+```
+
+If the policy declares runtime bindings such as `declare $org_id: Organization;`, `createVerdict(adapter)` returns a root whose `bind({ orgId: "acme" })` supplies them. `createVerdictSql()` builds connectionless SQL fragments without a database handle; pass a formatter such as `drizzleSqlFormatter` to return ORM-native types, and call `.bind(...)` first when the policy has bindings.
+
+```ts
+const sql = createVerdictSql();
+const fragment = sql.document.sql.isAuthorized("alice", "read", "d.id");
+```
+
+Generated `verdict.gen.ts` and `fake.gen.ts` files import only `@useverdict/verdict/aot`, so production bundles do not include the policy compiler. In unit tests, import `fake.gen.ts` to stub decisions without a database:
+
+```ts
+import { allowDocument, createFakeVerdict, denyDocument } from "./generated/verdict/fake.gen.js";
+
+const fake = createFakeVerdict(
+  allowDocument("alice", "read", "handbook"),
+  denyDocument("alice", "delete", "handbook"),
+);
+```
+
+Run `npx verdict generate --check` in CI to verify that committed generated files match the policy and configuration. Use `--config path/to/verdict.gen.yaml` to select another configuration; paths inside the YAML file resolve relative to that file. `--target` and `--skip` accept `typescript`, `sql`, `catalog`, or `go`, and are mutually exclusive.
+
+### Adapter-typed ORM integrations
+
+Bind your ORM once with `createVerdict(...)`. The generated `withTx(tx)` and `client.<resource>.sql.isAuthorized(...)` methods then return the ORM's native SQL types:
+
+| ORM     | Adapter                             | `isAuthorized(...)`   | `authorizedIds(...)`  |
+| :------ | :---------------------------------- | :-------------------- | :-------------------- |
+| Drizzle | `verdictDrizzle(db)`                | `SQL<boolean>`        | `SQL`                 |
+| Kysely  | `verdictKysely(db)`                 | `Expression<SqlBool>` | `RawBuilder<unknown>` |
+| Prisma  | `verdictPrisma(prisma, Prisma.sql)` | `Prisma.Sql`          | `Prisma.Sql`          |
+
+```ts
+import { Prisma } from "@prisma/client";
+import { createVerdict } from "./generated/verdict/verdict.gen.js";
+import { verdictDrizzle } from "@useverdict/postgres/drizzle";
+import { verdictKysely } from "@useverdict/postgres/kysely";
+import { verdictPrisma } from "@useverdict/postgres/prisma";
+
+const drizzleClient = createVerdict(verdictDrizzle(db));
+const kyselyClient = createVerdict(verdictKysely(kysely));
+const prismaClient = createVerdict(verdictPrisma(prisma, Prisma.sql));
+
+const drizzlePredicate = drizzleClient.document.sql.isAuthorized("alice", "read", "d.id");
+// drizzlePredicate: SQL<boolean>
+
+await db.transaction(async (tx) => {
+  const txClient = drizzleClient.withTx(tx);
+  await txClient.document.enforce("alice", "read", "handbook");
+});
+```
+
+The same adapters work with `createVerdictSql(formatter)` for connectionless fragments through `drizzleSqlFormatter`, `kyselySqlFormatter`, and `prismaSqlFormatter(Prisma.sql)`.
+
+## Inline authorization into SQL templates
+
+For paginated list queries, counts, and fan-out joins, write `verdict.is_authorized(...)` and `verdict.authorized_ids(...)` directly in `.sql` templates and let `verdict generate` expand them. The `sql:` target works with raw `.sql` files, PgTyped templates (`:name!` / `:name?`), and Prisma TypedSQL:
+
+```yaml
+version: 1
+policy: policy.vd
+sql:
+  inline:
+    - src: "queries/*.sql"
+      out: "src/generated/sql"
+```
+
+```sql
+-- queries/list.sql
+SELECT d.id, d.title
+FROM documents AS d
+WHERE verdict.is_authorized(User($1), 'read', Document(d.id))
+ORDER BY d.id
+LIMIT 50;
+```
+
+`verdict.is_authorized` expands to a boolean expression. With one outer column, Verdict defaults to a set-based semi-join check. Set `correlated => true` to emit an `EXISTS` check against the current row, or pass two outer columns for automatic two-column correlation in fan-out joins:
+
+```sql
+SELECT d.id
+FROM documents AS d
+JOIN users AS u ON u.id = d.owner_id
+WHERE verdict.is_authorized(User(u.id), 'read', Document(d.id));
+```
+
+`verdict.authorized_ids` expands to a one-column subquery of distinct IDs. Use a bare entity type in the slot to project:
+
+```sql
+SELECT d.id
+FROM documents AS d
+JOIN verdict.authorized_ids(User($1), 'read', Document) AS permitted(id)
+  ON permitted.id = d.id;
+```
+
+Bind policy `$globals` with `name => expression` at each call that reaches them, such as `org_id => $2`. Calls that reach an `@context` relation fail generation with a source location.
+
+For custom build pipelines, `@useverdict/verdict/sqlgen` exposes the same expansion without the CLI:
+
+```ts
+import { readFileSync } from "node:fs";
+import { createSqlGenerator } from "@useverdict/verdict/sqlgen";
+
+const generator = createSqlGenerator({ policy: readFileSync("policy.vd", "utf8") });
+const expanded = generator.inlineSql("queries/list.sql", readFileSync("queries/list.sql", "utf8"));
+```
+
+### Host-SQL composition checks
+
+`verdict generate` and `createSqlGenerator(...).inlineSql(...)` analyze the surrounding SQL to catch clause, join, and precedence mistakes that would bypass a valid Verdict predicate. Diagnostics report `file:line:col`, severity, and rule code:
+
+| Code                            | Default | What it catches                                                                                                |
+| :------------------------------ | :------ | :------------------------------------------------------------------------------------------------------------- |
+| `unparenthesized-or-guard`      | `error` | Unparenthesized `OR` in `WHERE` or `JOIN` that lets sibling branches bypass authorization                      |
+| `outer-join-on-primary-entity`  | `error` | `LEFT`/`RIGHT`/`FULL JOIN ... ON` checking a column from the preserved outer table instead of `WHERE`          |
+| `self-authorizing-actor-column` | `error` | Actor and resource referencing columns on the same table alias                                                 |
+| `partial-upsert-guard`          | `error` | `INSERT ... ON CONFLICT DO UPDATE` guarding only `DO UPDATE WHERE` while leaving the inserted source unguarded |
+| `outer-join-missing-correlated` | `warn`  | Outer-join `ON` clause checking a nullable joined alias without `correlated => true`                           |
+| `negated-authorization-filter`  | `warn`  | `NOT verdict.is_authorized(...)` (or `= FALSE`) used in a row filter                                           |
+| `unguarded-projection-only`     | `warn`  | `SELECT` projecting `verdict.is_authorized(...)` with no authorization row filter                              |
+
+For intentional exceptions, place a suppression comment before the statement:
+
+```sql
+-- verdict-sql: allow(unguarded-projection-only)
+SELECT d.id, verdict.is_authorized(User($1), 'read', Document(d.id)) AS can_read
+FROM documents AS d;
+```
+
+Override severities project-wide under `sql.lint`:
+
+```yaml
+sql:
+  lint:
+    unguarded-projection-only: off
+  inline:
+    - src: "queries/*.sql"
+      out: "src/generated/sql"
+```
+
+Both errors and warnings fail generation by default. Pass `--allow-warnings` to print warnings without failing the build.
 
 ## Testing policies locally
 
@@ -174,19 +379,19 @@ npx vdrt script.vd
 
 ## Packages
 
-| Package                                                     | Role                                                                        |
-| :---------------------------------------------------------- | :-------------------------------------------------------------------------- |
-| [`@useverdict/verdict`](packages/verdict/README.md)         | Authorization client (`authorize`, `enforce`, `enumerate`, `filter`, `sql`) |
-| [`@useverdict/postgres`](packages/postgres/README.md)       | PostgreSQL backend and driver adapters (`pg`, `postgres`, Neon, Bun)        |
-| [`@useverdict/sqlite`](packages/sqlite/README.md)           | SQLite backend and `node:sqlite` / async adapters                           |
-| [`@useverdict/cli`](packages/cli/README.md)                 | `verdict` CLI (`validate`, `test`, `run`, `fmt`, `lsp`, `generate catalog`) |
-| [`@useverdict/runtime`](packages/runtime/README.md)         | Program and test execution library with `vdrt` runner                       |
-| [`@useverdict/language`](packages/language/README.md)       | Lexer, parser, validator, and table-mapping compiler                        |
-| [`@useverdict/engine`](packages/engine/README.md)           | Declarative logic-to-SQL compiler and evaluation core                       |
-| [`@useverdict/fmt`](packages/fmt/README.md)                 | Code formatter (`verdict-fmt`)                                              |
-| [`@useverdict/lsp`](packages/lsp/README.md)                 | Language Server Protocol server and static linter (`verdict-lsp`)           |
-| [`@useverdict/tree-sitter`](packages/tree-sitter/README.md) | Tree-sitter grammar and WebAssembly parser                                  |
-| [`@useverdict/values`](packages/values/README.md)           | Signed 64-bit integer normalization and JSON serialization helpers          |
+| Package                                                     | Role                                                                                                |
+| :---------------------------------------------------------- | :-------------------------------------------------------------------------------------------------- |
+| [`@useverdict/verdict`](packages/verdict/README.md)         | Authorization client (`authorize`, `enforce`, `enumerate`, `filter`, `sql`), AOT and SQL generation |
+| [`@useverdict/postgres`](packages/postgres/README.md)       | PostgreSQL backend, driver adapters, and Drizzle/Kysely/Prisma integrations                         |
+| [`@useverdict/sqlite`](packages/sqlite/README.md)           | SQLite backend and `node:sqlite` / async adapters                                                   |
+| [`@useverdict/cli`](packages/cli/README.md)                 | `verdict` CLI (`validate`, `test`, `run`, `fmt`, `lsp`, `generate`)                                 |
+| [`@useverdict/runtime`](packages/runtime/README.md)         | Program and test execution library with `vdrt` runner                                               |
+| [`@useverdict/language`](packages/language/README.md)       | Lexer, parser, validator, and table-mapping compiler                                                |
+| [`@useverdict/engine`](packages/engine/README.md)           | Declarative logic-to-SQL compiler and evaluation core                                               |
+| [`@useverdict/fmt`](packages/fmt/README.md)                 | Code formatter (`verdict-fmt`)                                                                      |
+| [`@useverdict/lsp`](packages/lsp/README.md)                 | Language Server Protocol server and static linter (`verdict-lsp`)                                   |
+| [`@useverdict/tree-sitter`](packages/tree-sitter/README.md) | Tree-sitter grammar and WebAssembly parser                                                          |
+| [`@useverdict/values`](packages/values/README.md)           | Signed 64-bit integer normalization and JSON serialization helpers                                  |
 
 ## License
 

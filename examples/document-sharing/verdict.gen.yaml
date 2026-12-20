@@ -1,0 +1,3 @@
+version: 1
+policy: ./policy.vd
+catalog: ./verdict.catalog.json
