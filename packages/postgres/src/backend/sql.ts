@@ -6,12 +6,17 @@ import type {
   Expression,
   FixedpointRegion,
   Operator,
+  PostgresPhysicalType,
   RelationalPlan,
   RelationalPredicate,
   SemanticPlan,
   SqlCompositionShape,
 } from "@useverdict/engine/internal";
-import { isRuntimePredicate, sqlOuterColumn } from "@useverdict/engine/internal";
+import {
+  isRuntimePredicate,
+  RUNTIME_PREDICATE_PREFIX,
+  sqlOuterColumn,
+} from "@useverdict/engine/internal";
 import type { ContextDeclaration, GroundTerm } from "@useverdict/engine";
 import type { ParameterReference } from "@useverdict/engine/internal";
 import { renderPostgresReachability } from "./reachability.js";
@@ -64,6 +69,17 @@ export class PostgresRenderer {
   readonly defensiveCollation: boolean;
   readonly contextUuidTags: ReadonlySet<string>;
   private readonly outerQualifiers: ReadonlySet<string>;
+  private readonly staticInputs?: Readonly<
+    Record<
+      string,
+      {
+        readonly sql: string;
+        readonly physical: PostgresPhysicalType;
+        readonly qualifier?: string;
+      }
+    >
+  >;
+  private readonly staticPolicyLiterals?: Readonly<Record<number, GroundTerm>>;
 
   constructor(
     readonly plan: RelationalPlan,
@@ -74,16 +90,34 @@ export class PostgresRenderer {
     options?: {
       readonly defensiveCollation?: boolean;
       readonly contextUuidTags?: readonly string[];
+      readonly staticInputs?: Readonly<
+        Record<
+          string,
+          {
+            readonly sql: string;
+            readonly physical: PostgresPhysicalType;
+            readonly qualifier?: string;
+          }
+        >
+      >;
+      readonly staticPolicyLiterals?: Readonly<Record<number, GroundTerm>>;
     },
   ) {
     this.defensiveCollation = Boolean(options?.defensiveCollation);
     this.contextUuidTags = new Set(options?.contextUuidTags ?? []);
+    this.staticInputs = options?.staticInputs;
+    this.staticPolicyLiterals = options?.staticPolicyLiterals;
     const qualifiers = new Set<string>();
     if (composition?.kind === "exists") {
       for (const ref of [composition.column, composition.actorColumn]) {
         if (!ref) continue;
         const parts = ref.split(".");
         if (parts.length >= 2) qualifiers.add(parts[parts.length - 2].replaceAll('"', ""));
+      }
+    }
+    if (this.staticInputs) {
+      for (const input of Object.values(this.staticInputs)) {
+        if (input.qualifier) qualifiers.add(input.qualifier);
       }
     }
     this.outerQualifiers = qualifiers;
@@ -396,7 +430,10 @@ export class PostgresRenderer {
             return nativeTerm(literal(typeTag(slot.type)), sql, actorType);
           }
           if (slot.argumentPosition === this.composition.position) {
-            const base = this.composition.actorColumn ? this.composition.column : sqlOuterColumn();
+            const base =
+              this.composition.actorColumn || this.staticInputs
+                ? this.composition.column
+                : sqlOuterColumn();
             const sql = base + (this.composition.physicalType === "text" ? "::text" : "");
             return nativeTerm(
               literal(typeTag(slot.type)),
@@ -404,6 +441,17 @@ export class PostgresRenderer {
               this.composition.physicalType as PostgresFactSource["terms"][number]["physicalType"],
             );
           }
+        }
+        if (this.staticPolicyLiterals && slot.argumentPosition in this.staticPolicyLiterals) {
+          return policyLiteralTerm(this.staticPolicyLiterals[slot.argumentPosition], true);
+        }
+        const staticInput = this.staticInputs?.[`query:${slot.argumentPosition}`];
+        if (staticInput) {
+          return nativeTerm(
+            `${literal(typeTag(slot.type))}::text`,
+            staticInput.sql,
+            staticInput.physical,
+          );
         }
         const parameter = this.parameter(`query:${slot.id}`, {
           kind: "query-slot",
@@ -415,7 +463,7 @@ export class PostgresRenderer {
       }
       case "policy-literal": {
         const policyLiteral = this.policyLiteral(expression.literal);
-        return policyLiteralTerm(policyLiteral.value);
+        return policyLiteralTerm(policyLiteral.value, Boolean(this.staticInputs));
       }
       case "proof-route":
         return nativeTerm("'integer'::text", `${expression.index}::bigint`, "bigint");
@@ -556,6 +604,18 @@ export class PostgresRenderer {
   /** Unions configured and captured facts with the same positional transport. */
   private scan(id: string, columns: readonly Column[], op: Operator, membership: boolean): string {
     const { sources, context } = this.scanRows(id);
+    const definition = this.semantics.get(id);
+    if (this.staticInputs && definition && isRuntimePredicate(definition.predicate.name)) {
+      const runtimeName = definition.predicate.name.slice(RUNTIME_PREDICATE_PREFIX.length);
+      const staticInput = this.staticInputs[`runtime:${runtimeName}`];
+      const tag = context[0]?.tags[0];
+      if (staticInput && tag) {
+        const layout: Storage[] = [staticInput.physical];
+        this.layouts.set(op, layout);
+        const term = nativeTerm(`${literal(tag)}::text`, staticInput.sql, staticInput.physical);
+        return `SELECT ${projection([term], layout, this.defensiveCollation)} WHERE ${staticInput.sql} IS NOT NULL`;
+      }
+    }
     const layout = scanLayout(columns, sources, context, this.contextUuidTags);
     this.layouts.set(op, layout);
     if (!sources.length && !context.length)
@@ -959,6 +1019,12 @@ export class PostgresRenderer {
       };
       switch (op.kind) {
         case "scan": {
+          const definition = this.semantics.get(op.definition);
+          if (this.staticInputs && definition && isRuntimePredicate(definition.predicate.name)) {
+            const runtimeName = definition.predicate.name.slice(RUNTIME_PREDICATE_PREFIX.length);
+            const staticInput = this.staticInputs[`runtime:${runtimeName}`];
+            if (staticInput) return [staticInput.physical];
+          }
           const { sources, context } = this.scanRows(op.definition);
           return scanLayout(op.columns, sources, context, this.contextUuidTags);
         }
@@ -1016,7 +1082,12 @@ export class PostgresRenderer {
   private expressionStorage(expression: Exclude<Expression, { kind: "column" }>): Storage {
     if (expression.kind === "proof-route") return "bigint";
     if (expression.kind === "ground-type" || expression.kind === "term-type") return "text";
-    if (expression.kind === "query-slot") return postgresType(this.querySlot(expression.slot).type);
+    if (expression.kind === "query-slot") {
+      const slot = this.querySlot(expression.slot);
+      const staticInput = this.staticInputs?.[`query:${slot.argumentPosition}`];
+      if (staticInput) return staticInput.physical;
+      return postgresType(slot.type);
+    }
     return postgresTypeFromTerm(this.policyLiteral(expression.literal).value);
   }
 
@@ -1064,7 +1135,7 @@ function parameterTerm(
 }
 
 /** Inline compile-time policy literals directly into SQL without allocating a bind slot. */
-function policyLiteralTerm(value: GroundTerm): TermSql {
+function policyLiteralTerm(value: GroundTerm, escapeBackslash = false): TermSql {
   const tag = `${literal(groundTag(value))}::text`;
   const encoded = encodeTermValue(value);
   if (
@@ -1077,8 +1148,12 @@ function policyLiteralTerm(value: GroundTerm): TermSql {
   if (value.kind === "constant" && typeof value.value === "boolean") {
     return nativeTerm(tag, `${encoded}::boolean`, "boolean");
   }
+  const sqlText =
+    escapeBackslash && encoded.includes("\\")
+      ? `E'${encoded.replaceAll("\\", "\\\\").replaceAll("'", "''")}'`
+      : literal(encoded);
   return {
-    ...nativeTerm(tag, `${literal(encoded)}::text`, "text"),
+    ...nativeTerm(tag, `${sqlText}::text`, "text"),
     constantText: encoded,
   };
 }

@@ -8,6 +8,7 @@ export function finalizeExists(
   root: string,
   ctes: readonly string[],
   parameters: readonly ParameterReference<"text" | "uuid">[],
+  preserveParameters = false,
 ): { sql: string; parameters: readonly ParameterReference<"text" | "uuid">[] } {
   const tokens =
     /'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\/|\$\d+|[a-z_][a-z_0-9$]*/gi;
@@ -22,7 +23,7 @@ export function finalizeExists(
   for (const sql of pending) {
     for (const match of sql.matchAll(tokens)) {
       const token = match[0];
-      if (token.startsWith("$")) binds.add(Number(token.slice(1)));
+      if (!preserveParameters && token.startsWith("$")) binds.add(Number(token.slice(1)));
       const definition = definitions.get(token);
       if (definition && !used.has(definition)) {
         used.add(definition);
@@ -31,9 +32,15 @@ export function finalizeExists(
     }
   }
   const live = ctes.filter((cte) => used.has(cte));
+  const prefix = live.length ? "WITH RECURSIVE " + live.join(", ") + " " : "";
+  if (preserveParameters) {
+    return {
+      sql: "EXISTS (" + prefix + root + ")",
+      parameters,
+    };
+  }
   const indexes = [...binds].sort((a, b) => a - b);
   const positions = new Map(indexes.map((index, i) => [index, i + 1]));
-  const prefix = live.length ? "WITH RECURSIVE " + live.join(", ") + " " : "";
   return {
     sql:
       "EXISTS (" +
