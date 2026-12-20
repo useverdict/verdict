@@ -3,12 +3,13 @@ import { selectReachability, mapReachabilityChildren } from "./reachability.js";
 import { composeAcyclicProof } from "./acyclic-proof.js";
 import { compilerStage } from "../compiler-stages.js";
 import { relationGoals } from "../goal-ir/compile-program.js";
+import { comparisonMayRejectIdentity } from "../goal-ir/input-validation.js";
 import { walkBindingPaths } from "../goal-ir/binding-paths.js";
 import type { Goal } from "../goal-ir/types.js";
 import { stringifyValues } from "@useverdict/values";
 import { findProgramImplicationRoutes } from "../goal-ir/program-implications.js";
 import { flattenProgramImplications } from "./flatten-program-implications.js";
-import type { SemanticPlan, SemanticTerm } from "../goal-ir/types.js";
+import type { PredicateKey, SemanticPlan, SemanticTerm } from "../goal-ir/types.js";
 import { createTransitivityRecognizer } from "./transitivity.js";
 import { findCommonRelationProbes } from "./factor-common-relation-probes.js";
 import { proofRouteExpressions } from "./proof-route.js";
@@ -32,6 +33,8 @@ type OperatorInput = Operator extends infer O
 
 export type EnumerationMode = "typed-set" | "public-bag";
 
+const MAX_FOLD_ROWS = 8;
+
 /** Identifies the positional lowerer contract for consumers loading historical engine revisions. */
 export const RELATIONAL_LOWERING_INTERFACE = "strategy-third-v1";
 
@@ -40,9 +43,10 @@ export function lowerRelational(
   semantic: SemanticPlan,
   enumeration: EnumerationMode = "typed-set",
   authorizationReachability: AuthorizationReachabilityStrategy = "baseline",
+  closedPredicate?: (predicate: PredicateKey) => boolean,
 ): RelationalPlan {
   return lowerAnalyzedRelational(
-    createRelationalRewriteAnalysis(semantic),
+    createRelationalRewriteAnalysis(semantic, closedPredicate),
     enumeration,
     authorizationReachability,
   );
@@ -68,8 +72,10 @@ export function lowerAnalyzedRelational(
     enumeration === "public-bag"
   )
     return compilerStage("lowering.acyclic-proof", () => composeAcyclicProof(baseline));
-  const selected = selectReachability(baseline, (source) =>
-    constructBaseline(createRelationalRewriteAnalysis(source), "typed-set"),
+  const selected = selectReachability(
+    baseline,
+    (source) => constructBaseline(createRelationalRewriteAnalysis(source), "typed-set"),
+    authorizationReachability,
   );
   return compilerStage("lowering.acyclic-proof", () => composeAcyclicProof(selected));
 
@@ -93,6 +99,7 @@ export type RelationalFactoring = {
 
 type RelationalRewriteAnalysis = {
   readonly semantic: SemanticPlan;
+  readonly closedPredicate?: (predicate: PredicateKey) => boolean;
   readonly relationProbes: ReturnType<typeof findCommonRelationProbes>;
   readonly literalBodies: ReturnType<typeof findCommonLiteralBodies>;
   readonly implications: ReturnType<typeof findProgramImplicationRoutes>;
@@ -103,12 +110,16 @@ type RelationalRewriteAnalysis = {
  * @param semantic Exact semantic plan inspected by each recognizer.
  * @returns Lazily computed analyses with a lifetime scoped to the caller.
  */
-export function createRelationalRewriteAnalysis(semantic: SemanticPlan): RelationalRewriteAnalysis {
+export function createRelationalRewriteAnalysis(
+  semantic: SemanticPlan,
+  closedPredicate?: (predicate: PredicateKey) => boolean,
+): RelationalRewriteAnalysis {
   let relationProbes: ReturnType<typeof findCommonRelationProbes> | undefined;
   let literalBodies: ReturnType<typeof findCommonLiteralBodies> | undefined;
   let implications: ReturnType<typeof findProgramImplicationRoutes> | undefined;
   return {
     semantic,
+    closedPredicate,
     get relationProbes() {
       return compilerStage(
         "lowering.relation-probe-analysis",
@@ -225,6 +236,81 @@ function constructRelational(
     semantic.definitions.map((definition) => [definition.id, definition]),
   );
   const rootGoal = goals.get(semantic.root)!;
+  const finiteFacts = new Map<string, readonly (readonly SemanticTerm[])[]>();
+  const finiteLiteralKeys = new Map(
+    semantic.literals.map((literal) => [literal.id, stringifyValues(literal.value)]),
+  );
+  if (analysis.closedPredicate && semantic.result.kind !== "proof") {
+    for (const definition of semantic.definitions) {
+      if (
+        !analysis.closedPredicate(definition.predicate) ||
+        definition.region !== null ||
+        !definition.clauses.length ||
+        definition.predicate.name === "authorize"
+      )
+        continue;
+      const rows = new Map<string, readonly SemanticTerm[]>();
+      for (const clause of definition.clauses) {
+        if (
+          goals.get(clause.goal)?.kind !== "true" ||
+          clause.head.some((term) => term.kind !== "policy-literal")
+        ) {
+          rows.clear();
+          break;
+        }
+        rows.set(
+          stringifyValues(
+            clause.head.map((term) =>
+              term.kind === "policy-literal" ? finiteLiteralKeys.get(term.literal) : null,
+            ),
+          ),
+          clause.head,
+        );
+      }
+      if (rows.size) finiteFacts.set(definition.id, [...rows.values()]);
+    }
+  }
+  const matchFiniteRows = (
+    rows: readonly (readonly SemanticTerm[])[],
+    arguments_: readonly { value: Expression | null; target?: Column }[],
+  ) => {
+    const rowKey = (term: SemanticTerm) =>
+      term.kind === "policy-literal" ? finiteLiteralKeys.get(term.literal) : undefined;
+    const matched = rows.filter((row) => {
+      for (let i = 0; i < arguments_.length; i++) {
+        const arg = arguments_[i];
+        const key = rowKey(row[i]);
+        if (
+          arg.value?.kind === "policy-literal" &&
+          key !== finiteLiteralKeys.get(arg.value.literal)
+        )
+          return false;
+        if (arg.target) {
+          for (let j = 0; j < i; j++) {
+            if (arguments_[j].target?.id === arg.target.id && key !== rowKey(row[j])) return false;
+          }
+        }
+      }
+      return true;
+    });
+    if (matched.length <= 1)
+      return { matched, singleVaryingVar: null as string | null, filterOnly: true };
+    const varyingPositions: number[] = [];
+    for (let i = 0; i < arguments_.length; i++) {
+      const first = rowKey(matched[0][i]);
+      if (matched.some((row) => rowKey(row[i]) !== first)) varyingPositions.push(i);
+    }
+    if (!varyingPositions.length)
+      return { matched, singleVaryingVar: null as string | null, filterOnly: true };
+    const firstVar = arguments_[varyingPositions[0]].target?.id ?? null;
+    const singleVaryingVar =
+      firstVar !== null && varyingPositions.every((i) => arguments_[i].target?.id === firstVar)
+        ? firstVar
+        : null;
+    return { matched, singleVaryingVar, filterOnly: false };
+  };
+  // Estimate expansion across the entire conjunctive input, including earlier folds.
+  const foldedRows = new WeakMap<Operator, number>();
   const recursiveScopes = new Set(
     semantic.definitions
       .filter((definition) => definition.region)
@@ -271,7 +357,20 @@ function constructRelational(
       if ("right" in shape) retainUnit(shape.right);
       if (shape.kind === "union") shape.inputs.forEach(retainUnit);
     }
-    return { ...shape, id, origins: operatorOrigins } as Operator;
+    const operator = { ...shape, id, origins: operatorOrigins } as Operator;
+    if (finiteFacts.size) {
+      const count = (child: Operator) => foldedRows.get(child) ?? 1;
+      const rows =
+        operator.kind === "join"
+          ? count(operator.left) * count(operator.right)
+          : operator.kind === "union"
+            ? operator.inputs.reduce((sum, child) => sum + count(child), 0)
+            : "input" in operator
+              ? count(operator.input)
+              : 1;
+      foldedRows.set(operator, Math.min(rows, MAX_FOLD_ROWS + 1));
+    }
+    return operator;
   };
   const unit = (origin: string): Operator =>
     make(origin, { kind: "unit", columns: [], semantics: "bag" });
@@ -324,14 +423,30 @@ function constructRelational(
     definition: SemanticPlan["definitions"][number],
     input: Operator,
     terms: readonly Expression[],
-  ): Operator =>
-    definition.typeRestriction?.arguments.reduce(
+  ): Operator => {
+    const restrictions = definition.typeRestriction;
+    if (!restrictions) return input;
+    const typed = restrictions.arguments.reduce(
       (retained, type, position) =>
         type.kind === "any"
           ? retained
           : select(definition.id, retained, { kind: "type", value: terms[position], type }),
       input,
-    ) ?? input;
+    );
+    return (
+      restrictions.literals?.reduce(
+        (retained, literal, position) =>
+          literal === null
+            ? retained
+            : select(definition.id, retained, {
+                kind: "equal",
+                left: terms[position],
+                right: { kind: "policy-literal", literal },
+              }),
+        typed,
+      ) ?? typed
+    );
+  };
   /** Completes body-missing outputs from finite nonrecursive calls; demand origins are not proofs. */
   type GroundExpression = Exclude<SemanticTerm, { kind: "variable" }>;
   type Invocation = readonly (GroundExpression | null)[];
@@ -691,15 +806,55 @@ function constructRelational(
       id: `${id}:${serial}:arg:${index}`,
       type: { kind: "any" as const },
     }));
-    const ref = make(operatorOrigins, {
-      kind,
-      ...reference,
-      columns: cs,
-      semantics:
-        enumeration === "public-bag" && !definitionById.get(reference.definition)?.region
-          ? "bag"
-          : "set",
-    });
+    const rows =
+      kind === "reference" && !reference.literalDemands?.length
+        ? finiteFacts.get(reference.definition)
+        : undefined;
+    const finiteMatch = rows ? matchFiniteRows(rows, arguments_) : undefined;
+    const isLiteralSetFilter = Boolean(
+      finiteMatch &&
+      (finiteMatch.filterOnly ||
+        (finiteMatch.singleVaryingVar !== null &&
+          input.columns.some((c) => c.id === finiteMatch.singleVaryingVar))),
+    );
+    const fold =
+      finiteMatch &&
+      finiteMatch.matched.length <= MAX_FOLD_ROWS &&
+      (isLiteralSetFilter ||
+        finiteMatch.matched.length * (foldedRows.get(input) ?? 1) <= MAX_FOLD_ROWS);
+    const ref = fold
+      ? finiteMatch.matched.length === 0
+        ? make(operatorOrigins, { kind: "empty", columns: cs, semantics: "set" })
+        : finiteMatch.matched.length === 1
+          ? project(
+              operatorOrigins,
+              unit(id),
+              cs.map((column, position) => ({
+                column,
+                value: expr(finiteMatch.matched[0][position]),
+              })),
+            )
+          : make(operatorOrigins, {
+              kind: "union",
+              inputs: finiteMatch.matched.map((row) =>
+                project(
+                  operatorOrigins,
+                  unit(id),
+                  cs.map((column, position) => ({ column, value: expr(row[position]) })),
+                ),
+              ),
+              columns: cs,
+              semantics: "set",
+            })
+      : make(operatorOrigins, {
+          kind,
+          ...reference,
+          columns: cs,
+          semantics:
+            enumeration === "public-bag" && !definitionById.get(reference.definition)?.region
+              ? "bag"
+              : "set",
+        });
     let joined = absorbsUnit
       ? ref
       : make(operatorOrigins, {
@@ -715,6 +870,7 @@ function constructRelational(
         ? bind(operatorOrigins, joined, term.target, value)
         : select(operatorOrigins, joined, { kind: "equal", left: value, right: term.value! });
     });
+    if (fold && isLiteralSetFilter) foldedRows.set(joined, foldedRows.get(input) ?? 1);
     return {
       input: joined,
       scan: ref.id,
@@ -1062,7 +1218,48 @@ function constructRelational(
         });
   }
   /** Keeps sequential binding and explicit branch exports supplied by the semantic producer. */
+  function goalMentionsVariable(id: string, variable: string): boolean {
+    const g = goals.get(id)!;
+    switch (g.kind) {
+      case "true":
+      case "false":
+        return false;
+      case "and":
+        return g.goals.some((child) => goalMentionsVariable(child, variable));
+      case "or":
+        return g.branches.some(
+          (branch) =>
+            goalMentionsVariable(branch.goal, variable) ||
+            branch.exports.some(
+              (exp) =>
+                exp.target === variable ||
+                (exp.value.kind === "variable" && exp.value.variable === variable),
+            ),
+        );
+      case "not":
+        return g.requiredBindings.includes(variable) || goalMentionsVariable(g.goal, variable);
+      case "relation":
+        return g.arguments.some((term) => term.kind === "variable" && term.variable === variable);
+      case "equal":
+      case "compare":
+        return [g.left, g.right].some(
+          (term) => term.kind === "variable" && term.variable === variable,
+        );
+      case "type":
+        return g.term.kind === "variable" && g.term.variable === variable;
+    }
+  }
   function plainGoal(id: string, input: Operator): Operator {
+    const hoisted = hoistedGateGoals.get(id);
+    if (hoisted) {
+      if (hoisted.goal.kind === "not") return input;
+      let bound = input;
+      hoisted.call.arguments.forEach((term, index) => {
+        if (term.kind === "variable" && !bound.columns.some((c) => c.id === term.variable))
+          bound = bind(id, bound, column(term.variable), expr(hoisted.arguments[index]));
+      });
+      return bound;
+    }
     const g = goals.get(id)!;
     switch (g.kind) {
       case "true":
@@ -1071,31 +1268,85 @@ function constructRelational(
         return make(id, { kind: "empty", columns: input.columns, semantics: "bag" });
       case "and": {
         let current = input;
+        const deferred = new Map<number, string[]>();
         for (let index = 0; index < g.goals.length; index++) {
           if (current.kind === "empty") break;
           const next = goals.get(g.goals[index])!;
+          if (
+            next.kind === "relation" &&
+            !hoistedGateGoals.has(next.id) &&
+            finiteFacts.has(next.reference.definition)
+          ) {
+            const match = matchFiniteRows(
+              finiteFacts.get(next.reference.definition)!,
+              next.arguments.map((term) =>
+                term.kind === "variable"
+                  ? { value: null, target: column(term.variable) }
+                  : { value: expr(term) },
+              ),
+            );
+            const varying = match.singleVaryingVar;
+            if (
+              varying !== null &&
+              match.matched.length >= 2 &&
+              match.matched.length <= MAX_FOLD_ROWS &&
+              !current.columns.some((c) => c.id === varying) &&
+              next.arguments.every(
+                (term) =>
+                  term.kind !== "variable" ||
+                  term.variable === varying ||
+                  current.columns.some((c) => c.id === term.variable),
+              )
+            ) {
+              let binder = -1;
+              for (let j = index + 1; j < g.goals.length; j++) {
+                const candidate = goals.get(g.goals[j])!;
+                if (
+                  candidate.kind === "relation" &&
+                  !hoistedGateGoals.has(candidate.id) &&
+                  candidate.arguments.some(
+                    (term) => term.kind === "variable" && term.variable === varying,
+                  )
+                ) {
+                  binder = j;
+                  break;
+                }
+                if (goalMentionsVariable(candidate.id, varying)) break;
+              }
+              if (binder >= 0) {
+                const list = deferred.get(binder) ?? [];
+                list.push(next.id);
+                deferred.set(binder, list);
+                continue;
+              }
+            }
+          }
           if (next.kind !== "or") {
             current = goal(next.id, current);
-            continue;
-          }
-          const conditionalTypes: TypeGoal[] = [];
-          while (index + 1 < g.goals.length) {
-            const check = goals.get(g.goals[index + 1])!;
-            if (check.kind !== "type" || check.term.kind !== "variable") break;
-            const variable = check.term.variable;
-            if (
-              !next.branches.some((branch) =>
-                branch.exports.some((output) => output.target === variable),
-              ) ||
-              next.branches.every((branch) =>
-                branch.exports.some((output) => output.target === variable),
+          } else {
+            const conditionalTypes: TypeGoal[] = [];
+            while (index + 1 < g.goals.length) {
+              const check = goals.get(g.goals[index + 1])!;
+              if (check.kind !== "type" || check.term.kind !== "variable") break;
+              const variable = check.term.variable;
+              if (
+                !next.branches.some((branch) =>
+                  branch.exports.some((output) => output.target === variable),
+                ) ||
+                next.branches.every((branch) =>
+                  branch.exports.some((output) => output.target === variable),
+                )
               )
-            )
-              break;
-            conditionalTypes.push(check);
-            index++;
+                break;
+              conditionalTypes.push(check);
+              index++;
+            }
+            current = lowerOr(next, current, conditionalTypes);
           }
-          current = lowerOr(next, current, conditionalTypes);
+          for (const deferredId of deferred.get(index) ?? []) {
+            if (current.kind === "empty") break;
+            current = goal(deferredId, current);
+          }
         }
         return current;
       }
@@ -1125,13 +1376,23 @@ function constructRelational(
       }
       case "type":
         return select(id, input, { kind: "type", value: expr(g.term), type: g.type });
-      case "compare":
-        return select(id, input, {
+      case "compare": {
+        // A scalar qualifier restricts the operand domain before ordering validation.
+        let operands = input;
+        if (g.operator !== "eq" && g.operator !== "neq")
+          for (const term of [g.left, g.right]) {
+            if (term.kind !== "variable") continue;
+            const type = variables.get(term.variable)?.type;
+            if (type?.kind === "constant")
+              operands = select(id, operands, { kind: "type", value: expr(term), type });
+          }
+        return select(id, operands, {
           kind: "compare",
           left: expr(g.left),
           right: expr(g.right),
           operator: g.operator,
         });
+      }
       case "not": {
         const captured = project(
           id,
@@ -1154,11 +1415,145 @@ function constructRelational(
         return lowerOr(g, input, []);
     }
   }
+  const hoistedGateGoals = new Map<string, ActorGate>();
+  type ActorGate = {
+    goal: Goal;
+    call: Extract<Goal, { kind: "relation" }>;
+    arguments: GroundExpression[];
+    key: string;
+  };
+  /** Match a common extensional actor/action gate across every derived authorization route. */
+  function commonActorGates(definition: SemanticPlan["definitions"][number]): ActorGate[][] {
+    if (
+      semantic.result.kind === "proof" ||
+      semantic.demandProgram ||
+      analysis.implications.size ||
+      !analysis.closedPredicate?.(definition.predicate) ||
+      definition.region !== null ||
+      recursiveCallees.has(definition.id) ||
+      inputDependent.has(definition.id) ||
+      definition.predicate.arity !== 3 ||
+      !["allow", "deny"].includes(definition.predicate.name) ||
+      semantic.goals.some(
+        (goal) => goal.kind === "compare" && comparisonMayRejectIdentity(semantic, goal),
+      )
+    )
+      return [];
+    const variants = invocationVariants.get(definition.id);
+    if (!variants?.length || !definition.clauses.length) return [];
+    const flatten = (id: string): Goal[] => {
+      const goal = goals.get(id)!;
+      return goal.kind === "and" ? goal.goals.flatMap(flatten) : [goal];
+    };
+    const perClause = definition.clauses.map((clause) => {
+      const parts = flatten(clause.goal);
+      const resource = clause.head[2];
+      return parts.flatMap((goal): ActorGate[] => {
+        const call = goal.kind === "not" ? goals.get(goal.goal) : goal;
+        if (
+          call?.kind !== "relation" ||
+          definitionById.get(call.reference.definition)?.clauses.length !== 0
+        )
+          return [];
+        const args: GroundExpression[] = [];
+        for (const term of call.arguments) {
+          if (term.kind !== "variable") {
+            args.push(term);
+            continue;
+          }
+          const position = clause.head.findIndex(
+            (head) => head.kind === "variable" && head.variable === term.variable,
+          );
+          if (
+            position < 0 ||
+            position >= 2 ||
+            (resource.kind === "variable" && resource.variable === term.variable)
+          )
+            return [];
+          const value: GroundExpression | null = variants[0][position];
+          if (
+            !value ||
+            !variants.every(
+              (variant) => stringifyValues(variant[position]) === stringifyValues(value),
+            )
+          )
+            return [];
+          if (
+            goal.kind !== "not" &&
+            !parts.some(
+              (part) =>
+                part.kind === "relation" &&
+                part.id !== goal.id &&
+                part.arguments.some(
+                  (arg) => arg.kind === "variable" && arg.variable === term.variable,
+                ) &&
+                part.arguments.some((arg) => stringifyValues(arg) === stringifyValues(resource)),
+            )
+          )
+            return [];
+          args.push(value);
+        }
+        return [
+          {
+            goal,
+            call,
+            arguments: args,
+            key: stringifyValues([goal.kind, call.reference.definition, args]),
+          },
+        ];
+      });
+    });
+    const common: ActorGate[][] = [];
+    for (const gate of perClause[0]) {
+      if (common.some((matches) => matches[0].key === gate.key)) continue;
+      const matches = perClause.map((gates) =>
+        gates.find((candidate) => candidate.key === gate.key),
+      );
+      if (matches.every((match) => match !== undefined)) common.push(matches);
+    }
+    return common;
+  }
+  /** Combine every common gate into a zero-column relation with at most one row. */
+  function applyActorGates(input: Operator, gates: readonly ActorGate[][]): Operator {
+    for (const matches of gates) {
+      const { goal, call, arguments: args } = matches[0];
+      const gate = relationCall(
+        call.id,
+        unit(goal.id),
+        { ...call.reference, demand: null },
+        args.map((value) => ({ value })),
+        "reference",
+        matches.map((match) => match.goal.id),
+      ).input;
+      const filter =
+        goal.kind === "not"
+          ? make(goal.id, {
+              kind: "anti",
+              input: unit(goal.id),
+              inner: gate,
+              correlation: [],
+              columns: [],
+              semantics: "set",
+            })
+          : make(goal.id, { kind: "exists", input: gate, columns: [], semantics: "set" });
+      input = make(goal.id, {
+        kind: "join",
+        left: filter,
+        right: input,
+        columns: input.columns,
+        semantics: input.semantics,
+      });
+    }
+    return input;
+  }
   const literalGroups = factoring?.literalBodies ?? constructionLiteralBodies(analysis);
   const definitions = compilerStage("lowering.definition-construction", () =>
     semantic.definitions.map((definition) => {
       const columns = definition.formals.map(column);
       const groups = literalGroups.get(definition.id) ?? [];
+      const actorGates = groups.length ? [] : commonActorGates(definition);
+      for (const matches of actorGates)
+        for (const match of matches) hoistedGateGoals.set(match.goal.id, match);
       const groupedClauses = new Set(
         groups.flatMap((group) => group.map((body) => body.clause.id)),
       );
@@ -1315,7 +1710,7 @@ function constructRelational(
       return {
         id: definition.id,
         columns,
-        input: restrictInvocation(definition.id, input),
+        input: applyActorGates(restrictInvocation(definition.id, input), actorGates),
         clauses: groups.length ? [] : clauses,
         region: definition.region,
         tupleKey: columns.map((c) => c.id),

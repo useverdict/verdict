@@ -57,7 +57,7 @@ const ownedPolicies = new WeakSet<ProgramPlan>();
  * Finalized plans are shared by caches and must not be mutated; transformations
  * construct replacements while preserving the input plan.
  */
-export const SEMANTIC_PRODUCER_VERSION = "semantic-ir-v23-or-literal-selection";
+export const SEMANTIC_PRODUCER_VERSION = "semantic-ir-v24-literal-demand-views";
 
 export const compileProgram: CompileProgram = (input) =>
   compilerStage("policy.capture", () => captureProgram(input));
@@ -196,6 +196,9 @@ const captureProgram: CompileProgram = ({ rules, programId }) => {
     definitions: [...state.definitions.values()],
     regions,
     provenance: state.provenance,
+    ...(rules.some((r) => r.provenance !== undefined)
+      ? { ruleProvenance: rules.map((r) => r.provenance) }
+      : {}),
     presentation: {
       version: "source-presentation-v1",
       nodes: [...state.sourceNodes.values()],

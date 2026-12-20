@@ -67,10 +67,11 @@ export function renderWhere(
   expr: WhereExpr,
   dialect: "postgres" | "sqlite",
   alias: string,
+  defensiveCollation = false,
 ): string {
   if (expr.kind !== "cmp") {
     const op = expr.kind === "and" ? "AND" : "OR";
-    return `(${renderWhere(expr.left, dialect, alias)} ${op} ${renderWhere(expr.right, dialect, alias)})`;
+    return `(${renderWhere(expr.left, dialect, alias, defensiveCollation)} ${op} ${renderWhere(expr.right, dialect, alias, defensiveCollation)})`;
   }
   const column = (alias ? alias + "." : "") + '"' + expr.column.replaceAll('"', '""') + '"';
   if (expr.null) return column + (expr.op === "==" ? " IS NULL" : " IS NOT NULL");
@@ -79,7 +80,7 @@ export function renderWhere(
   let left = column,
     right: string;
   if (typeof value === "string") {
-    const collation = pg ? ' COLLATE "C"' : " COLLATE BINARY";
+    const collation = pg ? (defensiveCollation ? ' COLLATE "C"' : "") : " COLLATE BINARY";
     left += collation;
     const escaped = value.replaceAll("'", "''");
     const literal =

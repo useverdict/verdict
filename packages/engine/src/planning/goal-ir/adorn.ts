@@ -1,5 +1,6 @@
 import { stringifyValues } from "@useverdict/values";
 import { detectSCCs } from "../../evaluation/dependency-graph.js";
+import { comparisonMayRejectIdentity } from "./input-validation.js";
 import { relationGoals } from "./compile-program.js";
 import { walkBindingPaths, type BindingPath } from "./binding-paths.js";
 import type {
@@ -121,7 +122,10 @@ export function adornGroundedPositiveCheck(plan: SemanticPlan): SemanticPlan {
     plan.regions.length === 0 ||
     plan.definitions.some((definition) => definition.edb === "unresolved") ||
     plan.goals.some(
-      (goal) => goal.kind === "not" || goal.kind === "compare" || goal.kind === "equal",
+      (goal) =>
+        goal.kind === "not" ||
+        goal.kind === "equal" ||
+        (goal.kind === "compare" && comparisonMayRejectIdentity(plan, goal)),
     )
   )
     return plan;

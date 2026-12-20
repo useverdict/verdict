@@ -1688,7 +1688,7 @@ export function renderSqlitePhysical(
   const directWalk =
     !composition &&
     !witnesses.length &&
-    Boolean(plan.reachabilitySource) &&
+    plan.reachabilitySource?.strategy === "resource-first-v1" &&
     !closureSelections.length &&
     tablesByPredicate &&
     !contextByPredicate &&

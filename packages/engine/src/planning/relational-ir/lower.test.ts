@@ -1688,7 +1688,7 @@ it("factors sibling Boolean relation probes with one differing literal", () => {
     kind: "ok",
     identity: {
       producerVersion: specialized.plan.producerVersion,
-      renderer: "relational-sqlite-v31-acyclic-checks",
+      renderer: "relational-sqlite-v32-finite-fact-folding",
       rewrites: [
         "factor-common-relation-probe-v3",
         "factor-common-literal-body-v6",
@@ -1709,7 +1709,7 @@ it("factors sibling Boolean relation probes with one differing literal", () => {
     kind: "ok",
     identity: {
       producerVersion: specialized.plan.producerVersion,
-      renderer: "relational-sqlite-v31-acyclic-checks-public-bag-v1",
+      renderer: "relational-sqlite-v32-finite-fact-folding-public-bag-v1",
       rewrites: [
         "factor-common-relation-probe-v3",
         "factor-common-literal-body-v6",
@@ -2800,4 +2800,365 @@ it("retains intermediate literal-body clauses needed by implication routes", () 
   } finally {
     db.close();
   }
+});
+
+it("folds finite policy facts only for a closed predicate, preserving tuple correlations", () => {
+  const policy = compileProgram({
+    programId: "finite-facts",
+    rules: compileRules(`
+      pair("a", 1);
+      pair("b", 2);
+      allowed(x, y) if pair(x, y) and candidate(x, y);
+    `),
+  });
+  const selected = specialize(
+    policy,
+    { query: p("allowed", v("x"), v("y")), result: "bindings" },
+    capabilities,
+  );
+  if (selected.kind !== "ok") throw Error(selected.reason);
+  const isPair = (predicate: { name: string; arity: number }) =>
+    predicate.name === "pair" && predicate.arity === 2;
+  const folded = lowerRelational(selected.plan, "typed-set", "baseline", isPair);
+  const open = lowerRelational(selected.plan);
+  const calledPair = (plan: ReturnType<typeof lowerRelational>) => {
+    const pair = plan.semantic.definitions.find((definition) => isPair(definition.predicate))!;
+    const allowed = plan.semantic.definitions.find(
+      (definition) => definition.predicate.name === "allowed",
+    )!;
+    return collectOperators(
+      plan.definitions.find((definition) => definition.id === allowed.id)!.input,
+    ).some((op) => op.kind === "reference" && op.definition === pair.id);
+  };
+  expect(calledPair(open)).toBe(true);
+  expect(calledPair(folded)).toBe(false);
+  expect(verifyRelational(folded)).toEqual([]);
+  const db = new DatabaseSync(":memory:");
+  try {
+    const runtime = createExperimentalRuntime({
+      backend,
+      compileProgram,
+      specialize,
+      deriveSemanticCacheIdentity,
+      lower,
+      deriveSqlCacheIdentity,
+      cacheMode: "both",
+      adapter: { query: (sql, ...params) => db.prepare(sql).all(...(params as never[])) },
+    });
+    const evaluate = (contextFacts: Fact[]) =>
+      runtime.evaluate({
+        policy,
+        query: p("allowed", v("x"), v("y")),
+        result: "bindings",
+        capabilities: {
+          ...capabilities,
+          key: JSON.stringify(contextFacts.map((fact) => [fact.name, fact.terms.length])),
+          contextFacts,
+        },
+        limits: { maxRows: 10, timeoutMs: 1000 },
+      });
+    const candidate = f("candidate", c("a"), c(2));
+    expect(evaluate([candidate])).toMatchObject({
+      kind: "success",
+      answer: { kind: "bindings", bindings: [] },
+    });
+    expect(evaluate([candidate, f("pair", c("a"), c(2))])).toMatchObject({
+      kind: "success",
+      answer: { kind: "bindings", bindings: [{ x: c("a"), y: c(2) }] },
+    });
+  } finally {
+    db.close();
+  }
+});
+
+it("folds finite policy facts on type-specialized closed predicates", () => {
+  const policy = compileProgram({
+    programId: "typed-finite-facts",
+    rules: compileRules(`
+      role_grants("admin", "read");
+      role_grants("editor", "read");
+      role_grants("admin", "write");
+      allow(u: User, "read", d: Document) if role_grants(r, "read") and membership(u, r, d);
+      allow(u: Service, "read", d: Document) if service_access(u, d);
+    `),
+  });
+  const selected = specialize(
+    policy,
+    {
+      query: p("allow", identity("User", "u1"), c("read"), identity("Document", "d1")),
+      result: "check",
+    },
+    capabilities,
+  );
+  if (selected.kind !== "ok") throw Error(selected.reason);
+  const isRoleGrants = (predicate: { name: string; arity: number }) =>
+    predicate.name === "role_grants" && predicate.arity === 2;
+  const roleGrants = selected.plan.definitions.find((definition) =>
+    isRoleGrants(definition.predicate),
+  )!;
+  expect(roleGrants.typeRestriction).toBeDefined();
+  const folded = lowerRelational(selected.plan, "typed-set", "baseline", isRoleGrants);
+  const allow = folded.semantic.definitions.find(
+    (definition) => definition.predicate.name === "allow",
+  )!;
+  expect(
+    collectOperators(
+      folded.definitions.find((definition) => definition.id === allow.id)!.input,
+    ).some((op) => op.kind === "reference" && op.definition === roleGrants.id),
+  ).toBe(false);
+  expect(verifyRelational(folded)).toEqual([]);
+});
+
+it("applies scalar qualifiers before ordering in a demand-specialized recursive rule", () => {
+  const policy = compileProgram({
+    programId: "scalar-ordering",
+    rules: compileRules(`
+      path(x, y) if edge(x, y);
+      path(x, z) if edge(x, y) and threshold(value: int) and value > 1 and path(y, z);
+    `),
+  });
+  const db = new DatabaseSync(":memory:");
+  try {
+    const runtime = createExperimentalRuntime({
+      backend,
+      compileProgram,
+      specialize,
+      deriveSemanticCacheIdentity,
+      lower,
+      deriveSqlCacheIdentity,
+      cacheMode: "both",
+      adapter: { query: (sql, ...params) => db.prepare(sql).all(...(params as never[])) },
+    });
+    for (const [threshold, expected] of [
+      [identity("User", "other"), false],
+      [c(2), true],
+    ] as const) {
+      const actual = runtime.evaluate({
+        policy,
+        query: p("path", c("a"), c("z")),
+        result: "check",
+        capabilities: {
+          ...capabilities,
+          key: "scalar-ordering",
+          contextFacts: [
+            f("edge", c("a"), c("b")),
+            f("edge", c("b"), c("z")),
+            f("threshold", threshold),
+          ],
+        },
+        limits: { maxRows: 10, timeoutMs: 1000 },
+      });
+      expect(actual).toMatchObject({
+        kind: "success",
+        answer: { kind: "boolean", value: expected },
+      });
+    }
+  } finally {
+    db.close();
+  }
+});
+
+it("hoists common actor-only gates across allow routes without suppressing stored alternatives", () => {
+  const policy = compileProgram({
+    programId: "actor-gates",
+    rules: compileRules(`
+    allow(actor, "read", doc) if reader(actor, doc) and enabled(actor) and not blocked(actor);
+    allow(actor, "read", doc) if writer(actor, doc) and enabled(actor) and not blocked(actor);
+  `),
+  });
+  const query = p("allow", c("alice"), c("read"), c("doc"));
+  const selected = specialize(policy, { query, result: "check" }, capabilities);
+  if (selected.kind !== "ok") throw Error(selected.reason);
+  const closed = lowerRelational(
+    selected.plan,
+    "typed-set",
+    "baseline",
+    (predicate) => predicate.name === "allow",
+  );
+  const open = lowerRelational(selected.plan);
+  const count = (plan: ReturnType<typeof lowerRelational>, name: string) => {
+    const target = plan.semantic.definitions.find(
+      (definition) => definition.predicate.name === name,
+    )!;
+    const allow = plan.semantic.definitions.find(
+      (definition) => definition.predicate.name === "allow",
+    )!;
+    return collectOperators(
+      plan.definitions.find((definition) => definition.id === allow.id)!.input,
+    ).filter((op) => op.kind === "reference" && op.definition === target.id).length;
+  };
+  for (const gate of ["enabled", "blocked"]) {
+    expect(count(open, gate)).toBe(2);
+    expect(count(closed, gate)).toBe(1);
+  }
+  expect(verifyRelational(closed)).toEqual([]);
+  const db = new DatabaseSync(":memory:");
+  try {
+    const runtime = createExperimentalRuntime({
+      backend,
+      compileProgram,
+      specialize,
+      deriveSemanticCacheIdentity,
+      lower,
+      deriveSqlCacheIdentity,
+      cacheMode: "both",
+      adapter: { query: (sql, ...params) => db.prepare(sql).all(...(params as never[])) },
+    });
+    const reader = f("reader", c("alice"), c("doc"));
+    const enabled = f("enabled", c("alice"));
+    const blocked = f("blocked", c("alice"));
+    const asserted = f("allow", c("alice"), c("read"), c("doc"));
+    for (const [contextFacts, expected] of [
+      [[reader], false],
+      [[reader, enabled], true],
+      [[reader, enabled, blocked], false],
+      [[reader, enabled, blocked, asserted], true],
+    ] as const) {
+      const actual = runtime.evaluate({
+        policy,
+        query,
+        result: "check",
+        capabilities: {
+          ...capabilities,
+          key: JSON.stringify(contextFacts.map((fact) => [fact.name, fact.terms.length])),
+          contextFacts,
+        },
+        limits: { maxRows: 10, timeoutMs: 1000 },
+      });
+      expect(actual).toMatchObject({
+        kind: "success",
+        answer: { kind: "boolean", value: expected },
+      });
+    }
+  } finally {
+    db.close();
+  }
+});
+
+it("preserves actor variable binding when a hoisted positive gate precedes another consumer", () => {
+  const policy = compileProgram({
+    programId: "hoisted-gate-leading",
+    rules: compileRules(`
+      allow(actor, "read", doc) if enabled(actor) and actor != "guest" and reader(actor, doc);
+      allow(actor, "read", doc) if enabled(actor) and actor != "guest" and writer(actor, doc);
+    `),
+  });
+  const query = p("allow", c("alice"), c("read"), c("doc"));
+  const selected = specialize(policy, { query, result: "check" }, capabilities);
+  if (selected.kind !== "ok") throw Error(selected.reason);
+  const closed = lowerRelational(
+    selected.plan,
+    "typed-set",
+    "baseline",
+    (predicate) => predicate.name === "allow",
+  );
+  expect(verifyRelational(closed)).toEqual([]);
+  const db = new DatabaseSync(":memory:");
+  try {
+    const runtime = createExperimentalRuntime({
+      backend,
+      compileProgram,
+      specialize,
+      deriveSemanticCacheIdentity,
+      lower,
+      deriveSqlCacheIdentity,
+      cacheMode: "both",
+      adapter: { query: (sql, ...params) => db.prepare(sql).all(...(params as never[])) },
+    });
+    const evaluate = (actor: string, contextFacts: Fact[]) =>
+      runtime.evaluate({
+        policy,
+        query: p("allow", c(actor), c("read"), c("doc")),
+        result: "check",
+        capabilities: {
+          ...capabilities,
+          key: JSON.stringify(contextFacts.map((fact) => [fact.name, fact.terms.length])),
+          contextFacts,
+        },
+        limits: { maxRows: 10, timeoutMs: 1000 },
+      });
+    expect(
+      evaluate("alice", [f("enabled", c("alice")), f("reader", c("alice"), c("doc"))]),
+    ).toMatchObject({ kind: "success", answer: { kind: "boolean", value: true } });
+    expect(
+      evaluate("guest", [f("enabled", c("guest")), f("reader", c("guest"), c("doc"))]),
+    ).toMatchObject({ kind: "success", answer: { kind: "boolean", value: false } });
+  } finally {
+    db.close();
+  }
+});
+
+it("folds multiple single-variable literal-set facts without multiplying row budget", () => {
+  const policy = compileProgram({
+    programId: "literal-set-folding",
+    rules: compileRules(`
+      allowed_role("r1");
+      allowed_role("r2");
+      allowed_role("r3");
+      allowed_role("r4");
+      allowed_status("s1");
+      allowed_status("s2");
+      allowed_status("s3");
+      allowed_status("s4");
+      allow(u, d) if allowed_role(r) and allowed_status(s) and membership(u, r, s, d);
+    `),
+  });
+  const query = p("allow", c("alice"), c("doc"));
+  const selected = specialize(policy, { query, result: "check" }, capabilities);
+  if (selected.kind !== "ok") throw Error(selected.reason);
+  const closed = lowerRelational(
+    selected.plan,
+    "typed-set",
+    "baseline",
+    (predicate) => predicate.name === "allowed_role" || predicate.name === "allowed_status",
+  );
+  const allow = closed.semantic.definitions.find(
+    (definition) => definition.predicate.name === "allow",
+  )!;
+  const refs = collectOperators(
+    closed.definitions.find((definition) => definition.id === allow.id)!.input,
+  )
+    .filter((op) => op.kind === "reference")
+    .map((op) => closed.semantic.definitions.find((d) => d.id === op.definition)?.predicate.name);
+  expect(refs).not.toContain("allowed_role");
+  expect(refs).not.toContain("allowed_status");
+  expect(verifyRelational(closed)).toEqual([]);
+});
+
+it("folds non-recursive finite facts even when an unrelated recursive region exists", () => {
+  const policy = compileProgram({
+    programId: "finite-facts-with-recursion",
+    rules: compileRules(`
+      role_grants("admin", "read");
+      role_grants("editor", "read");
+      ancestor(x, y) if parent(x, y);
+      ancestor(x, z) if parent(x, y) and ancestor(y, z);
+      allow(u, "read", d) if role_grants(r, "read") and membership(u, r, d);
+      allow(u, "read", d) if ancestor(d, f) and membership(u, "admin", f);
+    `),
+  });
+  const query = p("allow", c("alice"), c("read"), c("doc"));
+  const selected = specialize(policy, { query, result: "check" }, capabilities);
+  if (selected.kind !== "ok") throw Error(selected.reason);
+  expect(selected.plan.regions.length).toBeGreaterThan(0);
+  const closed = lowerRelational(
+    selected.plan,
+    "typed-set",
+    "baseline",
+    (predicate) => predicate.name === "role_grants",
+  );
+  const allow = closed.semantic.definitions.find(
+    (definition) => definition.predicate.name === "allow",
+  )!;
+  const roleGrantsIds = new Set(
+    closed.semantic.definitions
+      .filter((definition) => definition.predicate.name === "role_grants")
+      .map((definition) => definition.id),
+  );
+  expect(
+    collectOperators(
+      closed.definitions.find((definition) => definition.id === allow.id)!.input,
+    ).some((op) => op.kind === "reference" && roleGrantsIds.has(op.definition)),
+  ).toBe(false);
+  expect(verifyRelational(closed)).toEqual([]);
 });

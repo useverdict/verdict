@@ -7,8 +7,8 @@ import type { ParameterReference } from "@useverdict/engine/internal";
 export function finalizeExists(
   root: string,
   ctes: readonly string[],
-  parameters: readonly ParameterReference<"text">[],
-): { sql: string; parameters: readonly ParameterReference<"text">[] } {
+  parameters: readonly ParameterReference<"text" | "uuid">[],
+): { sql: string; parameters: readonly ParameterReference<"text" | "uuid">[] } {
   const tokens =
     /'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\/|\$\d+|[a-z_][a-z_0-9$]*/gi;
   const definitions = new Map<string, string>();

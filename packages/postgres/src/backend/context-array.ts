@@ -7,7 +7,7 @@ import type { ContextFact, FactDefinition } from "./fact-sources.js";
 import { encodeTermValue } from "./sql.js";
 import { arrayLiteral } from "../adapters/bun-values.js";
 
-export type ContextArray = Extract<ParameterReference<"text">, { kind: "context-array" }>;
+export type ContextArray = Extract<ParameterReference<"text" | "uuid">, { kind: "context-array" }>;
 
 /** Derives a transport column layout from declarations and the specialized scan. */
 export function declaredContextTags(
@@ -94,6 +94,12 @@ export function encodeContextArray(reference: ContextArray, capabilities: Postgr
 }
 
 /** Selects the scalar PostgreSQL type used by a homogeneous context column. */
-export function arrayPhysicalType(tag: string | null) {
-  return tag === "integer" ? "bigint" : tag === "boolean" ? "boolean" : "text";
+export function arrayPhysicalType(
+  tag: string | null,
+  contextUuidTags?: ReadonlySet<string>,
+): "bigint" | "boolean" | "uuid" | "text" {
+  if (tag === "integer") return "bigint";
+  if (tag === "boolean") return "boolean";
+  if (tag !== null && contextUuidTags?.has(tag)) return "uuid";
+  return "text";
 }

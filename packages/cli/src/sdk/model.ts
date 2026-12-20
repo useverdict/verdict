@@ -223,11 +223,11 @@ export function modelSdk(config: SDKConfig["go"], source: string): Model {
         const position = Number(origin.querySlot.split(":").at(-1));
         const binding = positions[position];
         origins.push(binding ? `query:${position}` : `constant:${encoded}`);
-        return binding ?? goString(encoded);
+        return binding ?? (encoded === null ? "nil" : goString(encoded));
       }
       if (origin.kind === "policy-literal") {
         origins.push(`constant:${encoded}`);
-        return goString(encoded);
+        return encoded === null ? "nil" : goString(encoded);
       }
       if (origin.kind === "context-array") {
         origins.push(JSON.stringify(origin));

@@ -2,7 +2,7 @@ import type { EncodedComponent, StoreCapabilities, TermColumns } from "../experi
 import type { Column, Operator } from "./types.js";
 import { RelationalFailure, type RenderedCteGraph } from "./sqlite.js";
 
-export const REACHABILITY_RENDERER_VERSION = "typed-resource-walk-v4/positive-input-routes-v1";
+export const REACHABILITY_RENDERER_VERSION = "typed-directional-walk-v5/positive-input-routes-v1";
 
 type Check = Extract<Operator, { kind: "reachability-check" }>;
 
@@ -43,7 +43,9 @@ export function renderReachability(
       "compound-recursion",
       "The store does not support multiple recursive SELECT terms.",
     );
-  if (op.edges.length + 1 > capabilities.limits.maxCompoundTerms)
+  const actorFirst = op.strategy === "actor-first-v1";
+  const seedCount = actorFirst ? Math.max(1, op.terminals.length) : 1;
+  if (op.edges.length + seedCount > capabilities.limits.maxCompoundTerms)
     throw new RelationalFailure(
       "unsupported",
       "compound-limit",
@@ -87,19 +89,31 @@ export function renderReachability(
   const walkNode = qualify("walk", physical(keys.length));
   const joinKeys = (relation: Operator, alias: string, target: string) =>
     keys.map((key, index) => equal(term(relation, key, alias), qualify(target, physical(index))));
-  const seed = `SELECT ${projection([
+  const invocationSeed = `SELECT ${projection([
     ...keys.map((key) => term(op.invocation.input, key, "invocation")),
     term(op.invocation.input, op.invocation.start, "invocation"),
   ])} FROM ${quote(invocation)} AS "invocation"`;
+  const seed =
+    actorFirst && op.terminals.length
+      ? op.terminals
+          .map(
+            (terminal, index) =>
+              `SELECT ${projection([
+                ...keys.map((key) => term(terminal.input, key, "terminal")),
+                term(terminal.input, terminal.node, "terminal"),
+              ])} FROM ${quote(terminals[index])} AS "terminal"`,
+          )
+          .join(" UNION ")
+      : invocationSeed + (actorFirst ? " WHERE 0" : "");
   // CROSS JOIN keeps directional edge probes on the right of the current walk row.
   // Eligibility and context remain in the complete input relation, including derived alternatives.
   const steps = op.edges.map(
     (edge, index) =>
       `SELECT ${projection([
         ...keys.map((_, position) => qualify("walk", physical(position))),
-        term(edge.input, edge.to, "edge"),
+        term(edge.input, actorFirst ? edge.from : edge.to, "edge"),
       ])} FROM ${quote(walk)} AS "walk" CROSS JOIN ${quote(edges[index])} AS "edge" ON ${[
-        equal(walkNode, term(edge.input, edge.from, "edge")),
+        equal(walkNode, term(edge.input, actorFirst ? edge.to : edge.from, "edge")),
         ...joinKeys(edge.input, "edge", "walk"),
       ]
         .map((condition) => `(${condition})`)
@@ -108,24 +122,33 @@ export function renderReachability(
   record(
     "_walk",
     "reachability-walk",
-    [invocation, ...edges, walk],
+    [invocation, ...edges, ...(actorFirst ? terminals : []), walk],
     [seed, ...steps].join(" UNION "),
   );
-  const matches = op.terminals.map(
-    (terminal, index) =>
-      `EXISTS (SELECT 1 FROM ${quote(walk)} AS "walk" JOIN ${quote(terminals[index])} AS "terminal" ON ${[
-        equal(walkNode, term(terminal.input, terminal.node, "terminal")),
-        ...joinKeys(terminal.input, "terminal", "walk"),
+  const matches = actorFirst
+    ? [
+        `EXISTS (SELECT 1 FROM ${quote(walk)} AS "walk" WHERE ${[
+          equal(walkNode, term(op.invocation.input, op.invocation.start, "invocation")),
+          ...joinKeys(op.invocation.input, "invocation", "walk"),
+        ]
+          .map((condition) => `(${condition})`)
+          .join(" AND ")})`,
       ]
-        .map((condition) => `(${condition})`)
-        .join(" AND ")}${
-        keyed
-          ? ` WHERE ${joinKeys(op.invocation.input, "invocation", "walk")
-              .map((condition) => `(${condition})`)
-              .join(" AND ")}`
-          : ""
-      })`,
-  );
+    : op.terminals.map(
+        (terminal, index) =>
+          `EXISTS (SELECT 1 FROM ${quote(walk)} AS "walk" JOIN ${quote(terminals[index])} AS "terminal" ON ${[
+            equal(walkNode, term(terminal.input, terminal.node, "terminal")),
+            ...joinKeys(terminal.input, "terminal", "walk"),
+          ]
+            .map((condition) => `(${condition})`)
+            .join(" AND ")}${
+            keyed
+              ? ` WHERE ${joinKeys(op.invocation.input, "invocation", "walk")
+                  .map((condition) => `(${condition})`)
+                  .join(" AND ")}`
+              : ""
+          })`,
+      );
   record(
     "",
     "reachability-result",

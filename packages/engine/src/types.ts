@@ -27,7 +27,7 @@ export type Variable = {
 };
 
 /** Evaluated once per query; never valid in stored facts. */
-export type RuntimeTerm = { kind: "runtime"; name: string };
+export type RuntimeTerm = { kind: "runtime"; name: string; qualifier?: string };
 
 export type Term = Constant | Identity | Variable | RuntimeTerm;
 
@@ -88,9 +88,17 @@ export type NotCondition = {
 
 // --- Rule ---
 
+/** Source-level rule description carried into optional SQL provenance comments. */
+export type RuleProvenance = {
+  readonly summary: string;
+  readonly call: string;
+  readonly doc?: string;
+};
+
 export type Rule = {
   head: Predicate;
   body?: Condition;
+  readonly provenance?: RuleProvenance;
 };
 
 // --- Query ---

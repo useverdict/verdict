@@ -32,6 +32,68 @@ const query = (action: string, type = "Instance") => ({
 });
 
 describe("bound literal propagation", () => {
+  it("specializes separate literal calls through forwarding helpers while retaining asserted tuples", () => {
+    const rules = compileRules(`
+      allowed(actor, doc) if forward(actor, "read", doc) and forward(actor, "write", doc);
+      forward(actor, action, doc) if permission(actor, action, doc);
+      permission(actor, "read", doc) if reader(actor, doc);
+      permission(actor, "write", doc) if writer(actor, doc);
+    `);
+    const c = (value: string) => ({ kind: "constant" as const, value });
+    const query: BoundQuery = { name: "allowed", terms: [c("u"), c("d")] };
+    const source = specializeSource(compileProgram({ rules, programId: "literal-calls" }), {
+      query,
+      result: "check",
+    });
+    if (source.kind !== "ok") throw Error(source.reason);
+    const permissions = source.plan.definitions.filter(
+      (definition) => definition.predicate.name === "permission",
+    );
+    expect(permissions.map((definition) => definition.clauses.length)).toEqual([1, 1]);
+    expect(verify(source.plan)).toEqual([]);
+    const adapter = new NodeSqliteAdapter(":memory:");
+    try {
+      const store = new SqliteFactStore(adapter);
+      store.insert({ name: "reader", terms: [c("u"), c("d")] });
+      const runtime = createSqliteProgramEvaluation(
+        { rules },
+        { adapter, getCapabilities: () => store.getCapabilities() },
+      );
+      expect(runtime.check(query)).toBe(false);
+      store.insert({ name: "permission", terms: [c("u"), c("write"), c("d")] });
+      expect(runtime.check(query)).toBe(true);
+    } finally {
+      adapter.close();
+    }
+  });
+
+  it("specializes non-recursive literal calls even when an unrelated recursive region exists", () => {
+    const rules = compileRules(`
+      in_hierarchy(actor, doc) if direct(actor, doc);
+      in_hierarchy(actor, doc) if parent(doc, folder) and in_hierarchy(actor, folder);
+      allowed(actor, doc) if in_hierarchy(actor, doc) and forward(actor, "read", doc) and forward(actor, "write", doc);
+      forward(actor, action, doc) if permission(actor, action, doc);
+      permission(actor, "read", doc) if reader(actor, doc);
+      permission(actor, "write", doc) if writer(actor, doc);
+    `);
+    const c = (value: string) => ({ kind: "constant" as const, value });
+    const query: BoundQuery = { name: "allowed", terms: [c("u"), c("d")] };
+    const source = specializeSource(
+      compileProgram({ rules, programId: "literal-calls-recursive" }),
+      {
+        query,
+        result: "check",
+      },
+    );
+    if (source.kind !== "ok") throw Error(source.reason);
+    expect(source.plan.regions.length).toBeGreaterThan(0);
+    const permissions = source.plan.definitions.filter(
+      (definition) => definition.predicate.name === "permission",
+    );
+    expect(permissions.map((definition) => definition.clauses.length)).toEqual([1, 1]);
+    expect(verify(source.plan)).toEqual([]);
+  });
+
   it("reconsiders helper literals after an incompatible typed caller is removed", () => {
     const rules = compileRules(`
       allowed(actor, action, doc) if permission(actor, action, doc);

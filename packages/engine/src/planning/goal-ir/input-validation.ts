@@ -1,7 +1,7 @@
 import { isIntegerValue, normalizeInteger } from "@useverdict/values";
 import { validateIdentityType } from "../../type-symbols.js";
 import { validateConstantValue, type Constant, type Fact } from "../../types.js";
-import type { Diagnostic } from "./types.js";
+import type { Diagnostic, Goal, SemanticPlan } from "./types.js";
 
 const comparisons = new Set(["eq", "neq", "gt", "gte", "lt", "lte"]);
 
@@ -61,4 +61,26 @@ export function normalizePolicyConstant(
     diagnostics.push({ code: "invalid-constant", reason: String(error), nodeIds: [] });
   }
   return value;
+}
+
+/** Ordering can report an identity operand even when its result would be filtered out. */
+export function comparisonMayRejectIdentity(
+  plan: Pick<SemanticPlan, "variables" | "literals"> & Partial<Pick<SemanticPlan, "parameters">>,
+  goal: Extract<Goal, { kind: "compare" }>,
+): boolean {
+  if (goal.operator === "eq" || goal.operator === "neq") return false;
+  return [goal.left, goal.right].some((term) => {
+    switch (term.kind) {
+      case "policy-literal":
+        return (
+          plan.literals.find((literal) => literal.id === term.literal)?.value.kind !== "constant"
+        );
+      case "query-slot":
+        return plan.parameters?.find((slot) => slot.id === term.slot)?.type.kind !== "constant";
+      case "variable":
+        return (
+          plan.variables.find((variable) => variable.id === term.variable)?.type.kind !== "constant"
+        );
+    }
+  });
 }

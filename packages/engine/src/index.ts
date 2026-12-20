@@ -14,6 +14,7 @@ export type {
   OrCondition,
   NotCondition,
   Rule,
+  RuleProvenance,
   Query,
   BoundQuery,
   Bindings,

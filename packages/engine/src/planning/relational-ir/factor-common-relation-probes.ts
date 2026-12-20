@@ -1,4 +1,5 @@
 import { stringifyValues } from "@useverdict/values";
+import { comparisonMayRejectIdentity } from "../goal-ir/input-validation.js";
 import type { Goal, SemanticPlan } from "../goal-ir/types.js";
 
 type OrGoal = Extract<Goal, { kind: "or" }>;
@@ -29,7 +30,10 @@ export function findCommonRelationProbes(semantic: SemanticPlan): readonly Commo
     const goal = goals.get(id);
     const contains =
       goal?.kind === "equal" ||
-      goal?.kind === "compare" ||
+      (goal?.kind === "compare" &&
+        (goal.operator === "eq" ||
+          goal.operator === "neq" ||
+          comparisonMayRejectIdentity(semantic, goal))) ||
       (goal?.kind === "and" && goal.goals.some(containsValidation)) ||
       (goal?.kind === "or" && goal.branches.some((branch) => containsValidation(branch.goal))) ||
       (goal?.kind === "not" && containsValidation(goal.goal));

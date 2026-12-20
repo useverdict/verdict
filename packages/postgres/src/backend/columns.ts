@@ -1,6 +1,5 @@
 import { PostgresBackendError } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
-
 import {
   epochBigintExpr,
   isTimestampStorage,
@@ -18,6 +17,10 @@ export type TermSql = {
   value: string;
   empty?: true;
   native?: NativeSql;
+  /** Positional parameter token (e.g. "$1") when this term directly wraps a single bind slot. */
+  parameter?: string;
+  /** Raw text value when this term represents a compile-time policy literal. */
+  constantText?: string;
 };
 
 type NativeSql = { sql: string; type: NativeType; inheritsC?: true };
@@ -30,13 +33,20 @@ export function mergeStorage(left: Storage, right: Storage): Storage {
 }
 
 /** Attach the native SQL expression and its canonical boxed form to a logical tag. */
-export function nativeTerm(tag: string, sql: string, type: NativeType): TermSql {
+export function nativeTerm(
+  tag: string,
+  sql: string,
+  type: NativeType,
+  parameter?: string,
+): TermSql {
+  const value = isTimestampStorage(type)
+    ? `to_jsonb((${epochBigintExpr(sql, type)})::text)`
+    : `to_jsonb(${sql}::text)`;
   return {
     tag,
-    value: isTimestampStorage(type)
-      ? `to_jsonb((${epochBigintExpr(sql, type)})::text)`
-      : `to_jsonb(${sql}::text)`,
+    value,
     native: { sql, type },
+    ...(parameter === undefined ? {} : { parameter }),
   };
 }
 
@@ -52,26 +62,37 @@ export function physicalTerm(alias: string, index: number, storage: Storage): Te
 }
 
 /** Specify the collation at projection as well as comparison so DISTINCT uses Verdict equality. */
-export function projection(terms: readonly TermSql[], layout: readonly Storage[]): string {
+export function projection(
+  terms: readonly TermSql[],
+  layout: readonly Storage[],
+  defensiveCollation = false,
+): string {
   return terms.length
     ? terms
         .flatMap((term, i) => [
           `${term.tag} AS t${i}_tag`,
-          `${physicalValue(term, layout[i])} AS t${i}_value`,
+          `${physicalValue(term, layout[i], defensiveCollation)} AS t${i}_value`,
         ])
         .join(", ")
     : "1 AS unit";
 }
 
 /** Render a scalar with the type and collation required by its output position. */
-export function physicalValue(term: TermSql, storage: Storage): string {
+export function physicalValue(
+  term: TermSql,
+  storage: Storage,
+  _defensiveCollation = false,
+): string {
   if (!storage) return term.value;
-  if (term.empty) return `NULL::${sqlTypeName(storage)}${collation(storage)}`;
+  if (term.empty) return `NULL::${sqlTypeName(storage)}${storage === "text" ? ' COLLATE "C"' : ""}`;
   if (!term.native || mergeStorage(term.native.type, storage) !== storage)
     throw new PostgresBackendError("invalid-plan", "Incompatible PostgreSQL column layout.");
   const { sql, type } = term.native;
-  if (isTimestampStorage(type) && storage === "bigint") return epochBigintExpr(sql, type);
-  return `${sql}${storage === type ? "" : `::${sqlTypeName(storage)}`}${term.native.inheritsC ? "" : collation(storage)}`;
+  if (isTimestampStorage(type) && storage === "bigint") {
+    return epochBigintExpr(sql, type);
+  }
+  const textCollation = storage === "text" && !term.native.inheritsC ? ' COLLATE "C"' : "";
+  return `${sql}${storage === type ? "" : `::${sqlTypeName(storage)}`}${textCollation}`;
 }
 
 /** Convert a result value to the text transport consumed by the ground-term decoder. */
@@ -87,39 +108,68 @@ export function nativeComparison(
   left: TermSql,
   right: TermSql,
   operator: string,
+  defensiveCollation = false,
 ): string | undefined {
   if (!left.native || !right.native) return undefined;
   const ts = timestampOperands(left, right, operator !== "=");
   if (ts) return `${ts[0]} ${operator} ${ts[1]}`;
   const l = left.native,
     r = right.native;
-  if (l.type === r.type || (numeric(l.type) && numeric(r.type))) {
+  if (l.type === r.type || (integerNumeric(l.type) && integerNumeric(r.type))) {
     if (operator !== "=" && l.type === "uuid") return undefined;
-    return `${l.sql}${l.inheritsC && r.inheritsC ? "" : collation(l.type)} ${operator} ${r.sql}`;
+    const needsC =
+      l.type === "text" &&
+      (operator !== "=" || defensiveCollation) &&
+      !(l.inheritsC && r.inheritsC);
+    return `${l.sql}${needsC ? ' COLLATE "C"' : ""} ${operator} ${r.sql}`;
   }
   if (operator === "=") {
-    if (l.type === "uuid" && r.type === "text") return `${l.sql} = (${uuidFromText(r)})`;
-    if (r.type === "uuid" && l.type === "text") return `${r.sql} = (${uuidFromText(l)})`;
+    if (l.type === "uuid" && r.type === "text") {
+      if (right.constantText !== undefined) {
+        return CANONICAL_UUID_RE.test(right.constantText)
+          ? `${l.sql} = '${right.constantText}'::uuid`
+          : `${l.sql} = NULL::uuid`;
+      }
+      if (right.parameter) return `${l.sql} = ${right.parameter}::uuid`;
+      return `${l.sql} = (${uuidFromText(r)})`;
+    }
+    if (r.type === "uuid" && l.type === "text") {
+      if (left.constantText !== undefined) {
+        return CANONICAL_UUID_RE.test(left.constantText)
+          ? `${r.sql} = '${left.constantText}'::uuid`
+          : `${r.sql} = NULL::uuid`;
+      }
+      if (left.parameter) return `${r.sql} = ${left.parameter}::uuid`;
+      return `${r.sql} = (${uuidFromText(l)})`;
+    }
   }
 }
 
+const CANONICAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 /** Compare both the logical tag and the scalar, retaining two-valued inequality for UUID probes. */
-export function equality(left: TermSql, right: TermSql, negate = false): string {
-  const scalar = nativeComparison(left, right, "=") ?? `${left.value} = ${right.value}`;
+export function equality(
+  left: TermSql,
+  right: TermSql,
+  negate = false,
+  defensiveCollation = false,
+): string {
+  const scalar =
+    nativeComparison(left, right, "=", defensiveCollation) ?? `${left.value} = ${right.value}`;
   const equal = `${left.tag} = ${right.tag} AND ${scalar}`;
   // A text value outside the canonical UUID format has no native UUID match.
   return negate ? `((${equal}) IS NOT TRUE)` : equal;
 }
 
-function numeric(type: Storage): boolean {
-  return type === "integer" || type === "bigint" || isTimestampStorage(type);
+function integerNumeric(type: Storage): boolean {
+  return type === "integer" || type === "bigint";
 }
 
-function collation(type: Storage): string {
-  return type === "text" ? ' COLLATE "C"' : "";
+function numeric(type: Storage): boolean {
+  return integerNumeric(type) || isTimestampStorage(type);
 }
 
 /** PostgreSQL accepts uppercase and abbreviated UUIDs, which are distinct Verdict IDs. */
 export function uuidFromText(text: NativeSql): string {
-  return `CASE WHEN ${text.sql}${text.inheritsC ? "" : collation("text")} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${text.sql}::uuid END`;
+  return `CASE WHEN ${text.sql}${text.inheritsC ? "" : ' COLLATE "C"'} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${text.sql}::uuid END`;
 }

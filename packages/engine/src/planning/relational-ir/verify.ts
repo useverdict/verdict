@@ -113,8 +113,8 @@ export function verifyRelational(plan: RelationalPlan): readonly Diagnostic[] {
           ).size === 1;
         if (
           op.version !== REACHABILITY_OPERATOR_VERSION ||
-          op.strategy !== "resource-first-v1" ||
-          !plan.reachabilitySource ||
+          (op.strategy !== "resource-first-v1" && op.strategy !== "actor-first-v1") ||
+          plan.reachabilitySource?.strategy !== op.strategy ||
           !same(candidate, op.source) ||
           !definition ||
           key.length !== definition.formals.length ||

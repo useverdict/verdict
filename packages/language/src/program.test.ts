@@ -214,7 +214,7 @@ it.each([
 
 it("retains declared runtime terms but rejects policy assignments", () => {
   const policy = language.parseAndCompileProgram("p($x); declare $x: int; declare $x: int;");
-  expect(policy.clauses[0].head.terms).toEqual([{ kind: "runtime", name: "x" }]);
+  expect(policy.clauses[0].head.terms).toEqual([{ kind: "runtime", name: "x", qualifier: "int" }]);
   expect(() => language.parseAndCompileProgram("declare $x: int; let $x = 1;")).toThrow(
     expect.objectContaining({
       errors: [expect.objectContaining({ code: "imperative-program-statement" })],

@@ -85,6 +85,7 @@ import type { ProgramNode, FactDeclarationNode, FactDeclarationType } from "./as
 import type { Span } from "./span.js";
 import { parse, parseProgram, ParseError } from "./parser.js";
 import { compile } from "./compiler.js";
+import { buildRuleProvenance } from "./provenance.js";
 import { validateProgramDeclarations, validateScript, type ValidationError } from "./validate.js";
 
 /** Logical fact position type; unresolved declarations remain advisory descriptors. */
@@ -145,7 +146,10 @@ export function parseAndCompileProgramRules(
   source: string,
   options: ProgramValidationOptions = {},
 ): Rule[] {
-  return parseAndCompileProgram(source, options).clauses;
+  return parseAndCompileProgram(source, options).clauses.map(({ head, body }) => ({
+    head,
+    body,
+  }));
 }
 
 /**
@@ -166,7 +170,12 @@ export function parseAndCompileProgram(
   const result = parseProgram(source);
   if (!result.ok) throw result.error;
 
-  return compileProgram(result.program, options, options.sourceProvenance ? source : undefined);
+  return compileProgram(
+    result.program,
+    options,
+    options.sourceProvenance ? source : undefined,
+    source,
+  );
 }
 
 /** Extract table mappings from program source or a compiled program. */
@@ -203,6 +212,7 @@ export function compileProgram(
   program: ProgramNode,
   options: ProgramValidationOptions = {},
   sourceForProvenance?: string,
+  sourceText?: string,
 ): CompiledProgram {
   const errors = validateProgramDeclarations(program, options);
   if (errors.length > 0) throw new ProgramValidationError(errors);
@@ -217,10 +227,21 @@ export function compileProgram(
           return { line: lines.length, column: lines.at(-1)!.length + 1 };
         },
   );
+  const definitions = scalarScope(program);
+  const runtimeTypes = declaredRuntimeTypes(definitions);
+  const inlined = inlineScalarConstants(program, definitions);
+  const commentSource = sourceText ?? sourceForProvenance;
   return {
     ...storage,
     profile: resolveValidationOptions(program, { ...options, mode: "program" }).profile,
-    clauses: inlineScalarConstants(program, scalarScope(program)).clauses.map(compile),
+    clauses: inlined.clauses.map((clause, index) => {
+      const rule = compile(clause, runtimeTypes);
+      const original = program.clauses[index] ?? clause;
+      return {
+        ...rule,
+        provenance: buildRuleProvenance(original, program.comments ?? [], commentSource),
+      };
+    }),
     runtimeConstants: program.scalarDefinitions
       .filter(({ kind }) => kind === "const")
       .map(({ name }) => name),
@@ -328,11 +349,12 @@ function compileScriptScope(
   inherited?: ReadonlyMap<string, ScalarDefinition>,
 ): CompiledScript {
   const definitions = scalarScope(scope, inherited);
+  const runtimeTypes = declaredRuntimeTypes(definitions);
   scope = inlineScalarConstants(scope, definitions);
   const rules: Rule[] = [];
   const facts = new Map<string, Fact>();
   for (const node of scope.clauses) {
-    const rule = compile(node);
+    const rule = compile(node, runtimeTypes);
     if (
       !rule.body &&
       rule.head.terms.every((term) => term.kind === "identity" || term.kind === "constant")
@@ -464,4 +486,13 @@ function compileFactDeclarationType(declaration: FactDeclarationType): CompiledF
     case "any":
       return { kind: declaration.kind, span: declaration.span };
   }
+}
+
+function declaredRuntimeTypes(
+  definitions: ReadonlyMap<string, ScalarDefinition>,
+): ReadonlyMap<string, string> {
+  const types = new Map<string, string>();
+  for (const [name, definition] of definitions)
+    if (definition.kind === "declare") types.set(name, definition.type);
+  return types;
 }
