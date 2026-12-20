@@ -49,6 +49,16 @@
         "types": "./dist/aot.d.cts",
         "default": "./dist/aot.cjs"
       }
+    },
+    "./sqlgen": {
+      "import": {
+        "types": "./dist/sqlgen.d.mts",
+        "default": "./dist/sqlgen.mjs"
+      },
+      "require": {
+        "types": "./dist/sqlgen.d.cts",
+        "default": "./dist/sqlgen.cjs"
+      }
     }
   },
   "publishConfig": {
@@ -58,7 +68,7 @@
   "scripts": {
     "build": "tsdown",
     "test": "vitest run --maxWorkers=2",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop --resolveJsonModule src/index.ts type-tests/postgres.ts src/aot/index.ts",
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module nodenext --moduleResolution nodenext --esModuleInterop --resolveJsonModule src/index.ts type-tests/postgres.ts src/aot/index.ts src/sqlgen/index.ts",
     "check:package": "node ../../scripts/check-package.mjs"
   },
   "dependencies": {

@@ -3,9 +3,11 @@ import type {
   Column,
   Expression,
   Operator,
+  PostgresPhysicalType,
   RelationalPlan,
   SemanticPlan,
 } from "@useverdict/engine/internal";
+import { isRuntimePredicate, RUNTIME_PREDICATE_PREFIX } from "@useverdict/engine/internal";
 import { PostgresBackendError, typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { arrayPhysicalType, declaredContextTags } from "./context-array.js";
@@ -27,6 +29,7 @@ export function splitStorageVariants(
   contextDeclarations: readonly ContextDeclaration[] = [],
   maxVariants = 64,
   contextUuidTags?: ReadonlySet<string>,
+  staticInputs?: Readonly<Record<string, { readonly physical: PostgresPhysicalType }>>,
 ): RelationalPlan {
   if (maxVariants <= 0) return plan;
 
@@ -43,6 +46,11 @@ export function splitStorageVariants(
   const inferScanLayout = (defId: string, columns: readonly Column[]): readonly Storage[] => {
     const sem = semantics.get(defId);
     if (!sem || sem.edb === "unresolved") return columns.map(() => null);
+    if (staticInputs && isRuntimePredicate(sem.predicate.name)) {
+      const runtimeName = sem.predicate.name.slice(RUNTIME_PREDICATE_PREFIX.length);
+      const staticInput = staticInputs[`runtime:${runtimeName}`];
+      if (staticInput) return [staticInput.physical];
+    }
     const mapped = mappedSources(sem, sources);
     const declared = declaredContextTags(sem, contextDeclarations);
     const groups: (readonly (string | null)[])[] = [];
@@ -80,6 +88,8 @@ export function splitStorageVariants(
       case "query-slot": {
         const slot = plan.semantic.parameters.find((p) => p.id === expr.slot);
         if (!slot) return null;
+        const staticInput = staticInputs?.[`query:${slot.argumentPosition}`];
+        if (staticInput) return staticInput.physical;
         return slot.type.kind === "constant" && slot.type.valueType === "number"
           ? "bigint"
           : slot.type.kind === "constant" && slot.type.valueType === "boolean"

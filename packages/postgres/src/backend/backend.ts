@@ -1,4 +1,4 @@
-import type { ContextDeclaration } from "@useverdict/engine";
+import type { ContextDeclaration, GroundTerm } from "@useverdict/engine";
 import { encodeContextArray, declaredContextTags } from "./context-array.js";
 import {
   createProofEvidenceDecode,
@@ -8,7 +8,7 @@ import {
   verifyRelational,
   sqlOuterColumn,
 } from "@useverdict/engine/internal";
-import type { SemanticPlan } from "@useverdict/engine/internal";
+import type { PostgresPhysicalType, SemanticPlan } from "@useverdict/engine/internal";
 import type {
   BackendCapabilities,
   Decode,
@@ -54,6 +54,18 @@ export type PostgresCapabilities = BackendCapabilities & {
   readonly sqlComments?: boolean;
   readonly maxStorageVariants?: number;
   readonly contextUuidTags?: readonly string[];
+  readonly staticInputs?: Readonly<
+    Record<
+      string,
+      {
+        readonly sql: string;
+        readonly physical: PostgresPhysicalType;
+        readonly qualifier?: string;
+      }
+    >
+  >;
+  readonly staticPolicyLiterals?: Readonly<Record<number, GroundTerm>>;
+  readonly staticCheckExpression?: boolean;
 };
 /** Native PostgreSQL transport requires no identity registry or row codec. */
 export type PostgresBackendTypes = {
@@ -167,6 +179,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       capabilities.contextDeclarations,
       capabilities.maxStorageVariants ?? 64,
       new Set(capabilities.contextUuidTags ?? []),
+      capabilities.staticInputs,
     );
     const plan = pruneDeadProjections(variantSplit);
     if (plan !== originalPlan) {
@@ -180,6 +193,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         };
     }
     const composition = capabilities.composition;
+    const isStatic = capabilities.staticInputs !== undefined;
     const renderer = new PostgresRenderer(
       plan,
       capabilities.sources,
@@ -189,6 +203,8 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       {
         defensiveCollation: capabilities.defensiveCollation,
         contextUuidTags: capabilities.contextUuidTags,
+        staticInputs: capabilities.staticInputs,
+        staticPolicyLiterals: capabilities.staticPolicyLiterals,
       },
     );
     if (composition) {
@@ -215,8 +231,10 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
           const predicate = distributed ?? `EXISTS (${root})`;
           const nonnull = composition.actorColumn
             ? `${composition.actorColumn} IS NOT NULL AND ${composition.column} IS NOT NULL`
-            : `${sqlOuterColumn()} IS NOT NULL`;
-          if (!composition.actorColumn) {
+            : isStatic
+              ? `${composition.column} IS NOT NULL`
+              : `${sqlOuterColumn()} IS NOT NULL`;
+          if (!composition.actorColumn && !isStatic) {
             renderer.ctes.unshift(
               `"verdict_outer_column" AS (SELECT ${composition.column} AS "value")`,
             );
@@ -225,6 +243,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
             `SELECT 1 WHERE ${nonnull} AND ${predicate}`,
             renderer.ctes,
             renderer.parameters,
+            isStatic,
           ));
         }
       } else {
@@ -274,6 +293,31 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
           reason: "SQL ordering requires operands that cannot contain identities.",
           diagnostics: [],
         };
+      if (isStatic) {
+        if (parameters.length !== 0) {
+          return {
+            kind: "invalid",
+            code: "invalid-parameter",
+            reason: "static SQL contains unresolved parameters",
+            diagnostics: [],
+          };
+        }
+        return {
+          kind: "ok",
+          executable: {
+            version: semantic.version,
+            sql,
+            parameters: [],
+            output,
+            trace: null,
+            strategy,
+            diagnostics: [],
+            decode: () => {
+              throw new Error("SQL fragments are decoded by the caller");
+            },
+          },
+        };
+      }
       const compacted = compactUnusedParameters(sql, parameters);
       const finalized = bindUuidParameters(compacted.sql, compacted.parameters);
       return {
@@ -297,7 +341,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         declaredContextTags(definition, capabilities.contextDeclarations) !== undefined,
     );
     const mapped =
-      declaredContext || capabilities.contextFacts?.length
+      isStatic || declaredContext || capabilities.contextFacts?.length
         ? undefined
         : (renderMappedForwarding(
             semantic,
@@ -305,7 +349,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
             capabilities.defensiveCollation,
           ) ?? renderMappedReachability(semantic, capabilities.sources));
     const collection =
-      mapped || declaredContext
+      isStatic || mapped || declaredContext
         ? undefined
         : renderMappedCollection(semantic, capabilities.sources, capabilities.contextFacts ?? []);
     const fitsCollection =
@@ -315,7 +359,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
     const direct =
       mapped ??
       (fitsCollection ? collection : undefined) ??
-      (declaredContext
+      (isStatic || declaredContext
         ? undefined
         : renderMappedJoins(
             semantic,
@@ -363,14 +407,18 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       if (direct) {
         sql = direct.sql;
       } else if (distributedCheck !== undefined) {
-        sql = `SELECT ${distributedCheck} AS result`;
+        sql = capabilities.staticCheckExpression
+          ? distributedCheck
+          : `SELECT ${distributedCheck} AS result`;
       } else if (root === null) {
-        sql = "SELECT FALSE AS result";
+        sql = capabilities.staticCheckExpression ? "FALSE" : "SELECT FALSE AS result";
       } else {
         const annotated = capabilities.sqlComments
           ? renderArm({ sql: root, provenance: operatorProvenance(selectedRoot, plan) })
           : root;
-        sql = `SELECT EXISTS (${annotated}) AS result`;
+        sql = capabilities.staticCheckExpression
+          ? `EXISTS (${annotated})`
+          : `SELECT EXISTS (${annotated}) AS result`;
       }
       decode = ({ rows }) => {
         if (rows.length !== 1 || typeof rows[0].result !== "boolean")
@@ -456,6 +504,35 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
               ...input,
               rows: input.rows.map((row) => row.verdict_row as Record<string, unknown>),
             });
+    }
+    if (isStatic) {
+      if (renderer.parameters.length !== 0) {
+        return {
+          kind: "invalid",
+          code: "invalid-parameter",
+          reason: "static SQL contains unresolved parameters",
+          diagnostics: [],
+        };
+      }
+      const staticSql =
+        capabilities.staticCheckExpression && renderer.ctes.length
+          ? `EXISTS (WITH RECURSIVE ${renderer.ctes.join(", ")} SELECT 1 WHERE ${sql})`
+          : renderer.ctes.length
+            ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ${sql}`
+            : sql;
+      return {
+        kind: "ok",
+        executable: {
+          version: semantic.version,
+          sql: staticSql,
+          parameters: [],
+          output,
+          trace: null,
+          strategy,
+          diagnostics: [],
+          decode,
+        },
+      };
     }
     const rawSql = renderer.ctes.length ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ${sql}` : sql;
     const rawParams = direct?.parameters ?? path?.parameters ?? renderer.parameters;
