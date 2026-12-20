@@ -1,6 +1,6 @@
 import type { ReservedSql, Sql, TransactionSql } from "postgres";
 import type { PostgresAdapter, PostgresBoundSession, PostgresSessionExecutor } from "./types.js";
-import { PostgresBackendError } from "../backend/config.js";
+import { PostgresBackendError } from "../errors.js";
 import { createAdapter, executePostgresTransaction } from "./lifecycle.js";
 import { decodePostgresText, encodeParameters } from "./values.js";
 

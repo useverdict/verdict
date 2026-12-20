@@ -1,8 +1,4 @@
-import {
-  createConnectionAdapterAsync,
-  ConnectionSelectionError,
-} from "@useverdict/engine/internal";
-import { PostgresBackendError } from "../backend/config.js";
+import { PostgresBackendError } from "../errors.js";
 import type { PostgresSessionExecutor } from "./types.js";
 import type {
   PostgresAdapter,
@@ -23,10 +19,6 @@ export function createAdapter<Conn, Tx>(options: {
   readonly transactionDefault?: <R>(operation: (tx: Tx) => Promise<R>) => Promise<R>;
   readonly transaction: <R>(connection: Conn, operation: (tx: Tx) => Promise<R>) => Promise<R>;
 }): PostgresAdapter<Conn, Tx> {
-  const adapter = createConnectionAdapterAsync<Conn, PostgresSessionExecutor, Tx>({
-    ...options,
-    supportsTransactions: true,
-  });
   let savepoint = 0;
   return {
     async transaction(selection, operation) {
@@ -59,17 +51,27 @@ export function createAdapter<Conn, Tx>(options: {
       }
     },
     async withConnection(selection, operation) {
+      if (selection.conn !== undefined && selection.tx !== undefined)
+        throw new PostgresBackendError(
+          "connection-options",
+          "Supply either conn or tx, never both.",
+        );
+      const supplied = selection.tx ?? selection.conn;
+      if (supplied !== undefined)
+        return operation({
+          executor: options.executor(supplied),
+          transaction: selection.tx !== undefined,
+        });
+      if (!options.acquire)
+        throw new PostgresBackendError(
+          "connection-default",
+          "No default PostgreSQL database is configured; supply conn or tx.",
+        );
+      const connection = await options.acquire();
       try {
-        return await adapter.withConnection(selection, operation);
-      } catch (error) {
-        if (error instanceof ConnectionSelectionError)
-          throw new PostgresBackendError(
-            error.code,
-            error.code === "connection-default"
-              ? "No default PostgreSQL database is configured; supply conn or tx."
-              : error.message,
-          );
-        throw error;
+        return await operation({ executor: options.executor(connection), transaction: false });
+      } finally {
+        await options.release(connection);
       }
     },
   };

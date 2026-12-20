@@ -1,6 +1,10 @@
 import { defineConfig } from "tsdown";
 export default defineConfig({
   entry: {
+    drizzle: "./src/drizzle.ts",
+    kysely: "./src/kysely.ts",
+    prisma: "./src/prisma.ts",
+
     compile: "./src/compile.ts",
     index: "./src/index.ts",
     adapters: "./src/adapters/index.ts",
