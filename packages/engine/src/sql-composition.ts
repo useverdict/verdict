@@ -8,7 +8,14 @@ import type { PolicyPreparation } from "./query-preparation.js";
 import type { PreparedSql } from "./planning/experiments/execute.js";
 import { isFailure } from "./planning/experiments/execute.js";
 
-export type PostgresPhysicalType = "text" | "uuid" | "integer" | "bigint" | "boolean";
+export type PostgresPhysicalType =
+  | "text"
+  | "uuid"
+  | "integer"
+  | "bigint"
+  | "boolean"
+  | "timestamptz:s"
+  | "timestamptz:ms";
 export type SqlitePhysicalType = "text" | "integer" | "boolean";
 export type SqlPhysicalType = PostgresPhysicalType | SqlitePhysicalType;
 
@@ -260,7 +267,13 @@ function assembleFragment<
   const { kind, column, physicalType, startParameter } = request;
   if (prepared.kind === "empty") {
     const cast =
-      dialect === "postgres" ? physicalType : physicalType === "text" ? "TEXT" : "INTEGER";
+      dialect === "postgres"
+        ? physicalType === "timestamptz:s" || physicalType === "timestamptz:ms"
+          ? "timestamptz"
+          : physicalType
+        : physicalType === "text"
+          ? "TEXT"
+          : "INTEGER";
     return {
       sql:
         kind === "exists"
@@ -349,12 +362,30 @@ function actionMayBeAllowed(
 
 /** Resolve allowed SQL types for the selected logical type and dialect. */
 function compatible(type: TermType, physical: SqlPhysicalType, dialect: string): boolean {
-  if (!["text", "uuid", "integer", "bigint", "boolean"].includes(physical)) return false;
-  if (dialect === "sqlite" && (physical === "uuid" || physical === "bigint")) return false;
+  if (
+    !["text", "uuid", "integer", "bigint", "boolean", "timestamptz:s", "timestamptz:ms"].includes(
+      physical,
+    )
+  )
+    return false;
+  if (
+    dialect === "sqlite" &&
+    (physical === "uuid" ||
+      physical === "bigint" ||
+      physical === "timestamptz:s" ||
+      physical === "timestamptz:ms")
+  )
+    return false;
   if (type.kind === "any") return true;
   if (type.kind === "identity" || type.valueType === "string")
     return physical === "text" || physical === "uuid";
-  if (type.valueType === "number") return physical === "integer" || physical === "bigint";
+  if (type.valueType === "number")
+    return (
+      physical === "integer" ||
+      physical === "bigint" ||
+      physical === "timestamptz:s" ||
+      physical === "timestamptz:ms"
+    );
   return physical === "boolean";
 }
 

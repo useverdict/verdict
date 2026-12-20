@@ -1,3 +1,4 @@
+import { isTimestampStorage, timestampBound } from "./timestamptz.js";
 import { arrayPhysicalType, declaredContextTags } from "./context-array.js";
 import type { ContextArray } from "./context-array.js";
 import type {
@@ -1052,6 +1053,16 @@ function sourceConditions(source: PostgresFactSource): string {
         const present = column + " IS NOT NULL";
         const value = term.type.literal;
         if (value === undefined) return present;
+        if (typeof value === "object" && isTimestampStorage(term.physicalType)) {
+          return (
+            present +
+            " AND " +
+            column +
+            " = " +
+            timestampBound(String(BigInt(value.integer)), term.physicalType, false)
+          );
+        }
+
         const sqlValue =
           typeof value === "object"
             ? String(BigInt(value.integer))

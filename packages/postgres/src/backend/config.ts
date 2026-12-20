@@ -66,7 +66,7 @@ export function captureSources(
           expected === "text"
             ? ["text", "uuid"]
             : expected === "bigint"
-              ? ["bigint", "integer"]
+              ? ["bigint", "integer", "timestamptz:s", "timestamptz:ms"]
               : ["boolean"]
         ).includes(term.physicalType)
       )

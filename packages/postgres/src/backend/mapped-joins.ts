@@ -1,5 +1,6 @@
 import type { ParameterReference, SemanticPlan } from "@useverdict/engine/internal";
 import { stringifyValues } from "@useverdict/values";
+import { epochBigintExpr, isTimestampStorage, timestampBound } from "./timestamptz.js";
 import { uuidFromText } from "./columns.js";
 import { sourceRelation, identifier, typeTag } from "./config.js";
 import type { PostgresFactSource, PostgresTerm } from "./config.js";
@@ -347,6 +348,29 @@ function scanContext(
 
 /** Compare native mapped values when a text parameter can be converted without changing identity. */
 function nativeEquality(left: Value, right: Value): string {
+  if (isTimestampStorage(left.physical) && isTimestampStorage(right.physical)) {
+    if (left.physical === right.physical) return `${left.sql} = ${right.sql}`;
+    return `${epochBigintExpr(left.sql, left.physical)} = ${epochBigintExpr(right.sql, right.physical)}`;
+  }
+  if (isTimestampStorage(left.physical) && !right.physical) {
+    return `${left.sql} = ${timestampBound(right.sql, left.physical, false)}`;
+  }
+  if (isTimestampStorage(right.physical) && !left.physical) {
+    return `${timestampBound(left.sql, right.physical, false)} = ${right.sql}`;
+  }
+  if (
+    isTimestampStorage(left.physical) &&
+    (right.physical === "bigint" || right.physical === "integer")
+  ) {
+    return `${left.sql} = ${timestampBound(right.sql, left.physical, false)}`;
+  }
+  if (
+    isTimestampStorage(right.physical) &&
+    (left.physical === "bigint" || left.physical === "integer")
+  ) {
+    return `${timestampBound(left.sql, right.physical, false)} = ${right.sql}`;
+  }
+
   if (left.physical && !right.physical) {
     switch (left.physical) {
       case "uuid":
@@ -365,6 +389,8 @@ function nativeEquality(left: Value, right: Value): string {
 
 /** Verdict string and identity equality uses the binary PostgreSQL collation. */
 function joinText(value: Value): string {
+  if (isTimestampStorage(value.physical))
+    return `(${epochBigintExpr(value.sql, value.physical)})::text COLLATE "C"`;
   const cast = value.physical && value.physical !== "text" ? "::text" : "";
   return `${value.sql}${cast} COLLATE "C"`;
 }

@@ -141,7 +141,16 @@ export function compileStorage(
         const allowed =
           database === "sqlite"
             ? ["text", "integer", "boolean"]
-            : ["text", "varchar", "uuid", "integer", "bigint", "boolean"];
+            : [
+                "text",
+                "varchar",
+                "uuid",
+                "integer",
+                "bigint",
+                "boolean",
+                "timestamptz:s",
+                "timestamptz:ms",
+              ];
         if (!allowed.includes(column.physicalType))
           fail(
             "unknown-physical-type",
@@ -154,7 +163,7 @@ export function compileStorage(
           term.kind === "identity" || term.valueType === "string"
             ? ["text", "varchar", "uuid"]
             : term.valueType === "number"
-              ? ["integer", "bigint"]
+              ? ["integer", "bigint", "timestamptz:s", "timestamptz:ms"]
               : ["boolean"];
         if (!expected.includes(column.physicalType))
           fail(
