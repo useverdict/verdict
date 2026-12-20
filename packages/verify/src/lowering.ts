@@ -52,6 +52,11 @@ function normalizeStatement(statement: InvariantStatement): InvariantStatement {
   };
 }
 
+export interface LoweringOptions {
+  /** Map from a namespaced derived-predicate key to the shared declared base-relation key it includes, used when lowering two programs side by side in one session. */
+  relations?: ReadonlyMap<string, string>;
+}
+
 export class Lowering {
   signatures = new Map<string, (string | undefined)[]>();
   declarations = new Map<string, string>();
@@ -61,10 +66,13 @@ export class Lowering {
   private usedBases = new Set<string>();
   private clauseChecks = new Map<number, string>();
   private runtimeNames = new Set<string>();
+  private relations: Map<string, string>;
   constructor(
     private program: ProgramNode,
     private depth: number,
+    options: LoweringOptions = {},
   ) {
+    this.relations = new Map(options.relations ?? []);
     this.program = {
       ...program,
       clauses: program.clauses.map((c) => ({
@@ -92,24 +100,60 @@ export class Lowering {
           c.head.args.map(() => undefined),
         );
     }
-    if (program.profile !== "general") {
-      const sig = this.signatures.get("allow_3") ??
-        this.signatures.get("deny_3") ?? [undefined, "string", undefined];
-      for (const k of ["allow_3", "deny_3", "authorize_3"])
-        if (!this.signatures.has(k)) this.signatures.set(k, [...sig]);
+    for (const triple of this.authorizationTriples()) {
+      const sig = this.signatures.get(triple[0]) ??
+        this.signatures.get(triple[1]) ?? [undefined, "string", undefined];
+      for (const k of triple) if (!this.signatures.has(k)) this.signatures.set(k, [...sig]);
     }
     for (let i = 0; i <= this.signatures.size; i++) {
       for (const c of program.clauses)
         this.variables([c.head, ...predicates(c.body)], terms(c.body), false);
-      if (program.profile !== "general") {
+      for (const triple of this.authorizationTriples())
         for (let j = 0; j < 3; j++) {
-          const types = ["allow_3", "deny_3", "authorize_3"].map((k) => this.signatures.get(k)![j]);
+          const types = triple.map((k) => this.signatures.get(k)![j]);
           const t = types.find(Boolean);
           if (types.some((x) => x && x !== t)) throw Error("Mixed authorization argument types");
-          for (const k of ["allow_3", "deny_3", "authorize_3"]) this.signatures.get(k)![j] = t;
+          for (const k of triple) this.signatures.get(k)![j] = t;
         }
-      }
     }
+    // One-sided namespaced predicates: when two programs share one session, a
+    // predicate derived on one side only still needs a signature on the other
+    // side. If that side declares it, its namespaced key maps to the shared
+    // declared relation (via `relations`) with the declared signature; otherwise
+    // it lowers to the empty derived predicate `false` with the resolved
+    // signature mirrored from the deriving side.
+    for (const k of this.signatures.keys()) {
+      const at = k.indexOf("@");
+      const ns = k.slice(0, at);
+      if (at < 0 || (ns !== "base" && ns !== "head")) continue;
+      const mirror = (ns === "base" ? "head" : "base") + "@" + k.slice(at + 1);
+      if (this.signatures.has(mirror)) continue;
+      const shared = this.relations.get(mirror);
+      const source =
+        shared !== undefined && this.base.has(shared)
+          ? this.signatures.get(shared)
+          : this.signatures.get(k);
+      if (source) this.signatures.set(mirror, [...source]);
+    }
+  }
+  /**
+   * The `allow`/`deny`/`authorize` signature triples that complete each other under
+   * the authorization profile — one for the plain names and one per namespace
+   * prefix (for example `base@allow_3`) when two programs share a single session.
+   */
+  private authorizationTriples(): string[][] {
+    if (this.program.profile === "general") return [];
+    const namespaces = new Set<string>([""]);
+    for (const k of this.signatures.keys()) {
+      const at = k.indexOf("@");
+      if (at < 0) continue;
+      const suffix = k.slice(at + 1);
+      if (suffix === "allow_3" || suffix === "deny_3" || suffix === "authorize_3")
+        namespaces.add(k.slice(0, at));
+    }
+    return [...namespaces].map((ns) =>
+      ["allow_3", "deny_3", "authorize_3"].map((name) => (ns ? ns + "@" : "") + name),
+    );
   }
   type(t: TermNode): string | undefined {
     switch (t.kind) {
@@ -285,13 +329,14 @@ export class Lowering {
         [...terms(s.constraint), ...terms(s.body)],
       );
     if (this.program.profile !== "general") {
-      for (let i = 0; i < 3; i++) {
-        const names = ["allow_3", "deny_3", "authorize_3"];
-        const type = names.map((k) => this.signatures.get(k)![i]).find(Boolean);
-        if (names.some((k) => this.signatures.get(k)![i] && this.signatures.get(k)![i] !== type))
-          throw Error("Mixed authorization argument types");
-        for (const k of names) this.signatures.get(k)![i] = type;
-      }
+      for (const [allow, deny, authorize] of this.authorizationTriples())
+        for (let j = 0; j < 3; j++) {
+          const names = [allow, deny, authorize];
+          const type = names.map((k) => this.signatures.get(k)![j]).find(Boolean);
+          if (names.some((k) => this.signatures.get(k)![j] && this.signatures.get(k)![j] !== type))
+            throw Error("Mixed authorization argument types");
+          for (const k of names) this.signatures.get(k)![j] = type;
+        }
     }
     const rules = new Map<string, typeof this.program.clauses>();
     for (const c of this.program.clauses)
@@ -380,9 +425,10 @@ export class Lowering {
         this.clauseChecks.set(c.span.start, clauseName);
         return "(" + clauseName + " " + sig.map((_, i) => "a" + i).join(" ") + ")";
       });
-      if (this.base.has(k))
+      const shared = this.relations.get(k) ?? k;
+      if (this.base.has(shared))
         alternatives.push(
-          "(" + symbol("base_" + k) + " " + sig.map((_, i) => "a" + i).join(" ") + ")",
+          "(" + symbol("base_" + shared) + " " + sig.map((_, i) => "a" + i).join(" ") + ")",
         );
       definitions.push("(define-fun " + name + " (" + params + ") Bool " + or(alternatives) + ")");
     };
@@ -390,24 +436,27 @@ export class Lowering {
       if (done.has(k)) return;
       if (active.has(k)) throw Error("Unexpected recursive dependency");
       active.add(k);
-      if (k === "authorize_3" && this.program.profile !== "general") {
-        emit("allow_3");
-        emit("deny_3");
-        const sig = this.signatures.get(k)!;
-        definitions.push(
-          "(define-fun " +
-            predicateSymbol(k) +
-            " (" +
-            sig.map((t, i) => "(a" + i + " " + sort(t!) + ")").join(" ") +
-            ") Bool (and (" +
-            predicateSymbol("allow_3") +
-            " a0 a1 a2) (not (" +
-            predicateSymbol("deny_3") +
-            " a0 a1 a2))))",
-        );
-        done.add(k);
-        active.delete(k);
-        return;
+      if (k === "authorize_3" || k.endsWith("@authorize_3")) {
+        if (this.program.profile !== "general") {
+          const ns = k.slice(0, -"authorize_3".length);
+          emit(ns + "allow_3");
+          emit(ns + "deny_3");
+          const sig = this.signatures.get(k)!;
+          definitions.push(
+            "(define-fun " +
+              predicateSymbol(k) +
+              " (" +
+              sig.map((t, i) => "(a" + i + " " + sort(t!) + ")").join(" ") +
+              ") Bool (and (" +
+              predicateSymbol(ns + "allow_3") +
+              " a0 a1 a2) (not (" +
+              predicateSymbol(ns + "deny_3") +
+              " a0 a1 a2))))",
+          );
+          done.add(k);
+          active.delete(k);
+          return;
+        }
       }
       const component = components.get(k)!;
       const recursive = component.length > 1 || deps(k).includes(k);
@@ -476,7 +525,13 @@ export class Lowering {
         "(not " + this.body(assertion.constraint, predicateSymbol, undefined, vars) + ")",
       ]) +
       ")";
-    this.usedBases = new Set([...this.base].filter((k) => done.has(k)));
+    this.usedBases = new Set(
+      [...this.base].filter(
+        (k) =>
+          done.has(k) ||
+          [...this.relations].some(([renamed, relation]) => relation === k && done.has(renamed)),
+      ),
+    );
     const closed = witness ? this.closeWitness(witness) : [];
     const tableAxioms = this.tableAxioms();
     const types = new Set(
@@ -490,19 +545,6 @@ export class Lowering {
       if (d.kind === "declare" && !["int", "string", "boolean"].includes(d.type)) types.add(d.type);
     for (const type of this.identities.keys()) types.add(type);
     const sorts = [...types].map((t) => "(declare-sort " + sort(t) + " 0)");
-    const bases = [...this.base]
-      .filter((k) => done.has(k))
-      .map(
-        (k) =>
-          "(declare-fun " +
-          symbol("base_" + k) +
-          " (" +
-          this.signatures
-            .get(k)!
-            .map((t) => sort(t!))
-            .join(" ") +
-          ") Bool)",
-      );
     const constants = [...this.declarations].map(([n, t]) => "(declare-const " + n + " " + t + ")");
     const distinct = [...this.identities]
       .filter(([, ids]) => ids.size > 1)
@@ -515,7 +557,17 @@ export class Lowering {
     return [
       "(define-fun |verdict_int64| ((x Int)) Bool (and (<= (- 9223372036854775808) x) (<= x 9223372036854775807)))",
       ...sorts,
-      ...bases,
+      ...[...this.usedBases].map(
+        (k) =>
+          "(declare-fun " +
+          symbol("base_" + k) +
+          " (" +
+          this.signatures
+            .get(k)!
+            .map((t) => sort(t!))
+            .join(" ") +
+          ") Bool)",
+      ),
       ...constants,
       ...[...this.declarations]
         .filter(([, type]) => type === "Int")
@@ -576,6 +628,17 @@ export class Lowering {
         .filter((name) => values["runtime_" + name] !== undefined)
         .map((name) => [name, values["runtime_" + name]]),
     );
+  }
+
+  /**
+   * Satisfiability probe for a single derived clause, pinned to the assertion's free
+   * argument terms. Returns `undefined` when the clause was not lowered (for example
+   * a clause belonging to a depth-unrolled layer below the emitted fixpoint).
+   */
+  clauseProbe(position: number, args: readonly TermNode[]): string | undefined {
+    const name = this.clauseChecks.get(position);
+    if (!name) return undefined;
+    return "(assert (" + name + " " + args.map((t) => this.term(t)).join(" ") + "))";
   }
 
   /**

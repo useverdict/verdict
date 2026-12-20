@@ -8,6 +8,7 @@ import { validateDefinition } from "./commands/validate.js";
 import { fmtDefinition } from "./commands/fmt.js";
 import { runDefinition } from "./commands/run.js";
 import { testDefinition } from "./commands/test.js";
+import { diffDefinition } from "./commands/diff.js";
 import { lspDefinition } from "./commands/lsp.js";
 const group = (path: string[], summary: string, children: string[][]): CommandDefinition => ({
   path,
@@ -29,6 +30,7 @@ export const commandDefinitions: CommandDefinition[] = [
   generateDefinition,
   fmtDefinition,
   testDefinition,
+  diffDefinition,
   runDefinition,
   lspDefinition,
   createCommandsDefinition(() => commandRegistry),
@@ -42,6 +44,7 @@ export const commandDefinitions: CommandDefinition[] = [
     ["fmt"],
     ["validate"],
     ["test"],
+    ["diff"],
     ["run"],
     ["lsp"],
   ]),

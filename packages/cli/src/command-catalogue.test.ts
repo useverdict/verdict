@@ -37,6 +37,7 @@ describe("installed command discovery", () => {
     expect(listed.commands.map((command) => command.path.join(" ")).sort()).toEqual([
       "commands",
       "describe",
+      "diff",
       "fmt",
       "generate",
       "lsp",
