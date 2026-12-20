@@ -222,7 +222,140 @@ function validateScope(
     : program;
   errors.push(...compileStorage(storageProgram, options.sources, undefined, definitions).errors);
   checkUndefinedPredicates(program, options, errors);
+  checkInvariantBlocks(program, options, definitions, errors);
   return errors;
+}
+
+/** Validate symbolic statements without imposing rule safety or concrete fixture requirements. */
+function checkInvariantBlocks(
+  program: ProgramNode,
+  options: ProgramValidationOptions,
+  definitions: ReadonlyMap<string, ScalarDefinition>,
+  errors: ValidationError[],
+): void {
+  if (!program.invariants?.length && !program.assumptions?.length) return;
+  const topLevelAssumptions = resolveValidationOptions(program, options).topLevelAssumptions;
+  if (topLevelAssumptions !== "allow")
+    for (const statement of program.assumptions ?? [])
+      errors.push({
+        code: "top-level-assumption",
+        message:
+          "Top-level 'assume' statements are disabled by default because they are not enforced at runtime; move 'assume' inside an 'invariant' block or opt in with '// @verdict:validate top_level_assumptions=allow'",
+        span: statement.span,
+      });
+  const signatures = new Map(
+    program.factDeclarations.map((f) => [f.name + "/" + f.types.length, f.types]),
+  );
+  const defined = new Set([
+    ...signatures.keys(),
+    ...program.clauses.map((c) => c.head.name + "/" + c.head.args.length),
+  ]);
+  if (resolveValidationOptions(program, options).profile !== "general")
+    for (const name of ["allow/3", "deny/3", "authorize/3"]) defined.add(name);
+  const types = new Set(
+    program.factDeclarations.flatMap((f) =>
+      f.types.filter((t) => t.kind === "identity").map((t) => t.name),
+    ),
+  );
+  for (const definition of definitions.values()) {
+    if (definition.kind === "declare" && !primitiveQualifierType(definition.type))
+      types.add(definition.type);
+    if (definition.kind === "const" && definition.value.kind === "identity")
+      types.add(definition.value.typeName);
+  }
+  for (const clause of program.clauses) {
+    const collect = (term: TermNode) => {
+      if (term.kind === "identity") types.add(term.typeName);
+      if (term.kind === "qualified-variable") types.add(term.qualifier);
+    };
+    clause.head.args.forEach(collect);
+    if (clause.body) visitBodyTerms(clause.body, collect);
+  }
+  for (const block of program.invariants ?? []) {
+    if (!block.statements.some((s) => s.kind === "assert"))
+      errors.push({
+        code: "empty-invariant",
+        message: "Invariant requires at least one assertion",
+        span: block.span,
+      });
+  }
+  for (const statement of [
+    ...(program.assumptions ?? []),
+    ...(program.invariants ?? []).flatMap((block) => block.statements),
+  ]) {
+    const variableTypes = new Map<string, string>();
+    for (const expression of [statement.constraint, statement.body]) {
+      if (!expression) continue;
+      visitBodyPredicates(expression, (pred) => {
+        checkPredicateTermCount(pred, errors);
+        const key = pred.name + "/" + pred.args.length;
+        if (!defined.has(key))
+          errors.push({
+            code: "undefined-predicate",
+            message: "Undefined predicate " + key,
+            span: pred.span,
+          });
+        const signature = signatures.get(key);
+        pred.args.forEach((term, index) => {
+          const type = signature?.[index];
+          const expected = type?.kind === "identity" ? type.name : type?.kind;
+          const scalar = term.kind === "runtime" ? definitions.get(term.name) : undefined;
+          const literal = scalar?.kind === "const" ? scalar.value : term;
+          const actual =
+            scalar?.kind === "declare"
+              ? scalar.type
+              : literal.kind === "qualified-variable"
+                ? literal.qualifier
+                : literal.kind === "identity"
+                  ? literal.typeName
+                  : literal.kind === "integer"
+                    ? "int"
+                    : literal.kind === "string" || literal.kind === "boolean"
+                      ? literal.kind
+                      : undefined;
+          const name =
+            term.kind === "qualified-variable"
+              ? term.variable.name
+              : term.kind === "variable"
+                ? term.name
+                : undefined;
+          const concreteExpected =
+            expected && !["any", "primitive", "literal"].includes(expected) ? expected : undefined;
+          const inferred = actual ?? concreteExpected;
+          if (name && inferred) {
+            const previous = variableTypes.get(name);
+            if (previous && previous !== inferred)
+              errors.push({
+                code: "conflicting-variable-type",
+                message: "Conflicting types for " + name,
+                span: term.span,
+              });
+            variableTypes.set(name, inferred);
+          }
+          if (concreteExpected && actual && actual !== concreteExpected)
+            errors.push({
+              code: "argument-type-mismatch",
+              message: "Expected " + expected + ", got " + actual,
+              span: term.span,
+            });
+        });
+      });
+      visitBodyTerms(expression, (term) => {
+        if (term.kind === "runtime" && !definitions.has(term.name))
+          errors.push(undeclaredScalar(term.name, term.span));
+        if (
+          term.kind === "qualified-variable" &&
+          !primitiveQualifierType(term.qualifier) &&
+          !types.has(term.qualifier)
+        )
+          errors.push({
+            code: "unknown-type-qualifier",
+            message: "Unknown type " + term.qualifier,
+            span: term.span,
+          });
+      });
+    }
+  }
 }
 
 /** Validate Phase 1 definitions and every Phase 2 assignment against its effective scope. */

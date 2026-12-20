@@ -37,6 +37,8 @@ function formatProgram(node: SyntaxNode): string {
       node.child(i)!.type === "query_block" ||
       node.child(i)!.type === "delete_statement" ||
       node.child(i)!.type === "test_block" ||
+      node.child(i)!.type === "invariant_block" ||
+      node.child(i)!.type === "assume_statement" ||
       node.child(i)!.type === "fact_declaration" ||
       isScalarStatement(node.child(i)!)
     ) {
@@ -70,6 +72,8 @@ function formatProgram(node: SyntaxNode): string {
       child.type === "query_block" ||
       child.type === "delete_statement" ||
       child.type === "test_block" ||
+      child.type === "invariant_block" ||
+      child.type === "assume_statement" ||
       child.type === "fact_declaration" ||
       isScalarStatement(child)
     ) {
@@ -152,8 +156,9 @@ function formatStatement(node: SyntaxNode): string {
     if (findChildByType(node, "comment")) return node.text;
     return `@profile(${findChildByType(node, "string")!.text})`;
   }
-  if (node.type === "test_block")
-    return formatBlock(node, `test ${findChildByType(node, "string")!.text}`);
+  if (node.type === "test_block" || node.type === "invariant_block")
+    return formatBlock(node, `${node.firstChild!.text} ${findChildByType(node, "string")!.text}`);
+  if (node.type === "assume_statement") return formatAssume(node);
   if (node.type === "query_block") {
     const label = findChildByType(node, "label")?.text;
     return formatBlock(node, `${label === undefined ? "" : `${label}: `}query`);
@@ -253,7 +258,9 @@ function formatAssertion(node: SyntaxNode): string {
     if (part.type === "comment") comments.push(part.text);
     else part.namedChildren.filter(isNode).forEach(collect);
   };
-  collect(node);
+  for (const child of node.namedChildren.filter(isNode)) {
+    if (child.type !== "body") collect(child);
+  }
   const predicate = findChildByType(node, "predicate")!;
   const negated = node.children.filter(isNode).some((part) => part.type === "not");
   const queried = node.children.filter(isNode).some((part) => part.type === "?");
@@ -265,6 +272,8 @@ function formatAssertion(node: SyntaxNode): string {
     const values = predicates.map((part) => formatPredicate(part).text);
     statement += ` ${comparison.text} ${values.length ? `{ ${values.join(", ")} }` : "{}"}`;
   }
+  const body = findChildByType(node, "body");
+  if (body) statement += " if\n" + formatBody(body, 1);
   return [...comments, statement + ";"].join("\n");
 }
 
@@ -313,17 +322,33 @@ function formatClause(node: SyntaxNode): string {
   result += predicateText;
 
   if (body) {
-    // The body's named child is the expression (or_expr, and_expr, predicate, etc.).
-    // The body may also contain anonymous '(' ')' tokens if the user wrote `if (expr)`.
-    const expr = body.namedChildren.filter(isNode).find((c) => c.type !== "comment")!;
-    const bodyParenWrapped = isParenthesized(body, expr);
-    const formatted = formatExpression(expr, bodyParenWrapped ? 0 : 1);
-    const wrappedFormatted = bodyParenWrapped ? "  (" + formatted + ")" : formatted;
-    result += " if\n" + wrappedFormatted;
+    result += " if\n" + formatBody(body, 1);
   }
 
   result += node.type === "query_statement" ? "?;" : ";";
   return result;
+}
+
+/** Format a constraint inline, followed by an optional multiline condition. */
+function formatAssume(node: SyntaxNode): string {
+  const constraint = node.childForFieldName("constraint")!;
+  const condition = node.namedChildren.filter(isNode).filter((child) => child.type === "body")[1];
+  let statement = "assume " + formatBody(constraint, 0);
+  if (condition) statement += " if\n" + formatBody(condition, 1);
+  const comments = [
+    ...node.namedChildren.filter(isNode).filter((child) => child.type === "comment"),
+    ...constraint.descendantsOfType("comment").filter(isNode),
+  ];
+  return [...comments.map((comment) => comment.text), statement + ";"].join("\n");
+}
+
+/** Format a body expression, preserving parentheses around the root expression. */
+function formatBody(body: SyntaxNode, indent: number): string {
+  const expr = body.namedChildren.filter(isNode).find((child) => child.type !== "comment")!;
+  if (isParenthesized(body, expr)) {
+    return "  ".repeat(indent) + "(" + formatExpression(expr, 0) + ")";
+  }
+  return formatExpression(expr, indent);
 }
 
 // ---------------------------------------------------------------------------

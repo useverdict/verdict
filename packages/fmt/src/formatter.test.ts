@@ -437,3 +437,25 @@ it("formats row filters without changing grouping or quoted values", async () =>
   );
   expect(await format(formatted)).toBe(formatted);
 });
+
+describe("invariant formatting", () => {
+  it("formats assumptions and conditional assertions idempotently", async () => {
+    const source =
+      'assume a=b if pair(a,b); invariant "isolation" { assume (a=b or not member(a)) if pair(a,b); assert not allow(u:User,_, $now) if member(u) and not blocked(u); }';
+    const expected = [
+      "assume a = b if",
+      "  pair(a, b);",
+      "",
+      'invariant "isolation" {',
+      "  assume (a = b or not member(a)) if",
+      "    pair(a, b);",
+      "  assert not allow(u: User, _, $now) if",
+      "    member(u) and",
+      "    not blocked(u);",
+      "}",
+      "",
+    ].join("\n");
+    expect(await format(source)).toBe(expected);
+    expect(await format(expected)).toBe(expected);
+  });
+});

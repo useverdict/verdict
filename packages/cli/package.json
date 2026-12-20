@@ -50,6 +50,7 @@
     "@useverdict/runtime": "workspace:*",
     "@useverdict/values": "workspace:*",
     "@useverdict/verdict": "workspace:*",
+    "@useverdict/verify": "workspace:*",
     "ajv": "^8.18.0",
     "citty": "^0.2.1",
     "minisearch": "^7.2.0",

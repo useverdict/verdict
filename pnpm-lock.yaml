@@ -220,6 +220,9 @@ importers:
       '@useverdict/verdict':
         specifier: workspace:*
         version: link:../verdict
+      '@useverdict/verify':
+        specifier: workspace:*
+        version: link:../verify
       ajv:
         specifier: ^8.18.0
         version: 8.20.0
@@ -494,6 +497,31 @@ importers:
       pg:
         specifier: ^8.16.3
         version: 8.23.1
+      tsdown:
+        specifier: ^0.21.4
+        version: 0.21.10(typescript@5.8.2)
+      typescript:
+        specifier: ^5.8.2
+        version: 5.8.2
+      vitest:
+        specifier: ^4.1.0
+        version: 4.1.12(@types/node@24.19.4)(vite@8.4.0(@types/node@24.19.4)(esbuild@0.28.2)(tsx@4.23.15)(yaml@2.9.1))
+
+  packages/verify:
+    dependencies:
+      '@useverdict/language':
+        specifier: workspace:*
+        version: link:../language
+      z3-solver:
+        specifier: ^5.5.0
+        version: 5.5.0
+    devDependencies:
+      '@types/node':
+        specifier: ^24.19.0
+        version: 24.19.4
+      '@useverdict/runtime':
+        specifier: workspace:*
+        version: link:../runtime
       tsdown:
         specifier: ^0.21.4
         version: 0.21.10(typescript@5.8.2)
@@ -1355,6 +1383,9 @@ packages:
     resolution: {integrity: sha512-fCGiQvmHghhf858e/SVGh2aUo/FsbtB5qB8bifo6ygHK5OMcGna56FUvS0IrYvo+unYwIi1nCklEh/KUaOKVmg==}
     engines: {node: ^22.18.0 || >=24.11.0}
 
+  async-mutex@0.3.2:
+    resolution: {integrity: sha512-HuTK7E7MT7jZEh1P9GtRW9+aTWiDWWi9InbZ5hjxrnRa39KS4BW04+xLBhYNS2aXhHUIKZSw3gj4Pn1pj+qGAA==}
+
   birpc@4.2.0:
     resolution: {integrity: sha512-KxgKcZPfrtzJDDALHPguGpGJUrzdgpymyiQQgzFjWreHMOpWrnFNVREr5J48x2DBh8ZVioscrV1SBkDipGiX+Q==}
 
@@ -2036,6 +2067,10 @@ packages:
     engines: {node: '>= 14.6'}
     hasBin: true
 
+  z3-solver@5.5.0:
+    resolution: {integrity: sha512-veHTRw8nhnR/oTEUofs1w5/VlKSsyMTI0BVC4afAJPQXPJPTerZrru8uAtOmNRW8snSEdKiTKrAm3qWFhgbEFg==}
+    engines: {node: '>=16'}
+
 snapshots:
 
   '@babel/generator@8.0.0-rc.3':
@@ -2642,6 +2677,10 @@ snapshots:
       estree-walker: 3.0.3
       pathe: 2.0.3
 
+  async-mutex@0.3.2:
+    dependencies:
+      tslib: 2.9.1
+
   birpc@4.2.0: {}
 
   bun-types@1.4.5:
@@ -3059,8 +3098,7 @@ snapshots:
       - synckit
       - vue-tsc
 
-  tslib@2.9.1:
-    optional: true
+  tslib@2.9.1: {}
 
   tsx@4.23.15:
     dependencies:
@@ -3150,3 +3188,7 @@ snapshots:
   xtend@4.0.2: {}
 
   yaml@2.9.1: {}
+
+  z3-solver@5.5.0:
+    dependencies:
+      async-mutex: 0.3.2
