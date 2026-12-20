@@ -30,19 +30,28 @@ async function invoke(path: string[], args: string[]) {
 }
 
 describe("shared command invocation", () => {
-  it("generates a catalog through stdout or --output and checks saved mappings for drift", async () => {
+  it("generates a catalog via verdict generate and checks saved mappings for drift", async () => {
     const directory = mkdtempSync(join(tmpdir(), "verdict-catalog-"));
     const file = join(directory, "policy.vd");
+    const config = join(directory, "verdict.gen.yaml");
     const output = join(directory, "verdict.catalog.json");
     writeFileSync(
       file,
       `@database("sqlite") @table("members", user_id:"text") declare member(User);
 @context declare request(User);`,
     );
+    writeFileSync(
+      config,
+      `version: 1
+policy: ./policy.vd
+catalog: ./verdict.catalog.json
+`,
+    );
     try {
-      const generated = await invoke(["generate", "catalog"], [file]);
-      expect(generated.exitCode).toBe(0);
-      const catalog = JSON.parse(generated.rawStdout);
+      const generated = await invoke(["generate"], ["--config", config]);
+      expect(generated.exitCode, JSON.stringify(generated.stderr)).toBe(0);
+      expect(generated.rawStdout).toBe("");
+      const catalog = JSON.parse(readFileSync(output, "utf8"));
       expect(catalog).toEqual([
         {
           predicate: "member",
@@ -60,19 +69,12 @@ describe("shared command invocation", () => {
         },
       ]);
       vi.restoreAllMocks();
-      const saved = await invoke(["generate", "catalog"], [file, "--output", output]);
-      expect(saved.exitCode).toBe(0);
-      expect(saved.rawStdout).toBe("");
-      expect(JSON.parse(readFileSync(output, "utf8"))).toEqual(catalog);
-      vi.restoreAllMocks();
-      const checked = await invoke(["generate", "catalog"], [file, "--check", output]);
+      const checked = await invoke(["generate"], ["--config", config, "--check"]);
       expect(checked.exitCode).toBe(0);
-      expect(checked.rawStdout).toBe("");
-      writeFileSync(output, "{}");
+      writeFileSync(output, "[]\n");
       vi.restoreAllMocks();
-      const drift = await invoke(["generate", "catalog"], [file, "--check", output]);
+      const drift = await invoke(["generate"], ["--config", config, "--check"]);
       expect(drift.exitCode).toBe(1);
-      expect(drift.rawStdout).toBe("");
       expect(drift.stderr).toEqual([[expect.stringContaining("differs or is missing")]]);
     } finally {
       rmSync(directory, { recursive: true, force: true });
@@ -83,6 +85,8 @@ describe("shared command invocation", () => {
 it("formats, validates, tests and exports a filtered authorization policy", async () => {
   const dir = mkdtempSync(join(tmpdir(), "verdict-where-"));
   const file = join(dir, "policy.vd");
+  const config = join(dir, "verdict.gen.yaml");
+  const catalogPath = join(dir, "verdict.catalog.json");
   try {
     writeFileSync(
       file,
@@ -99,6 +103,13 @@ it("formats, validates, tests and exports a filtered authorization policy", asyn
         assert allow(User:alice, "read", Document:report);
       }`,
     );
+    writeFileSync(
+      config,
+      `version: 1
+policy: ./policy.vd
+catalog: ./verdict.catalog.json
+`,
+    );
     for (const [command, ...args] of [
       ["fmt", "--write"],
       ["fmt", "--check"],
@@ -112,8 +123,9 @@ it("formats, validates, tests and exports a filtered authorization policy", asyn
         expect(result.stdout.join("")).toContain("uses supplied rows (1 assertion)");
       vi.restoreAllMocks();
     }
-    const catalog = await invoke(["generate", "catalog"], [file]);
-    expect(JSON.parse(catalog.rawStdout)[0]).toMatchObject({
+    const generated = await invoke(["generate"], ["--config", config]);
+    expect(generated.exitCode, JSON.stringify(generated.stderr)).toBe(0);
+    expect(JSON.parse(readFileSync(catalogPath, "utf8"))[0]).toMatchObject({
       terms: [{ physicalType: "text" }],
       where: { kind: "and", right: { value: "client" } },
     });

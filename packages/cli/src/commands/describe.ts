@@ -16,7 +16,7 @@ export function createDescribeDefinition(getRegistry: () => CommandRegistry) {
     summary: "Inspect a command's inputs, results and effects",
     description:
       "Inspect a command or alias without running it. Use separate path arguments or quote paths containing spaces. Report arguments, results, effects, and limitations. File-content schemas appear at input.fileSchema in JSON mode.",
-    examples: ['verdict describe "generate catalog" --json', "verdict describe validate --json"],
+    examples: ["verdict describe generate --json", "verdict describe validate --json"],
     scope: "local",
     effects: [],
     availability: { status: "available" },

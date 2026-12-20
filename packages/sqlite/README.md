@@ -13,7 +13,15 @@ Requires Node.js 24 or later for `@useverdict/sqlite/node`.
 
 ## Usage (`node:sqlite`)
 
-Run `npx verdict generate catalog policy.vd --output verdict.catalog.json` with a program that declares `@database("sqlite")`. The JSON file lists the tables and columns that supply facts. Pass the array as `sources` when creating the SQLite source.
+Create `verdict.gen.yaml` with a program that declares `@database("sqlite")`:
+
+```yaml
+version: 1
+policy: policy.vd
+catalog: verdict.catalog.json
+```
+
+Run `npx verdict generate`. The JSON file lists the tables and columns that supply facts. Pass the array as `sources` when creating the SQLite source.
 
 ```ts
 import { readFileSync } from "node:fs";

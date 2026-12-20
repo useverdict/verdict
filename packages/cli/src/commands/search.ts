@@ -16,7 +16,7 @@ export function createSearchDefinition(getRegistry: () => CommandRegistry) {
     summary: "Find installed commands by intent",
     description:
       "Find installed commands for a task. Return up to five matches by default; use --limit to request more. Results include unavailable commands and their reasons. No matches returns an empty list and exits successfully.",
-    examples: ['verdict search "generate catalog" --json', 'verdict search "format policy"'],
+    examples: ['verdict search "generate" --json', 'verdict search "format policy"'],
     scope: "local",
     effects: [],
     availability: { status: "available" },
