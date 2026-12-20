@@ -120,13 +120,34 @@ query { selected: value(?v)?; }`,
   assert.equal(run(["fmt", "unformatted.vd"]), formatted);
   assert.equal(run(["fmt"], { input: unformatted }), formatted);
   await checkLsp();
-  run(["generate", "catalog", "policy.vd", "--output", "catalog.json"]);
+  writeFileSync(
+    join(cwd, "verdict.gen.yaml"),
+    `version: 1
+policy: ./policy.vd
+authorize:
+  Document:
+    actions: [read]
+    operations: [authorize]
+catalog: ./catalog.json
+typescript:
+  out: ./generated
+sql:
+  inline:
+    - src: ./query.sql
+      out: ./query.gen.sql
+`,
+  );
+  writeFileSync(
+    join(cwd, "query.sql"),
+    "SELECT d.id FROM documents d WHERE verdict.is_authorized(User($1::text), 'read', Document(d.id));\n",
+  );
+  run(["generate"]);
+  run(["generate", "--check"]);
   assert.equal(JSON.parse(readFileSync(join(cwd, "catalog.json"), "utf8"))[0].table, "documents");
+  assert.ok(readFileSync(join(cwd, "generated/verdict.gen.ts"), "utf8").includes("createVerdict"));
+  assert.ok(readFileSync(join(cwd, "query.gen.sql"), "utf8").includes("SELECT"));
   assert.ok(JSON.parse(run(["commands", "--json"])).commands.some(({ path }) => path[0] === "lsp"));
-  assert.deepEqual(JSON.parse(run(["describe", "generate", "catalog", "--json"])).path, [
-    "generate",
-    "catalog",
-  ]);
+  assert.deepEqual(JSON.parse(run(["describe", "generate", "--json"])).path, ["generate"]);
   assert.deepEqual(JSON.parse(run(["search", "format source", "--json"])).matches[0].command.path, [
     "fmt",
   ]);
