@@ -1,0 +1,118 @@
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const mode = process.argv[2] ?? "smoke";
+
+if (mode !== "smoke" && mode !== "full") {
+  console.error(`Invalid mode "${mode}" (expected "smoke" or "full").`);
+  process.exit(1);
+}
+
+const seeds =
+  mode === "full"
+    ? { level1: 250, level2Pg: 250, level2Sqlite: 125, negative: 500 }
+    : { level1: 25, level2Pg: 20, level2Sqlite: 15, negative: 150 };
+
+const tscBin = join(repoRoot, "node_modules", ".bin", "tsc");
+const conformanceBin = join(repoRoot, "node_modules", ".bin", "verdict-conformance");
+const workerEntry = "./test/conformance-worker/dist/cli.js";
+const outDir = process.env.CONFORMANCE_OUT_DIR ?? join(tmpdir(), "verdict-conformance-reproducers");
+
+if (!existsSync(conformanceBin)) {
+  console.error(`Missing ${conformanceBin}. Run "pnpm install" first.`);
+  process.exit(1);
+}
+
+function run(command, args, label) {
+  console.log(`\n==> ${label}`);
+  execFileSync(command, args, {
+    cwd: repoRoot,
+    stdio: "inherit",
+    env: process.env,
+  });
+}
+
+function workerSpec(name, flagArgs) {
+  return `${name}=node ${workerEntry} ${flagArgs}`;
+}
+
+run(tscBin, ["-p", "test/conformance-worker/tsconfig.json"], "Compile conformance worker");
+
+run(
+  conformanceBin,
+  [
+    "reproducers",
+    "--suite",
+    "ts",
+    "--worker",
+    workerSpec("postgres-1to1", "--stdio --backend postgres-1to1"),
+  ],
+  "Replay TypeScript regression reproducers",
+);
+
+run(
+  conformanceBin,
+  [
+    "level1",
+    "--worker",
+    workerSpec("sqlite-split", "--stdio --backend sqlite-split"),
+    "--worker",
+    workerSpec("postgres-1to1", "--stdio --backend postgres-1to1"),
+    "--seeds",
+    String(seeds.level1),
+    "--out-dir",
+    outDir,
+  ],
+  `Level 1 (${mode}: ${seeds.level1} seeds)`,
+);
+
+run(
+  conformanceBin,
+  [
+    "level2",
+    "--dialect",
+    "pg",
+    "--worker",
+    workerSpec("postgres-mapped", "--stdio --backend postgres-mapped"),
+    "--seeds",
+    String(seeds.level2Pg),
+    "--out-dir",
+    outDir,
+  ],
+  `Level 2 PostgreSQL (${mode}: ${seeds.level2Pg} seeds)`,
+);
+
+run(
+  conformanceBin,
+  [
+    "level2",
+    "--dialect",
+    "sqlite",
+    "--worker",
+    workerSpec("sqlite-mapped", "--stdio --backend sqlite-mapped"),
+    "--seeds",
+    String(seeds.level2Sqlite),
+    "--out-dir",
+    outDir,
+  ],
+  `Level 2 SQLite (${mode}: ${seeds.level2Sqlite} seeds)`,
+);
+
+run(
+  conformanceBin,
+  [
+    "negative",
+    "--strict",
+    "--worker",
+    workerSpec("ts-negative", "--negative-stdio"),
+    "--seeds",
+    String(seeds.negative),
+    "--out-dir",
+    outDir,
+  ],
+  `Negative strict (${mode}: ${seeds.negative} seeds)`,
+);

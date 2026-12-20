@@ -4,3 +4,7 @@ packages:
 allowBuilds:
   esbuild: true
   tree-sitter-cli: true
+
+minimumReleaseAgeExclude:
+  - "@useverdict/conformance@0.1.0"
+  - "@useverdict/oracle@0.1.0"
