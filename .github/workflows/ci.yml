@@ -37,3 +37,10 @@ jobs:
         run: pnpm --filter @useverdict/cli check:conventions
       - name: Verify packed packages
         run: pnpm check:packages
+
+  conformance:
+    name: Conformance
+    uses: useverdict/verdict-conformance/.github/workflows/certify.yml@main
+    with:
+      sdk: ts
+      mode: ${{ github.head_ref == 'changeset-release/main' && 'release' || 'smoke' }}

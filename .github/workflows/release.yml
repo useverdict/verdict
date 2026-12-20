@@ -225,8 +225,18 @@ jobs:
           appendFileSync(out, `cli_version=${cliTarget?.version ?? ""}\n`);
           EOF
 
-  npm:
+  conformance:
+    name: Certify release conformance
     needs: validate
+    if: needs.validate.outputs.phase == 'stage'
+    uses: useverdict/verdict-conformance/.github/workflows/certify.yml@main
+    with:
+      sdk: ts
+      mode: release
+      sdk_ref: ${{ needs.validate.outputs.commit }}
+
+  npm:
+    needs: [validate, conformance]
     name: Stage npm packages
     environment: npm-publish
     if: needs.validate.outputs.phase == 'stage'
