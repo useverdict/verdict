@@ -18,6 +18,14 @@
           },
           {
             "type": "SYMBOL",
+            "name": "invariant_block"
+          },
+          {
+            "type": "SYMBOL",
+            "name": "assume_statement"
+          },
+          {
+            "type": "SYMBOL",
             "name": "database_directive"
           },
           {
@@ -121,6 +129,14 @@
                       {
                         "type": "STRING",
                         "value": "let"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "invariant"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "assume"
                       }
                     ]
                   },
@@ -651,6 +667,14 @@
               {
                 "type": "STRING",
                 "value": "let"
+              },
+              {
+                "type": "STRING",
+                "value": "invariant"
+              },
+              {
+                "type": "STRING",
+                "value": "assume"
               }
             ]
           },
@@ -915,6 +939,156 @@
         }
       ]
     },
+    "invariant_block": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "invariant"
+        },
+        {
+          "type": "SYMBOL",
+          "name": "string"
+        },
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "assume_statement"
+              },
+              {
+                "type": "ALIAS",
+                "content": {
+                  "type": "SYMBOL",
+                  "name": "invariant_assertion"
+                },
+                "named": true,
+                "value": "assertion_statement"
+              }
+            ]
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        }
+      ]
+    },
+    "assume_statement": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "assume"
+        },
+        {
+          "type": "FIELD",
+          "name": "constraint",
+          "content": {
+            "type": "SYMBOL",
+            "name": "body"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "if"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "body"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ";"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "invariant_assertion": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "assert"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": "not"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "SYMBOL",
+          "name": "predicate"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "if"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "body"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ";"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
     "assertion_statement": {
       "type": "SEQ",
       "members": [
@@ -1110,6 +1284,14 @@
                       {
                         "type": "STRING",
                         "value": "let"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "invariant"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "assume"
                       }
                     ]
                   },
@@ -1215,6 +1397,14 @@
                       {
                         "type": "STRING",
                         "value": "let"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "invariant"
+                      },
+                      {
+                        "type": "STRING",
+                        "value": "assume"
                       }
                     ]
                   },
@@ -1302,6 +1492,14 @@
               {
                 "type": "STRING",
                 "value": "let"
+              },
+              {
+                "type": "STRING",
+                "value": "invariant"
+              },
+              {
+                "type": "STRING",
+                "value": "assume"
               }
             ]
           },
@@ -1429,6 +1627,14 @@
                 {
                   "type": "SYMBOL",
                   "name": "_underscore_name"
+                },
+                {
+                  "type": "STRING",
+                  "value": "invariant"
+                },
+                {
+                  "type": "STRING",
+                  "value": "assume"
                 }
               ]
             },
@@ -1821,6 +2027,14 @@
               {
                 "type": "STRING",
                 "value": "let"
+              },
+              {
+                "type": "STRING",
+                "value": "invariant"
+              },
+              {
+                "type": "STRING",
+                "value": "assume"
               }
             ]
           },
@@ -1964,6 +2178,14 @@
               {
                 "type": "STRING",
                 "value": "let"
+              },
+              {
+                "type": "STRING",
+                "value": "invariant"
+              },
+              {
+                "type": "STRING",
+                "value": "assume"
               }
             ]
           },
@@ -2107,6 +2329,14 @@
                 {
                   "type": "SYMBOL",
                   "name": "_underscore_name"
+                },
+                {
+                  "type": "STRING",
+                  "value": "invariant"
+                },
+                {
+                  "type": "STRING",
+                  "value": "assume"
                 }
               ]
             },
@@ -2170,6 +2400,14 @@
         {
           "type": "STRING",
           "value": "let"
+        },
+        {
+          "type": "STRING",
+          "value": "invariant"
+        },
+        {
+          "type": "STRING",
+          "value": "assume"
         }
       ]
     },

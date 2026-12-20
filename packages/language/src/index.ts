@@ -31,6 +31,7 @@ export {
   type ExecutionMode,
   type ValidationProfile,
   type NegationValidation,
+  type TopLevelAssumptionsValidation,
   type ProgramValidationOptions,
 } from "./validation-directives.js";
 export { validateProgramWarnings, type ProgramWarning } from "./warnings.js";
@@ -53,6 +54,8 @@ export type {
   ScalarAssignment,
   QueryBlockNode,
   TestBlockNode,
+  InvariantBlockNode,
+  InvariantStatement,
   FactDeclarationNode,
   FactDeclarationType,
   ClauseNode,

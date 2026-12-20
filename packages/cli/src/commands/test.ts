@@ -10,20 +10,76 @@ import { jsonArg } from "../config.js";
 import { readFileSync } from "node:fs";
 import { stringifyValues, toJsonValues } from "@useverdict/values";
 import type { TestReport as RuntimeTestReport } from "@useverdict/runtime";
+import type { InvariantResult } from "@useverdict/verify";
 import type { HumanRecord } from "../command-definition.js";
 
 type TestReport = RuntimeTestReport & {
   file: string;
+  invariants: InvariantResult[];
+  solverStartupMs?: number;
   diagnostics: { position: number; message: string }[];
 };
 const testReportSchema = {
   type: "object",
-  required: ["file", "passed", "tests", "diagnostics"],
+  required: ["file", "passed", "tests", "invariants", "diagnostics"],
   additionalProperties: false,
   properties: {
     file: { type: "string" },
     passed: { type: "boolean" },
+    solverStartupMs: { type: "number" },
     diagnostics: { type: "array", items: diagnosticSchema },
+    invariants: {
+      type: "array",
+      items: {
+        type: "object",
+        required: ["name", "position", "status", "durationMs", "assertions"],
+        additionalProperties: false,
+        properties: {
+          name: { type: "string" },
+          position: { type: "integer" },
+          status: { enum: ["pass", "fail", "unknown"] },
+          durationMs: { type: "number" },
+          recursionBound: { type: "integer" },
+          assertions: {
+            type: "array",
+            items: {
+              type: "object",
+              required: ["position", "status", "durationMs"],
+              additionalProperties: false,
+              properties: {
+                position: { type: "integer" },
+                status: { enum: ["pass", "fail", "unknown"] },
+                durationMs: { type: "number" },
+                error: { type: "string" },
+                counterexample: {
+                  type: "object",
+                  required: ["facts", "runtime", "violatedCall", "regressionTestSource"],
+                  additionalProperties: false,
+                  properties: {
+                    facts: { type: "array", items: { type: "string" } },
+                    runtime: { type: "object", additionalProperties: { type: "string" } },
+                    violatedCall: { type: "string" },
+                    regressionTestSource: { type: "string" },
+                    implicatedRules: {
+                      type: "array",
+                      items: {
+                        type: "object",
+                        required: ["position", "summary"],
+                        additionalProperties: false,
+                        properties: {
+                          position: { type: "integer" },
+                          summary: { type: "string" },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
     tests: {
       type: "array",
       items: {
@@ -50,13 +106,13 @@ export const testDefinition = defineCommandDefinition({
   kind: "finite",
   path: ["test"],
   aliases: [],
-  summary: "Run isolated inline tests",
+  summary: "Run inline tests and verify invariants",
   description:
-    "Run each inline test in an isolated scope, including fact changes and read-only query blocks with temporary facts and rules. Report predicate-set assertions and diagnostics.",
+    "Run each inline test in an isolated scope and verify any inline invariant blocks across all valid fact states. Report assertions, counterexamples, and diagnostics.",
   examples: ["verdict test policy.vd --json"],
   exitStatuses: [
-    "0: no diagnostics and every assertion passed, including files without inline tests.",
-    "1: a source diagnostic, evaluation error, or failed assertion was reported.",
+    "0: no diagnostics and every inline test and invariant passed, including files without tests or invariants.",
+    "1: a source diagnostic, evaluation error, failed assertion, or failed or unknown invariant was reported.",
   ],
   scope: "local",
   effects: [],
@@ -72,7 +128,7 @@ export const testDefinition = defineCommandDefinition({
     file: {
       type: "positional",
       required: true,
-      description: "Path to a .vd file containing inline tests",
+      description: "Path to a .vd file containing inline tests or invariants",
     },
     json: jsonArg,
   },
@@ -80,7 +136,8 @@ export const testDefinition = defineCommandDefinition({
   normalize: (args) => ({ file: args.file, source: readFileSync(args.file, "utf-8") }),
   handler: async ({ file, source }) => {
     const { testSource } = await import("@useverdict/runtime/node");
-    const { ProgramValidationError, ParseError, LexError } = await import("@useverdict/language");
+    const { ProgramValidationError, ParseError, LexError, parseProgram } =
+      await import("@useverdict/language");
     const diagnostics: TestReport["diagnostics"] = [];
     let runtimeReport: RuntimeTestReport = { passed: false, tests: [] };
     try {
@@ -94,9 +151,37 @@ export const testDefinition = defineCommandDefinition({
         diagnostics.push({ position: error.position, message: error.message });
       else throw error;
     }
-    const passed = diagnostics.length === 0 && runtimeReport.passed;
+    let invariants: InvariantResult[] = [];
+    let solverStartupMs: number | undefined;
+    if (!diagnostics.length) {
+      const parsed = parseProgram(source);
+      if (parsed.ok && parsed.program.invariants?.length) {
+        try {
+          const { verifyProgram } = await import("@useverdict/verify");
+          const verification = await verifyProgram(parsed.program);
+          invariants = verification.invariants;
+          solverStartupMs = verification.solverStartupMs;
+        } catch (error) {
+          diagnostics.push({ position: 0, message: String(error) });
+        }
+      }
+    }
+    const passed =
+      diagnostics.length === 0 &&
+      runtimeReport.passed &&
+      invariants.every((i) => i.status === "pass");
     return {
-      result: { source, report: { file, passed, tests: runtimeReport.tests, diagnostics } },
+      result: {
+        source,
+        report: {
+          file,
+          passed,
+          tests: runtimeReport.tests,
+          invariants,
+          solverStartupMs,
+          diagnostics,
+        },
+      },
       exitCode: passed ? 0 : 1,
     };
   },
@@ -106,8 +191,8 @@ export const testDefinition = defineCommandDefinition({
       stream: "stderr",
       text: `${formatLocation(report.file, source, issue.position)}: ${issue.message}`,
     }));
-    if (!report.tests.length && !report.diagnostics.length)
-      records.push({ stream: "stdout", text: "No inline tests found." });
+    if (!report.tests.length && !report.invariants.length && !report.diagnostics.length)
+      records.push({ stream: "stdout", text: "No inline tests or invariants found." });
     for (const test of report.tests) {
       const failed = test.assertions.filter((assertion) => !assertion.passed);
       records.push({
@@ -124,6 +209,42 @@ export const testDefinition = defineCommandDefinition({
           stream: "stderr",
           text: `  ${formatLocation(report.file, source, assertion.position)}: ${assertion.text} failed (${assertion.negated ? "not " : ""}${assertion.comparison}); actual ${stringifyValues(assertion.actual)}; expected ${stringifyValues(assertion.expected)}`,
         });
+    }
+    for (const invariant of report.invariants) {
+      const boundNote =
+        invariant.recursionBound === undefined
+          ? ""
+          : ` (verified up to recursion depth ${invariant.recursionBound})`;
+      records.push({
+        stream: invariant.status === "pass" ? "stdout" : "stderr",
+        text: `${invariant.status.toUpperCase()} ${formatLocation(report.file, source, invariant.position)} invariant "${invariant.name}"${boundNote}`,
+      });
+      for (const assertion of invariant.assertions) {
+        if (assertion.error) {
+          records.push({
+            stream: "stderr",
+            text: `  ${formatLocation(report.file, source, assertion.position)}: ${assertion.error}`,
+          });
+        }
+        if (assertion.counterexample) {
+          records.push({
+            stream: "stderr",
+            text: `  Violation: ${assertion.counterexample.violatedCall}`,
+          });
+          for (const rule of assertion.counterexample.implicatedRules ?? [])
+            records.push({
+              stream: "stderr",
+              text: `  Implicated rule: ${formatLocation(report.file, source, rule.position)} ${rule.summary}`,
+            });
+          records.push({
+            stream: "stderr",
+            text: `  Regression test:\n${assertion.counterexample.regressionTestSource
+              .split("\n")
+              .map((line) => `    ${line}`)
+              .join("\n")}`,
+          });
+        }
+      }
     }
     return records;
   },

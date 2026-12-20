@@ -50,6 +50,7 @@ function checkScopeDiagnostics(scope: SyntaxNode, diagnostics: Diagnostic[]): vo
       "fact_declaration",
       "query_statement",
       "assertion_statement",
+      "assume_statement",
       "commit_block",
       "delete_statement",
     ].includes(node.type),
@@ -61,7 +62,7 @@ function checkScopeDiagnostics(scope: SyntaxNode, diagnostics: Diagnostic[]): vo
   checkTautologicalComparisons(clauses, diagnostics);
   checkContradictoryComparisons(clauses, diagnostics);
   for (const block of scope.namedChildren.filter((node) =>
-    ["test_block", "query_block"].includes(node.type),
+    ["test_block", "query_block", "invariant_block"].includes(node.type),
   ))
     checkScopeDiagnostics(block, diagnostics);
 }
@@ -385,7 +386,11 @@ function isTermNode(node: SyntaxNode): boolean {
 function collectAllPredicates(statement: SyntaxNode): SyntaxNode[] {
   if (statement.type === "fact_declaration") return [statement];
   const predicates: SyntaxNode[] = [];
-  if (statement.type === "assertion_statement" || statement.type === "commit_block") {
+  if (
+    statement.type === "assertion_statement" ||
+    statement.type === "assume_statement" ||
+    statement.type === "commit_block"
+  ) {
     walkCST(statement, (node) => {
       if (node.type === "predicate" || node.type === "property_access") predicates.push(node);
     });
