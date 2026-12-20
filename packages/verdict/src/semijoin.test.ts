@@ -54,14 +54,15 @@ it("specializes forwarded actions and keeps membership comparisons native", () =
   expect(edit.sql).toContain('"f"."id" IN (SELECT');
   expect(edit.sql).not.toMatch(/\bWITH\b|DISTINCT|to_jsonb|#>>|UNION(?! ALL)/);
   expect(edit.sql).toContain(" < ");
-  expect(edit.parameters).toContain("editor");
+  expect(edit.sql).toContain("'editor'");
+  expect(edit.parameters).not.toContain("editor");
   expect(edit.sql).toContain("VALUES");
-  expect(edit.parameters).not.toContain("view");
-  expect(edit.parameters).not.toContain("viewer");
-  expect(client.sql.exists(actor, "view", folder, options).parameters).toContain("viewer");
+  expect(edit.sql).not.toContain("'view'");
+  expect(edit.sql).not.toContain("'viewer'");
+  expect(client.sql.exists(actor, "view", folder, options).sql).toContain("'viewer'");
   expect(
     client.sql.exists(actor, "edit", folder, { ...options, strategy: "correlated" }).sql,
-  ).toContain("EXISTS (WITH");
+  ).toContain("EXISTS (");
   expect(enumeration.sql.match(/SELECT DISTINCT/g)).toHaveLength(1);
 });
 

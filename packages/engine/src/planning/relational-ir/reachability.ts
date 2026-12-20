@@ -25,6 +25,7 @@ export function reachabilityChildren(op: ReachabilityCheck): readonly Operator[]
 export function selectReachability(
   plan: RelationalPlan,
   lowerSource: (semantic: SemanticPlan) => RelationalPlan,
+  strategy: ReachabilityCheck["strategy"] = "resource-first-v1",
 ): RelationalPlan {
   const analysis = plan.semantic.authorizationReachability;
   if (!analysis || (plan.semantic.result.kind !== "check" && plan.semantic.result.kind !== "proof"))
@@ -380,7 +381,7 @@ export function selectReachability(
       ...original,
       kind: "reachability-check",
       version: REACHABILITY_OPERATOR_VERSION,
-      strategy: "resource-first-v1",
+      strategy,
       source: candidate,
       outputs: original.columns.map((column, position) => ({ column, key: key[position] })),
       calls: [...new Set(invocations.map((invocation) => invocation.call))],
@@ -521,6 +522,7 @@ export function selectReachability(
     ...(proof ? { checkWithProof: proof } : {}),
     proofSource: plan.proofSource ? { ...plan.proofSource, definitions: [] } : undefined,
     reachabilitySource: {
+      strategy,
       semantic: source,
       recoveryReferences: [...recoveryReferences],
       definitions: [...sourceDefinitions, ...(plan.proofSource?.definitions ?? [])],

@@ -1,4 +1,4 @@
-import type { GroundTerm, Query, Rule } from "../../types.js";
+import type { GroundTerm, Query, Rule, RuleProvenance } from "../../types.js";
 
 export type Immutable<T> = T extends object ? { readonly [K in keyof T]: Immutable<T[K]> } : T;
 
@@ -210,6 +210,7 @@ export type RelationDefinition = {
   readonly typeRestriction?: {
     readonly sourceDefinition: DefinitionId;
     readonly arguments: readonly TermType[];
+    readonly literals?: readonly (ProgramLiteralId | null)[];
   };
 };
 
@@ -335,6 +336,7 @@ export type SemanticDefinitions = {
   readonly definitions: readonly RelationDefinition[];
   readonly regions: readonly FixedpointRegion[];
   readonly provenance: readonly Provenance[];
+  readonly ruleProvenance?: readonly (RuleProvenance | undefined)[];
 };
 
 /** Source clauses of a recognized binary linear recursion. */

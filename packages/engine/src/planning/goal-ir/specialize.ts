@@ -318,6 +318,7 @@ export function selectSource(
           reference: { ...d.reference, specialization: identity.key },
         })),
       })),
+    ...(policy.ruleProvenance ? { ruleProvenance: policy.ruleProvenance } : {}),
     provenance: [
       ...policy.provenance.filter((p) => selectedGoals.has(p.node)),
       { node: root.id, ruleIndex: null, clause: null, role: "query" },

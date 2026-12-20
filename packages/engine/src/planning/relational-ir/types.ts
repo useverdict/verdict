@@ -69,12 +69,12 @@ export type Operator = Base &
       }
     | { readonly kind: "exists"; readonly input: Operator }
   );
-export type AuthorizationReachabilityStrategy = "baseline" | "resource-first-v1";
+export type AuthorizationReachabilityStrategy = "baseline" | "resource-first-v1" | "actor-first-v1";
 export type ReachabilitySource = Extract<ReachabilityCandidate, { kind: "recognized" }>;
 export type ReachabilityCheck = {
   readonly kind: "reachability-check";
   readonly version: "reachability-check-v1";
-  readonly strategy: "resource-first-v1";
+  readonly strategy: Exclude<AuthorizationReachabilityStrategy, "baseline">;
   readonly source: ReachabilitySource;
   readonly calls: readonly string[];
   readonly outputs: readonly { readonly column: Column; readonly key: Column }[];
@@ -120,6 +120,7 @@ export type RelationalPlan = {
   };
   /** Source templates are descriptors; their presence does not retain execution closures. */
   readonly reachabilitySource?: {
+    readonly strategy: ReachabilityCheck["strategy"];
     readonly semantic: SemanticPlan;
     readonly definitions: readonly RelationalDefinition[];
     readonly proof?: SuccessfulTrace;

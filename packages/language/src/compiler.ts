@@ -15,29 +15,35 @@ export class CompileError extends Error {
  * Expand attribute lookups before structurally translating the AST.
  * Semantic checks belong to program validation.
  */
-export function compile(source: ClauseNode): Rule {
+export function compile(source: ClauseNode, runtimeTypes?: ReadonlyMap<string, string>): Rule {
   const node = lowerAttributeAccess(source).clause;
   return {
-    head: compilePredicate(node.head),
-    body: node.body ? compileBody(node.body) : undefined,
+    head: compilePredicate(node.head, runtimeTypes),
+    body: node.body ? compileBody(node.body, runtimeTypes) : undefined,
   };
 }
 
-function compileBody(body: BodyNode): Condition {
+function compileBody(body: BodyNode, runtimeTypes?: ReadonlyMap<string, string>): Condition {
   switch (body.kind) {
     case "predicate":
-      return { kind: "predicate", predicate: compilePredicate(body) };
+      return { kind: "predicate", predicate: compilePredicate(body, runtimeTypes) };
     case "not":
       // not not p(x) ≡ p(x). Collapse double negation at compile time so the
       // engine never receives redundant negation strata.
-      if (body.operand.kind === "not") return compileBody(body.operand.operand);
-      return { kind: "not", condition: compileBody(body.operand) };
+      if (body.operand.kind === "not") return compileBody(body.operand.operand, runtimeTypes);
+      return { kind: "not", condition: compileBody(body.operand, runtimeTypes) };
     case "and":
-      return { kind: "and", conditions: body.operands.map(compileBody) };
+      return {
+        kind: "and",
+        conditions: body.operands.map((operand) => compileBody(operand, runtimeTypes)),
+      };
     case "or":
-      return { kind: "or", conditions: body.operands.map(compileBody) };
+      return {
+        kind: "or",
+        conditions: body.operands.map((operand) => compileBody(operand, runtimeTypes)),
+      };
     case "comparison":
-      return compileComparison(body);
+      return compileComparison(body, runtimeTypes);
   }
 }
 
@@ -46,29 +52,39 @@ function compileBody(body: BodyNode): Condition {
  * recognizes the built-in names eq/neq/lt/lte/gt/gte. Infix `amount > 1000`
  * therefore compiles identically to the functional form `gt(amount, 1000)`.
  */
-function compileComparison(node: ComparisonNode): Condition {
+function compileComparison(
+  node: ComparisonNode,
+  runtimeTypes?: ReadonlyMap<string, string>,
+): Condition {
   return {
     kind: "predicate",
     predicate: {
       name: node.operator,
-      terms: [compileTerm(node.left), compileTerm(node.right)],
+      terms: [compileTerm(node.left, runtimeTypes), compileTerm(node.right, runtimeTypes)],
     },
   };
 }
 
-function compilePredicate(node: PredicateNode): Predicate {
+function compilePredicate(
+  node: PredicateNode,
+  runtimeTypes?: ReadonlyMap<string, string>,
+): Predicate {
   return {
     name: node.name,
-    terms: node.args.map(compileTerm),
+    terms: node.args.map((arg) => compileTerm(arg, runtimeTypes)),
   };
 }
 
-function compileTerm(node: TermNode): Term {
+function compileTerm(node: TermNode, runtimeTypes?: ReadonlyMap<string, string>): Term {
   switch (node.kind) {
     case "property-access":
       throw new CompileError("Attribute access is only supported in rule bodies");
-    case "runtime":
-      return { kind: "runtime", name: node.name };
+    case "runtime": {
+      const qualifier = runtimeTypes?.get(node.name);
+      return qualifier
+        ? { kind: "runtime", name: node.name, qualifier }
+        : { kind: "runtime", name: node.name };
+    }
     case "string":
     case "integer":
     case "boolean":

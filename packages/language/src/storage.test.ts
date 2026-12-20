@@ -164,3 +164,25 @@ it("rejects timezone-naive timestamp mappings", () => {
     ),
   ).toThrow();
 });
+
+it("propagates declared $runtime types into compiled rule terms", () => {
+  const compiled = parseAndCompileProgram(`
+    declare $now: int;
+    declare $org: Org;
+    declare grant(User, Document, int);
+    declare org_member(User, Org);
+    allow(u, "read", d) if org_member(u, $org) and grant(u, d, exp: int) and exp > $now;
+  `);
+  const body = compiled.clauses[0].body;
+  expect(body?.kind).toBe("and");
+  if (body?.kind !== "and") return;
+  const [member, , cmp] = body.conditions;
+  expect(member).toMatchObject({
+    kind: "predicate",
+    predicate: { terms: [{}, { kind: "runtime", name: "org", qualifier: "Org" }] },
+  });
+  expect(cmp).toMatchObject({
+    kind: "predicate",
+    predicate: { name: "gt", terms: [{}, { kind: "runtime", name: "now", qualifier: "int" }] },
+  });
+});

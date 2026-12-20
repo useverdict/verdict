@@ -162,7 +162,16 @@ export function createClient<
       : [];
   const parsed = parseProgram(options.program);
   if (!parsed.ok) throw parsed.error;
-  const document = compileProgram({ ...parsed.program, comments: [] }, { profile, sources });
+  // Strip @verdict: directive comments at runtime while preserving doc comments for sqlComments.
+  const nonDirectiveComments = (parsed.program.comments ?? []).filter(
+    (comment) => !/^\s*@verdict:/i.test(comment.text),
+  );
+  const document = compileProgram(
+    { ...parsed.program, comments: nonDirectiveComments },
+    { profile, sources },
+    undefined,
+    options.program,
+  );
 
   if (profile === "authorization") validateAuthorizationSources(sources);
   if (

@@ -108,7 +108,10 @@ allow(actor) if attr(actor, 1, true);`;
     const document = parseAndCompileProgram(source);
     const parsed = parseProgram(source);
     if (!parsed.ok) throw parsed.error;
-    expect(document.clauses).toEqual(parseAndCompileProgramRules(source));
+    const rules = parseAndCompileProgramRules(source);
+    expect(document.clauses[0]).toHaveProperty("provenance");
+    expect(rules[0]).not.toHaveProperty("provenance");
+    expect(rules).toEqual(document.clauses.map(({ head, body }) => ({ head, body })));
     expect(document.factDeclarations).toEqual([
       {
         name: "attr",

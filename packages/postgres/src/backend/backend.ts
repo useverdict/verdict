@@ -1,4 +1,3 @@
-import { isTimestampStorage, sqlTypeName, timestampBound } from "./timestamptz.js";
 import type { ContextDeclaration } from "@useverdict/engine";
 import { encodeContextArray, declaredContextTags } from "./context-array.js";
 import {
@@ -31,6 +30,14 @@ import { describeMappedProofDomain, prepareMappedProofDomain } from "./proof-dom
 import { renderMappedProofPath } from "./proof-path.js";
 import { renderProof } from "./proof.js";
 import { physicalValue, textValue, uuidFromText } from "./columns.js";
+import { isTimestampStorage, sqlTypeName, timestampBound } from "./timestamptz.js";
+import { bindUuidParameters, compactUnusedParameters, uuidParameterValue } from "./uuid.js";
+import { splitStorageVariants } from "./storage-variants.js";
+import { pruneDeadProjections } from "./projection-pruning.js";
+import { renderBoundMembership } from "./bound-membership.js";
+import { renderArm, ruleProvenanceStep } from "./provenance.js";
+import type { ProvenanceStep } from "./provenance.js";
+import type { Operator, RelationalPlan } from "@useverdict/engine/internal";
 import { finalizeExists } from "./composition-ctes.js";
 import { pruneEmptyRelations } from "./empty-relations.js";
 import { renderMappedForwarding } from "./mapped-forwarding.js";
@@ -42,30 +49,40 @@ import { renderMappedCollection } from "./mapped-collection.js";
 export type PostgresCapabilities = BackendCapabilities & {
   readonly sources: readonly PostgresFactSource[];
   readonly contextDeclarations?: readonly ContextDeclaration[];
+  readonly defensiveCollation?: boolean;
+  readonly useSearchPath?: boolean;
+  readonly sqlComments?: boolean;
+  readonly maxStorageVariants?: number;
+  readonly contextUuidTags?: readonly string[];
 };
 /** Native PostgreSQL transport requires no identity registry or row codec. */
 export type PostgresBackendTypes = {
   readonly capabilities: PostgresCapabilities;
   readonly encoding: null;
-  readonly component: "text";
+  readonly component: "text" | "uuid";
   readonly columns: TermSql;
-  readonly value: string;
+  readonly value: string | null;
 };
 
 const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v17-context-arrays",
+  renderer: "postgres-native-columns-v18-lowering-parity",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
     "acyclic-proof",
-    "literal-pooling",
+    "literal-inlining",
     "unary-fusion",
     "literal-values",
     "root-inline",
     "native-restrictions",
+    "native-uuid-binds",
+    "timestamptz-lowering",
+    "storage-variants",
+    "projection-pruning",
+    "bound-membership",
     "empty-relations",
     "precomputed-empty-check",
     "presence-only-rendering",
@@ -79,15 +96,19 @@ const strategy: Strategy = {
   rejectedGuards: [],
 };
 
-/** Backend-owned operand validation and physical text encoding for shared binding. */
+/** Backend-owned operand validation and physical text/UUID encoding for shared binding. */
 export const postgresBackend: SqlBackend<PostgresBackendTypes> = {
   encodeContextArray,
   prepareEncoding() {
     return null;
   },
   encodingKey: () => undefined,
-  encodeComponent(term) {
-    return { kind: "ok", value: encodeTermValue(term) };
+  encodeComponent(term, component) {
+    const encoded = encodeTermValue(term);
+    return {
+      kind: "ok",
+      value: component === "uuid" ? uuidParameterValue(encoded) : encoded,
+    };
   },
 };
 
@@ -116,10 +137,11 @@ export function postgresSqlIdentity(
 /** Lower shared relational operators into a native PostgreSQL executable and decoder. */
 export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capabilities) => {
   try {
+    const reachabilityStrategy = "resource-first-v1";
     const originalPlan = lowerRelational(
       semantic,
       semantic.result.kind === "bindings" && !capabilities.composition ? "public-bag" : "typed-set",
-      "resource-first-v1",
+      reachabilityStrategy,
     );
     const diagnostics = verifyRelational(originalPlan);
     if (diagnostics.length)
@@ -129,12 +151,21 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         reason: diagnostics.map((d) => d.reason).join("; "),
         diagnostics,
       };
-    const plan = pruneEmptyRelations(
+    const emptyPruned = pruneEmptyRelations(
       originalPlan,
       capabilities.sources,
       capabilities.contextFacts,
       capabilities.contextDeclarations,
     );
+    const variantSplit = splitStorageVariants(
+      emptyPruned,
+      capabilities.sources,
+      capabilities.contextFacts,
+      capabilities.contextDeclarations,
+      capabilities.maxStorageVariants ?? 64,
+      new Set(capabilities.contextUuidTags ?? []),
+    );
+    const plan = pruneDeadProjections(variantSplit);
     if (plan !== originalPlan) {
       const rewriteDiagnostics = verifyRelational(plan);
       if (rewriteDiagnostics.length)
@@ -152,6 +183,10 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       capabilities.contextFacts,
       composition,
       capabilities.contextDeclarations,
+      {
+        defensiveCollation: capabilities.defensiveCollation,
+        contextUuidTags: capabilities.contextUuidTags,
+      },
     );
     if (composition) {
       const output = { result: semantic.result, bindings: [] };
@@ -160,14 +195,27 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       let sql: string;
       let parameters = renderer.parameters as readonly (typeof renderer.parameters)[number][];
       if (composition.kind === "exists" && composition.strategy !== "semi-join") {
-        const root = renderer.renderMembership(plan.root);
         if (plan.root.kind === "empty") sql = "FALSE";
         else {
+          const distributed =
+            plan.fixedpoints.length === 0
+              ? renderBoundMembership(plan.root, renderer, {
+                  sqlComments: capabilities.sqlComments,
+                  provenanceFor: (op) => operatorProvenance(op, plan),
+                })
+              : undefined;
+          const rawRoot = distributed ?? renderer.renderMembership(plan.root);
+          const root =
+            distributed === undefined && capabilities.sqlComments
+              ? renderArm({ sql: rawRoot, provenance: operatorProvenance(plan.root, plan) })
+              : rawRoot;
+          const predicate = distributed ?? `EXISTS (${root})`;
+          const nonnull = `${sqlOuterColumn()} IS NOT NULL`;
           renderer.ctes.unshift(
             `"verdict_outer_column" AS (SELECT ${composition.column} AS "value")`,
           );
           ({ sql, parameters } = finalizeExists(
-            "SELECT 1 WHERE " + sqlOuterColumn() + " IS NOT NULL AND EXISTS (" + root + ")",
+            `SELECT 1 WHERE ${nonnull} AND ${predicate}`,
             renderer.ctes,
             renderer.parameters,
           ));
@@ -202,7 +250,13 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
           }
         }
         if (composition.kind === "exists") {
-          const outer = composition.column + (cast === "text" ? '::text COLLATE "C"' : "");
+          const outer =
+            composition.column +
+            (cast === "text"
+              ? capabilities.defensiveCollation
+                ? '::text COLLATE "C"'
+                : "::text"
+              : "");
           sql = plan.root.kind === "empty" ? "FALSE" : `${outer} IN (${sql})`;
         }
       }
@@ -213,12 +267,14 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
           reason: "SQL ordering requires operands that cannot contain identities.",
           diagnostics: [],
         };
+      const compacted = compactUnusedParameters(sql, parameters);
+      const finalized = bindUuidParameters(compacted.sql, compacted.parameters);
       return {
         kind: "ok",
         executable: {
           version: semantic.version,
-          sql,
-          parameters,
+          sql: finalized.sql,
+          parameters: finalized.parameters,
           output,
           trace: null,
           strategy,
@@ -236,8 +292,11 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
     const mapped =
       declaredContext || capabilities.contextFacts?.length
         ? undefined
-        : (renderMappedForwarding(semantic, capabilities.sources) ??
-          renderMappedReachability(semantic, capabilities.sources));
+        : (renderMappedForwarding(
+            semantic,
+            capabilities.sources,
+            capabilities.defensiveCollation,
+          ) ?? renderMappedReachability(semantic, capabilities.sources));
     const collection =
       mapped || declaredContext
         ? undefined
@@ -251,7 +310,12 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       (fitsCollection ? collection : undefined) ??
       (declaredContext
         ? undefined
-        : renderMappedJoins(semantic, capabilities.sources, capabilities.contextFacts));
+        : renderMappedJoins(
+            semantic,
+            capabilities.sources,
+            capabilities.contextFacts,
+            capabilities.defensiveCollation,
+          ));
     const omitted = direct ? undefined : selectRootInlineDefinition(plan, 10000);
     const selectedRoot = omitted ? inlineRootDefinition(plan.root, omitted) : plan.root;
     const domain = describeMappedProofDomain(semantic, renderer.sources, renderer.contextFacts);
@@ -261,8 +325,21 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         : undefined;
     const proofMembership =
       domain && !path ? prepareMappedProofDomain(domain, renderer) : undefined;
+    const distributedCheck =
+      !direct &&
+      !path &&
+      semantic.result.kind === "check" &&
+      selectedRoot.kind !== "empty" &&
+      plan.fixedpoints.length === 0 &&
+      !capabilities.contextFacts?.length &&
+      !proofMembership
+        ? renderBoundMembership(selectedRoot, renderer, {
+            sqlComments: capabilities.sqlComments,
+            provenanceFor: (op) => operatorProvenance(op, plan),
+          })
+        : undefined;
     const root =
-      direct || path
+      direct || path || distributedCheck !== undefined
         ? null
         : semantic.result.kind === "check" && selectedRoot.kind === "empty"
           ? null
@@ -276,9 +353,18 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       bindings: [],
     };
     if (semantic.result.kind === "check") {
-      sql =
-        direct?.sql ??
-        (root === null ? "SELECT FALSE AS result" : `SELECT EXISTS (${root}) AS result`);
+      if (direct) {
+        sql = direct.sql;
+      } else if (distributedCheck !== undefined) {
+        sql = `SELECT ${distributedCheck} AS result`;
+      } else if (root === null) {
+        sql = "SELECT FALSE AS result";
+      } else {
+        const annotated = capabilities.sqlComments
+          ? renderArm({ sql: root, provenance: operatorProvenance(selectedRoot, plan) })
+          : root;
+        sql = `SELECT EXISTS (${annotated}) AS result`;
+      }
       decode = ({ rows }) => {
         if (rows.length !== 1 || typeof rows[0].result !== "boolean")
           throw new PostgresBackendError("invalid-row", "Invalid PostgreSQL check result.");
@@ -364,15 +450,23 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
               rows: input.rows.map((row) => row.verdict_row as Record<string, unknown>),
             });
     }
+    const rawSql = renderer.ctes.length ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ${sql}` : sql;
+    const rawParams = direct?.parameters ?? path?.parameters ?? renderer.parameters;
+    const compacted = compactUnusedParameters(rawSql, rawParams);
+    const finalized = bindUuidParameters(compacted.sql, compacted.parameters);
     return {
       kind: "ok",
       executable: {
         version: semantic.version,
-        sql: renderer.ctes.length ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ${sql}` : sql,
-        ...(!direct && !path && root === null && validation === null
+        sql: finalized.sql,
+        ...(!direct &&
+        !path &&
+        distributedCheck === undefined &&
+        root === null &&
+        validation === null
           ? { precomputedRows: [{ result: false }] }
           : {}),
-        parameters: direct?.parameters ?? path?.parameters ?? renderer.parameters,
+        parameters: finalized.parameters,
         output,
         trace:
           semantic.result.kind === "proof"
@@ -393,6 +487,51 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
     };
   }
 };
+
+/** Collect distinct rule provenance steps associated with an operator subtree. */
+function operatorProvenance(op: Operator, plan: RelationalPlan): readonly ProvenanceStep[] {
+  const ruleProvenance = plan.semantic.ruleProvenance;
+  if (!ruleProvenance?.length) return [];
+  const byNode = new Map<string, number>();
+  for (const entry of plan.semantic.provenance) {
+    if (entry.ruleIndex !== null) byNode.set(entry.node, entry.ruleIndex);
+  }
+  const seen = new Set<number>();
+  const steps: ProvenanceStep[] = [];
+  const visit = (node: Operator): void => {
+    for (const origin of node.origins) {
+      const ruleIndex = byNode.get(origin);
+      if (ruleIndex !== undefined && !seen.has(ruleIndex)) {
+        seen.add(ruleIndex);
+        steps.push(...ruleProvenanceStep(ruleProvenance[ruleIndex]));
+      }
+    }
+    switch (node.kind) {
+      case "select":
+      case "project":
+      case "exists":
+        visit(node.input);
+        break;
+      case "join":
+        visit(node.left);
+        visit(node.right);
+        break;
+      case "union":
+        for (const inp of node.inputs) visit(inp);
+        break;
+      case "anti":
+        visit(node.input);
+        break;
+      case "reference": {
+        const def = plan.definitions.find((d) => d.id === node.definition);
+        if (def && def.region === null) visit(def.input);
+        break;
+      }
+    }
+  };
+  visit(op);
+  return steps;
+}
 
 /** Classify physical capability boundaries without turning them into denials. */
 function unsupported(code: string, reason: string): Failure & { kind: "unsupported" } {

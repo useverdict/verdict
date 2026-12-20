@@ -1,17 +1,21 @@
 import type { ParameterReference, SemanticPlan } from "@useverdict/engine/internal";
 import { stringifyValues } from "@useverdict/values";
-import { epochBigintExpr, isTimestampStorage, timestampBound } from "./timestamptz.js";
 import { uuidFromText } from "./columns.js";
-import { sourceRelation, identifier, typeTag } from "./config.js";
+import { epochBigintExpr, isTimestampStorage, timestampBound } from "./timestamptz.js";
+import { sourceRelation, identifier, literal, typeTag } from "./config.js";
 import type { PostgresFactSource, PostgresTerm } from "./config.js";
 import { groundTag, mappedSources, matchesContextFact } from "./fact-sources.js";
 import type { ContextFact, FactDefinition } from "./fact-sources.js";
 import { tagLiteral } from "./mapped-forwarding.js";
+import { encodeTermValue } from "./sql.js";
+import { isCanonicalUuid } from "./uuid.js";
 
 type Value = {
   readonly tag: string;
   readonly sql: string;
   readonly physical?: PostgresTerm["physicalType"];
+  readonly parameter?: string;
+  readonly constantText?: string;
 };
 type Goal = SemanticPlan["goals"][number];
 type Call = Extract<Goal, { kind: "relation" }>;
@@ -32,6 +36,7 @@ export function renderMappedJoins(
   plan: SemanticPlan,
   catalog: readonly PostgresFactSource[],
   facts: readonly ContextFact[] = [],
+  defensiveCollation = false,
 ) {
   const { result, specialization } = plan;
   if (result.kind === "proof" || specialization.variables.some(({ type }) => type.kind !== "any"))
@@ -53,21 +58,29 @@ export function renderMappedJoins(
   const probes = conjunctiveProbes(goals, clause.goal);
   if (!probes || probes.length < 2) return undefined;
 
-  const parameters: ParameterReference<"text">[] = [];
-  const parameter = (reference: ParameterReference<"text">, tag: string): Value => {
-    parameters.push(reference);
-    return { sql: `$${parameters.length}::text`, tag };
+  const parameters: ParameterReference<"text" | "uuid">[] = [];
+  const parameterIndexes = new Map<string, number>();
+  const parameter = (reference: ParameterReference<"text" | "uuid">, tag: string): Value => {
+    const key =
+      reference.kind === "query-slot" ? `query:${reference.querySlot}` : JSON.stringify(reference);
+    let index = parameterIndexes.get(key);
+    if (index === undefined) {
+      parameters.push(reference);
+      index = parameters.length;
+      parameterIndexes.set(key, index);
+    }
+    return { sql: `$${index}::text`, tag, parameter: `$${index}` };
   };
-  const literals = new Map(plan.literals.map((literal) => [literal.id, literal]));
-  const programValue = (term: Term) => {
-    const literal = term.kind === "policy-literal" ? literals.get(term.literal) : undefined;
-    return (
-      literal &&
-      parameter(
-        { kind: "policy-literal", policyLiteral: literal, encodedComponent: "text" },
-        groundTag(literal.value),
-      )
-    );
+  const literals = new Map(plan.literals.map((entry) => [entry.id, entry]));
+  const programValue = (term: Term): Value | undefined => {
+    const entry = term.kind === "policy-literal" ? literals.get(term.literal) : undefined;
+    if (!entry) return undefined;
+    const encoded = encodeTermValue(entry.value);
+    return {
+      sql: `${literal(encoded)}::text`,
+      tag: groundTag(entry.value),
+      constantText: encoded,
+    };
   };
   const assumptions = new Set(specialization.assumptions);
   const bindings = new Map<string, Value>();
@@ -136,16 +149,24 @@ export function renderMappedJoins(
         alias,
         membership,
         programValue,
+        defensiveCollation,
       );
       usesMapping = true;
     } else if (sources.length === 1 && !rows.length) {
-      input = scanMapping(sources[0], alias, membership || negated);
+      input = scanMapping(sources[0], alias, membership || negated, defensiveCollation);
       usesMapping = usesMapping || !negated;
     } else if (!sources.length && rows.length) {
       input = scanContext(rows, alias, parameter);
     }
     if (!input) return undefined;
-    const conditions = matchArguments(call.arguments, input, bindings, programValue, !negated);
+    const conditions = matchArguments(
+      call.arguments,
+      input,
+      bindings,
+      programValue,
+      !negated,
+      defensiveCollation,
+    );
     if (!conditions) return undefined;
     if (negated) {
       tests.push(`NOT EXISTS (SELECT 1 FROM ${input.sql}${where(conditions)})`);
@@ -165,7 +186,7 @@ export function renderMappedJoins(
     return undefined;
   const projection = outputs.map(
     (value, index) =>
-      `${tagLiteral(value.tag)} AS t${index}_tag, ${joinText(value)} AS t${index}_value`,
+      `${tagLiteral(value.tag)} AS t${index}_tag, ${joinText(value, defensiveCollation)} AS t${index}_value`,
   );
   return { sql: `SELECT ${projection.join(", ") || "1 AS unit"}${from}`, parameters };
 }
@@ -190,6 +211,7 @@ function matchArguments(
   bindings: Map<string, Value>,
   programValue: (term: Term) => Value | undefined,
   mayBind: boolean,
+  defensiveCollation = false,
 ): string[] | undefined {
   if (input.values.length !== terms.length) return undefined;
   const tests = [...input.tests];
@@ -201,7 +223,7 @@ function matchArguments(
     }
     const other = arg.kind === "variable" ? bindings.get(arg.variable) : programValue(arg);
     if (!other || value.tag !== other.tag) return undefined;
-    tests.push(nativeEquality(value, other));
+    tests.push(nativeEquality(value, other, defensiveCollation));
   }
   return tests;
 }
@@ -216,6 +238,7 @@ function scanAlternatives(
   alias: string,
   membership: boolean,
   programValue: (term: Term) => Value | undefined,
+  defensiveCollation = false,
 ): Input | undefined {
   const columns = definition.formals.map((_, index) => `c${index}`);
   const branches: string[] = [];
@@ -246,10 +269,17 @@ function scanAlternatives(
         return undefined;
       const mappings = mappedSources(target, catalog);
       if (mappings.length !== 1) return undefined;
-      const scan = scanMapping(mappings[0], "arm", membership);
+      const scan = scanMapping(mappings[0], "arm", membership, defensiveCollation);
       if (!scan) return undefined;
       const bindings = new Map<string, Value>();
-      const conditions = matchArguments(call.arguments, scan, bindings, programValue, true);
+      const conditions = matchArguments(
+        call.arguments,
+        scan,
+        bindings,
+        programValue,
+        true,
+        defensiveCollation,
+      );
       if (!conditions) return undefined;
       const output = clause.head.map((arg) =>
         arg.kind === "variable" ? bindings.get(arg.variable) : undefined,
@@ -285,15 +315,20 @@ function where(conditions: readonly string[]): string {
 }
 
 /** Push null rejection into a binding scan before eliminating physical duplicates. */
-function scanMapping(source: PostgresFactSource, alias: string, membership: boolean) {
+function scanMapping(
+  source: PostgresFactSource,
+  alias: string,
+  membership: boolean,
+  defensiveCollation = false,
+) {
   if (!source.terms.length || source.terms.some((term) => term.type.literal !== undefined))
     return undefined;
-  const table = sourceRelation(source);
+  const table = sourceRelation(source, defensiveCollation);
   const columns = source.terms.map(({ column }) => identifier(column));
   const unique = new Map(columns.map((column, i) => [column, source.terms[i].physicalType]));
   const notNull = [...unique.keys()].map((column) => `${column} IS NOT NULL`);
   const projections = [...unique].map(([column, type]) =>
-    type === "text" ? `${column} COLLATE "C" AS ${column}` : column,
+    type === "text" && defensiveCollation ? `${column} COLLATE "C" AS ${column}` : column,
   );
   const sql = membership
     ? `${table} AS ${alias}`
@@ -313,7 +348,7 @@ function scanMapping(source: PostgresFactSource, alias: string, membership: bool
 function scanContext(
   rows: readonly { fact: ContextFact; index: number }[],
   alias: string,
-  parameter: (reference: ParameterReference<"text">, tag: string) => Value,
+  parameter: (reference: ParameterReference<"text" | "uuid">, tag: string) => Value,
 ) {
   const tags = rows[0].fact.terms.map(groundTag);
   if (
@@ -347,7 +382,7 @@ function scanContext(
 }
 
 /** Compare native mapped values when a text parameter can be converted without changing identity. */
-function nativeEquality(left: Value, right: Value): string {
+function nativeEquality(left: Value, right: Value, defensiveCollation = false): string {
   if (isTimestampStorage(left.physical) && isTimestampStorage(right.physical)) {
     if (left.physical === right.physical) return `${left.sql} = ${right.sql}`;
     return `${epochBigintExpr(left.sql, left.physical)} = ${epochBigintExpr(right.sql, right.physical)}`;
@@ -370,10 +405,15 @@ function nativeEquality(left: Value, right: Value): string {
   ) {
     return `${timestampBound(left.sql, right.physical, false)} = ${right.sql}`;
   }
-
   if (left.physical && !right.physical) {
     switch (left.physical) {
       case "uuid":
+        if (right.constantText !== undefined) {
+          return isCanonicalUuid(right.constantText)
+            ? `${left.sql} = '${right.constantText}'::uuid`
+            : `${left.sql} = NULL::uuid`;
+        }
+        if (right.parameter) return `${left.sql} = ${right.parameter}::uuid`;
         return `${left.sql} = ${uuidFromText({ sql: right.sql, type: "text" })}`;
       case "bigint":
       case "integer":
@@ -384,13 +424,14 @@ function nativeEquality(left: Value, right: Value): string {
   }
   if (left.physical === right.physical && left.physical && left.physical !== "text")
     return `${left.sql} = ${right.sql}`;
-  return `${joinText(left)} = ${joinText(right)}`;
+  return `${joinText(left, defensiveCollation)} = ${joinText(right, defensiveCollation)}`;
 }
 
-/** Verdict string and identity equality uses the binary PostgreSQL collation. */
-function joinText(value: Value): string {
+/** Verdict string and identity equality uses binary collation when defensiveCollation is enabled. */
+function joinText(value: Value, defensiveCollation = false): string {
+  const collate = defensiveCollation ? ' COLLATE "C"' : "";
   if (isTimestampStorage(value.physical))
-    return `(${epochBigintExpr(value.sql, value.physical)})::text COLLATE "C"`;
+    return `(${epochBigintExpr(value.sql, value.physical)})::text${collate}`;
   const cast = value.physical && value.physical !== "text" ? "::text" : "";
-  return `${value.sql}${cast} COLLATE "C"`;
+  return `${value.sql}${cast}${collate}`;
 }

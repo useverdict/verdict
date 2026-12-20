@@ -1,6 +1,6 @@
 import { validateDeclaredContext } from "./context-array.js";
 import { groundTag } from "./fact-sources.js";
-import type { ContextDeclaration, ProgramDefinition } from "@useverdict/engine";
+import type { ContextDeclaration, GroundTerm, ProgramDefinition, Rule } from "@useverdict/engine";
 import {
   EngineError,
   createPolicyPreparation,
@@ -15,25 +15,74 @@ import { lowerPostgres, postgresBackend, postgresSqlIdentity } from "./backend.j
 import type { PostgresBackendTypes, PostgresCapabilities } from "./backend.js";
 import type { PolicyPreparation, QueryCompiler } from "@useverdict/engine/internal";
 import type { PostgresRuntimeOptions } from "./evaluation.js";
+import { policyUuidTags, requestContextUuidTags } from "./uuid.js";
 
 /** Mappings and SQL legality constraints, independent of executor and transaction state. */
 export type PostgresCompilationOptions = {
   readonly sources: readonly PostgresFactSource[];
   readonly contextDeclarations?: readonly ContextDeclaration[];
   readonly limits?: PostgresCapabilities["limits"];
+  /** Apply binary `COLLATE "C"` to text equality for nondeterministic collations. */
+  readonly defensiveCollation?: boolean;
+  /** Strip default `public` schema so tables resolve through PostgreSQL `search_path`. */
+  readonly useSearchPath?: boolean;
+  /** Emit factored rule-provenance comments in generated SQL. */
+  readonly sqlComments?: boolean;
+  /** Maximum physical storage variants per predicate (default 64; 0 disables splitting). */
+  readonly maxStorageVariants?: number;
 };
 
 /** Capture declared mappings and limits into the same immutable profile used by production. */
 export function createPostgresCapabilities(
   options: PostgresCompilationOptions,
 ): PostgresCapabilities {
-  const sources = captureSources(options.sources);
+  const rawSources = captureSources(options.sources);
+  const useSearchPath = Boolean(options.useSearchPath);
+  const sources = useSearchPath
+    ? rawSources.map((source) => (source.schema === "public" ? { ...source, schema: "" } : source))
+    : rawSources;
   const limits = { ...(options.limits ?? { maxParameters: 65535, maxSqlBytes: 32 * 1024 * 1024 }) };
   if (Object.values(limits).some((value) => !Number.isSafeInteger(value) || value < 1))
     throw new TypeError("Invalid PostgreSQL compilation limits");
+  const maxStorageVariants = options.maxStorageVariants ?? 64;
+  if (!Number.isSafeInteger(maxStorageVariants) || maxStorageVariants < 0)
+    throw new TypeError("maxStorageVariants must be a nonnegative integer");
+  const defensiveCollation = Boolean(options.defensiveCollation);
+  const sqlComments = Boolean(options.sqlComments);
   const contextDeclarations = structuredClone(options.contextDeclarations ?? []);
-  const descriptor = { sources, limits, contextDeclarations };
-  return freeze({ ...descriptor, key: `verdict-postgres:v1:${stringifyValues(descriptor)}` });
+  const descriptor = {
+    sources,
+    limits,
+    contextDeclarations,
+    defensiveCollation,
+    useSearchPath,
+    sqlComments,
+    maxStorageVariants,
+  };
+  return freeze({ ...descriptor, key: `verdict-postgres:v2:${stringifyValues(descriptor)}` });
+}
+
+/** Collect ground literals from policy rules for UUID tag compatibility checks. */
+function collectRuleLiterals(rules: readonly Rule[]): readonly { readonly value: GroundTerm }[] {
+  const literals: { readonly value: GroundTerm }[] = [];
+  const visitTerms = (terms: readonly { readonly kind: string }[]) => {
+    for (const term of terms) {
+      if (term.kind === "identity" || term.kind === "constant") {
+        literals.push({ value: term as GroundTerm });
+      }
+    }
+  };
+  const visitCondition = (condition: Rule["body"]): void => {
+    if (!condition) return;
+    if (condition.kind === "predicate") visitTerms(condition.predicate.terms);
+    else if (condition.kind === "not") visitCondition(condition.condition);
+    else for (const child of condition.conditions) visitCondition(child);
+  };
+  for (const rule of rules) {
+    visitTerms(rule.head.terms);
+    visitCondition(rule.body);
+  }
+  return literals;
 }
 
 /** Assemble native PostgreSQL preparation once per policy, preserving request context type tags. */
@@ -52,6 +101,7 @@ export function createPostgresPolicyPreparation(
       { code: "unsupported-maintained-closure" },
     );
   const declared = structuredClone(definition.contextDeclarations ?? []);
+  const ruleLiterals = collectRuleLiterals(definition.rules);
   return createPolicyPreparation<PostgresBackendTypes>(
     { ...definition, key: definition.key ?? "verdict-postgres" },
     {
@@ -66,11 +116,18 @@ export function createPostgresPolicyPreparation(
       const declarations = [...(base.contextDeclarations ?? []), ...declared];
       validateDeclaredContext(declarations, facts);
       const capabilities = contextCapabilities(base, facts);
+      const allowedUuidTags = policyUuidTags(base.sources, ruleLiterals);
+      const contextUuidTags = requestContextUuidTags(
+        allowedUuidTags,
+        capabilities.contextFacts ?? [],
+      );
       return {
         ...capabilities,
         contextDeclarations: declarations,
+        contextUuidTags,
         key: JSON.stringify([
           base.key,
+          contextUuidTags,
           [
             ...new Set(
               (capabilities.contextFacts ?? []).map((fact) =>

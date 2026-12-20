@@ -1,4 +1,3 @@
-import { isTimestampStorage, timestampBound } from "./timestamptz.js";
 import { arrayPhysicalType, declaredContextTags } from "./context-array.js";
 import type { ContextArray } from "./context-array.js";
 import type {
@@ -32,6 +31,7 @@ import {
   projection,
 } from "./columns.js";
 import type { Storage, TermSql } from "./columns.js";
+import { isTimestampStorage, timestampBound } from "./timestamptz.js";
 export type { TermSql } from "./columns.js";
 
 type Terms = Map<string, TermSql>;
@@ -57,10 +57,13 @@ export class PostgresRenderer {
   private readonly membershipNames = new Map<string, string>();
   private readonly names = new Map<string, string>();
   private readonly building = new Set<string>();
-  readonly parameters: ParameterReference<"text">[] = [];
+  readonly parameters: ParameterReference<"text" | "uuid">[] = [];
   private readonly parameterIndexes = new Map<string, number>();
   private sequence = 0;
   private readonly inlineMembership: boolean;
+  readonly defensiveCollation: boolean;
+  readonly contextUuidTags: ReadonlySet<string>;
+  private readonly outerQualifiers: ReadonlySet<string>;
 
   constructor(
     readonly plan: RelationalPlan,
@@ -68,7 +71,22 @@ export class PostgresRenderer {
     readonly contextFacts: readonly ContextFact[] = [],
     readonly composition?: SqlCompositionShape,
     readonly contextDeclarations: readonly ContextDeclaration[] = [],
+    options?: {
+      readonly defensiveCollation?: boolean;
+      readonly contextUuidTags?: readonly string[];
+    },
   ) {
+    this.defensiveCollation = Boolean(options?.defensiveCollation);
+    this.contextUuidTags = new Set(options?.contextUuidTags ?? []);
+    const qualifiers = new Set<string>();
+    if (composition?.kind === "exists") {
+      for (const ref of [composition.column]) {
+        if (!ref) continue;
+        const parts = ref.split(".");
+        if (parts.length >= 2) qualifiers.add(parts[parts.length - 2].replaceAll('"', ""));
+      }
+    }
+    this.outerQualifiers = qualifiers;
     this.definitions = new Map(
       [
         ...plan.definitions,
@@ -94,6 +112,15 @@ export class PostgresRenderer {
       composition?.kind === "exists" &&
       composition.strategy === "semi-join" &&
       this.fitsInlineBudget(plan.root);
+  }
+
+  /** Returns a local SQL alias that cannot shadow any qualified outer correlation alias. */
+  safeAlias(base: string): string {
+    if (!this.outerQualifiers.has(base)) return base;
+    let candidate = `verdict_${base}`;
+    let suffix = 2;
+    while (this.outerQualifiers.has(candidate)) candidate = `verdict_${base}_${suffix++}`;
+    return candidate;
   }
 
   /** Charge each occurrence of a shared helper, stopping before a DAG can expand exponentially. */
@@ -153,7 +180,7 @@ export class PostgresRenderer {
       sql: this.render(input, captures, recursive, membership),
       terms: new Map([...captures, ...this.bind(input, alias)]),
     });
-    const alias = () => `p${this.sequence++}`;
+    const alias = () => this.safeAlias(`p${this.sequence++}`);
     const select = (terms: TermSql[], from = "", where = "", layout?: readonly Storage[]) =>
       `SELECT ${op.semantics === "set" ? this.distinct(membership) : ""}${this.project(op, terms, layout)}${from ? ` FROM ${from}` : ""}${where ? ` WHERE ${where}` : ""}`;
     const fused = this.fuseScan(op, captures, recursive, membership);
@@ -197,13 +224,15 @@ export class PostgresRenderer {
       case "scan":
         return this.scan(op.definition, op.columns, op, membership);
       case "reference": {
-        if (recursive?.seedReference === op.id)
+        if (recursive?.seedReference === op.id) {
+          const refAlias = this.safeAlias("d");
           return select(
-            op.columns.map((_, i) => physicalTerm("d", i, recursive.seedLayout?.[i])),
-            `${recursive.seedName} AS d`,
+            op.columns.map((_, i) => physicalTerm(refAlias, i, recursive.seedLayout?.[i])),
+            `${recursive.seedName} AS ${refAlias}`,
             "",
             recursive.seedLayout,
           );
+        }
         if (recursive?.members.has(op.definition)) {
           const layout = recursive.layout.slice(0, op.columns.length);
           return select(
@@ -221,9 +250,10 @@ export class PostgresRenderer {
         }
         const name = this.ensure(op.definition, membership && !recursive);
         const layout = this.definitionLayouts.get(op.definition)!;
+        const refAlias = this.safeAlias("d");
         return select(
-          op.columns.map((_, i) => physicalTerm("d", i, layout[i])),
-          `${name} AS d`,
+          op.columns.map((_, i) => physicalTerm(refAlias, i, layout[i])),
+          `${name} AS ${refAlias}`,
           "",
           layout,
         );
@@ -340,14 +370,15 @@ export class PostgresRenderer {
     layout: readonly Storage[] = terms.map(termStorage),
   ): string {
     this.layouts.set(op, layout);
-    return projection(terms, layout);
+    return projection(terms, layout, this.defensiveCollation);
   }
 
   /** Aligns one UNION arm at its boundary, preserving the original term transport. */
   private align(sql: string, from: readonly Storage[], to: readonly Storage[]): string {
     if (to.every((type, i) => type === from[i])) return sql;
-    const terms = to.map((_, i) => physicalTerm("arm", i, from[i]));
-    return `SELECT ${projection(terms, to)} FROM (${sql}) AS arm`;
+    const armAlias = this.safeAlias("arm");
+    const terms = to.map((_, i) => physicalTerm(armAlias, i, from[i]));
+    return `SELECT ${projection(terms, to, this.defensiveCollation)} FROM (${sql}) AS ${armAlias}`;
   }
 
   /** Resolves compiler expressions and records parameter origins without capturing request values. */
@@ -357,16 +388,16 @@ export class PostgresRenderer {
         return required(terms, expression.column);
       case "query-slot": {
         const slot = this.querySlot(expression.slot);
-        if (
-          this.composition?.kind === "exists" &&
-          slot.argumentPosition === this.composition.position
-        ) {
-          const sql = sqlOuterColumn() + (this.composition.physicalType === "text" ? "::text" : "");
-          return nativeTerm(
-            literal(typeTag(slot.type)),
-            sql,
-            this.composition.physicalType as PostgresFactSource["terms"][number]["physicalType"],
-          );
+        if (this.composition?.kind === "exists") {
+          if (slot.argumentPosition === this.composition.position) {
+            const base = sqlOuterColumn();
+            const sql = base + (this.composition.physicalType === "text" ? "::text" : "");
+            return nativeTerm(
+              literal(typeTag(slot.type)),
+              sql,
+              this.composition.physicalType as PostgresFactSource["terms"][number]["physicalType"],
+            );
+          }
         }
         const parameter = this.parameter(`query:${slot.id}`, {
           kind: "query-slot",
@@ -378,19 +409,7 @@ export class PostgresRenderer {
       }
       case "policy-literal": {
         const policyLiteral = this.policyLiteral(expression.literal);
-        const parameter = this.parameter(
-          `literal-value:${JSON.stringify([groundTag(policyLiteral.value), encodeTermValue(policyLiteral.value)])}`,
-          {
-            kind: "policy-literal",
-            policyLiteral,
-            encodedComponent: "text",
-          },
-        );
-        return parameterTerm(
-          groundTag(policyLiteral.value),
-          parameter,
-          postgresTypeFromTerm(policyLiteral.value),
-        );
+        return policyLiteralTerm(policyLiteral.value);
       }
       case "proof-route":
         return nativeTerm("'integer'::text", `${expression.index}::bigint`, "bigint");
@@ -435,7 +454,7 @@ export class PostgresRenderer {
   }
 
   /** Allocates a positional placeholder by immutable component identity or dynamic origin. */
-  parameter(key: string, value: ParameterReference<"text">): number {
+  parameter(key: string, value: ParameterReference<"text" | "uuid">): number {
     let index = this.parameterIndexes.get(key);
     if (index === undefined) {
       this.parameters.push(value);
@@ -453,10 +472,11 @@ export class PostgresRenderer {
     );
     if (predicate.kind === "type") return `${left.tag} = ${literal(typeTag(predicate.type))}`;
     const right = this.expression(predicate.right, terms);
-    if (predicate.kind === "equal" || predicate.operator === "eq") return equality(left, right);
-    if (predicate.operator === "neq") return equality(left, right, true);
+    if (predicate.kind === "equal" || predicate.operator === "eq")
+      return equality(left, right, false, this.defensiveCollation);
+    if (predicate.operator === "neq") return equality(left, right, true, this.defensiveCollation);
     const operator = { lt: "<", lte: "<=", gt: ">", gte: ">=" }[predicate.operator];
-    const native = nativeComparison(left, right, operator);
+    const native = nativeComparison(left, right, operator, this.defensiveCollation);
     if (native) return `(${left.tag} = ${right.tag} AND ${native})`;
     const lhs = `(${left.value} #>> '{}')`,
       rhs = `(${right.value} #>> '{}')`;
@@ -523,25 +543,27 @@ export class PostgresRenderer {
   }
 
   /** Retains the mapped scan guards and applies any selected Proof domain. */
-  private sourceConditions(source: PostgresFactSource): string[] {
-    return [sourceConditions(source), ...(this.proofSourceFilters.get(source) ?? [])];
+  private sourceConditions(source: PostgresFactSource, alias = "s"): string[] {
+    return [sourceConditions(source, alias), ...(this.proofSourceFilters.get(source) ?? [])];
   }
 
   /** Unions configured and captured facts with the same positional transport. */
   private scan(id: string, columns: readonly Column[], op: Operator, membership: boolean): string {
     const { sources, context } = this.scanRows(id);
-    const layout = scanLayout(columns, sources, context);
+    const layout = scanLayout(columns, sources, context, this.contextUuidTags);
     this.layouts.set(op, layout);
     if (!sources.length && !context.length)
-      return `SELECT ${projection(columns.map(emptyTerm), layout)} WHERE FALSE`;
+      return `SELECT ${projection(columns.map(emptyTerm), layout, this.defensiveCollation)} WHERE FALSE`;
+    const scanAlias = this.safeAlias("s");
     return [
       ...sources.map((source) => {
-        const terms = source.terms.map(mappedTerm);
-        return `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${this.sourceConditions(source).join(" AND ")}`;
+        const terms = source.terms.map((term) => mappedTerm(term, scanAlias));
+        return `SELECT ${this.distinct(membership)}${projection(terms, layout, this.defensiveCollation)} FROM ${sourceRelation(source, this.defensiveCollation, scanAlias)} AS ${scanAlias} WHERE ${this.sourceConditions(source, scanAlias).join(" AND ")}`;
       }),
       ...context.map(({ predicate, tags }) => {
         const columns: string[] = [];
         const parameters: string[] = [];
+        const incomingAlias = this.safeAlias("incoming");
         const add = (
           position: number,
           column: string,
@@ -556,24 +578,23 @@ export class PostgresRenderer {
             arrayComponent: component,
           };
           columns.push(column);
-          parameters.push(
-            `$${this.parameter(JSON.stringify(reference), reference)}::text::${type}[]`,
-          );
+          const cast = type === "uuid" ? "::uuid[]" : `::text::${type}[]`;
+          parameters.push(`$${this.parameter(JSON.stringify(reference), reference)}${cast}`);
         };
         const terms = tags.map((tag, position) => {
           const value = `v${position}`;
-          const type = arrayPhysicalType(tag);
+          const type = arrayPhysicalType(tag, this.contextUuidTags);
           add(position, value, type, "value");
           const tagColumn = `t${position}`;
           if (tag === null) add(position, tagColumn, "text", "tag");
           return nativeTerm(
-            tag === null ? `incoming.${tagColumn}` : `${literal(tag)}::text`,
-            `incoming.${value}`,
+            tag === null ? `${incomingAlias}.${tagColumn}` : `${literal(tag)}::text`,
+            `${incomingAlias}.${value}`,
             type,
           );
         });
         if (!tags.length) add(0, "unit", "boolean", "unit");
-        return `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM unnest(${parameters.join(", ")}) AS incoming(${columns.join(", ")})`;
+        return `SELECT ${this.distinct(membership)}${projection(terms, layout, this.defensiveCollation)} FROM unnest(${parameters.join(", ")}) AS ${incomingAlias}(${columns.join(", ")})`;
       }),
     ].join(membership ? " UNION ALL " : " UNION ");
   }
@@ -699,12 +720,15 @@ export class PostgresRenderer {
     const { sources, context } = this.scanRows(leaf.definition);
     // Request rows must deduplicate against stored rows before any bag projection.
     if (!sources.length || context.length) return undefined;
+    const scanAlias = this.safeAlias("s");
     const branches = sources.map((source) => {
       let terms: Terms = new Map([
         ...captures,
-        ...leaf.columns.map((column, i) => [column.id, mappedTerm(source.terms[i])] as const),
+        ...leaf.columns.map(
+          (column, i) => [column.id, mappedTerm(source.terms[i], scanAlias)] as const,
+        ),
       ]);
-      const where = this.sourceConditions(source);
+      const where = this.sourceConditions(source, scanAlias);
       for (let i = path.length - 1; i >= 0; i--) {
         const operator = path[i];
         if (operator.kind === "select") where.push(this.predicate(operator.predicate, terms));
@@ -726,7 +750,7 @@ export class PostgresRenderer {
     return branches
       .map(
         ({ source, terms, where }) =>
-          `SELECT ${this.distinct(membership)}${projection(terms, layout)} FROM ${sourceRelation(source)} AS s WHERE ${where.join(" AND ")}`,
+          `SELECT ${this.distinct(membership)}${projection(terms, layout, this.defensiveCollation)} FROM ${sourceRelation(source, this.defensiveCollation, scanAlias)} AS ${scanAlias} WHERE ${where.join(" AND ")}`,
       )
       .join(membership ? " UNION ALL " : " UNION ");
   }
@@ -748,7 +772,7 @@ export class PostgresRenderer {
       leaf = leaf.input;
     }
     if (path.length < 2) return undefined;
-    const name = `fused_${this.sequence++}`;
+    const name = this.safeAlias(`fused_${this.sequence++}`);
     const from = `(${this.render(leaf, captures, undefined, membership)}) AS ${name}`;
     let terms = this.bind(leaf, name);
     const where: string[] = [];
@@ -789,7 +813,8 @@ export class PostgresRenderer {
     const layout = rows[0].map(termStorage);
     this.layouts.set(op, layout);
     const columns = op.columns.flatMap((_, i) => [`t${i}_tag`, `t${i}_value`]);
-    return `SELECT ${columns.join(",")} FROM (VALUES ${rows.map((row, rowIndex) => `(${row.flatMap((t, i) => [t.tag, rowIndex === 0 ? physicalValue(t, layout[i]) : (t.native?.sql ?? t.value)]).join(",")})`).join(",")}) AS literals(${columns.join(",")})`;
+    const litAlias = this.safeAlias("literals");
+    return `SELECT ${columns.join(",")} FROM (VALUES ${rows.map((row, rowIndex) => `(${row.flatMap((t, i) => [t.tag, rowIndex === 0 ? physicalValue(t, layout[i]) : (t.native?.sql ?? t.value)]).join(",")})`).join(",")}) AS ${litAlias}(${columns.join(",")})`;
   }
 
   /** Builds dependencies before consumers, grouping each recursive SCC into one PostgreSQL CTE. */
@@ -873,9 +898,13 @@ export class PostgresRenderer {
     const seedSql = transitivity ? this.render(transitivity.seed) : undefined;
     const seedLayout = transitivity ? this.layout(transitivity.seed) : undefined;
     if (seedSql !== undefined) this.ctes.push(`${seedName} AS (${seedSql})`);
+    const wAlias = this.safeAlias("w");
+    const rAlias = this.safeAlias("r");
+    const fAlias = this.safeAlias("f");
+    const nextAlias = this.safeAlias("next");
     const working: RecursiveRow = {
       members,
-      alias: "w",
+      alias: wAlias,
       seedName,
       seedLayout,
       seedReference: transitivity?.seedReference,
@@ -894,23 +923,23 @@ export class PostgresRenderer {
           : `(${this.render(input, new Map(), step ? working : undefined)})`;
       const layout = this.layout(input);
       const terms = working.layout.map((_, i) =>
-        i < input.columns.length ? physicalTerm("r", i, layout[i]) : emptyTerm(),
+        i < input.columns.length ? physicalTerm(rAlias, i, layout[i]) : emptyTerm(),
       );
-      const sql = `SELECT ${literal(member)}::text AS member, ${projection(terms, working.layout)} FROM ${from} AS r`;
+      const sql = `SELECT ${literal(member)}::text AS member, ${projection(terms, working.layout)} FROM ${from} AS ${rAlias}`;
       (step ? steps : seeds).push(sql);
     }
     const seed = seeds.map((s) => `(${s})`).join(" UNION ");
     const step = steps.length
-      ? ` UNION SELECT next.* FROM ${name} AS w CROSS JOIN LATERAL (${steps.map((s) => `(${s})`).join(" UNION ALL ")}) AS next`
+      ? ` UNION SELECT ${nextAlias}.* FROM ${name} AS ${wAlias} CROSS JOIN LATERAL (${steps.map((s) => `(${s})`).join(" UNION ALL ")}) AS ${nextAlias}`
       : "";
     this.ctes.push(`${name} AS ((${seed})${step})`);
     for (const member of region.members) {
       const definition = this.definitions.get(member.definition)!;
       const layout = working.layout.slice(0, definition.columns.length);
       this.definitionLayouts.set(member.definition, layout);
-      const terms = layout.map((type, i) => physicalTerm("f", i, type));
+      const terms = layout.map((type, i) => physicalTerm(fAlias, i, type));
       this.ctes.push(
-        `${this.names.get(member.definition)} AS (SELECT ${projection(terms, layout)} FROM ${name} AS f WHERE f.member = ${literal(member.definition)})`,
+        `${this.names.get(member.definition)} AS (SELECT ${projection(terms, layout)} FROM ${name} AS ${fAlias} WHERE ${fAlias}.member = ${literal(member.definition)})`,
       );
     }
   }
@@ -925,7 +954,7 @@ export class PostgresRenderer {
       switch (op.kind) {
         case "scan": {
           const { sources, context } = this.scanRows(op.definition);
-          return scanLayout(op.columns, sources, context);
+          return scanLayout(op.columns, sources, context, this.contextUuidTags);
         }
         case "reference":
           if (op.id === working.seedReference) return working.seedLayout!;
@@ -1025,7 +1054,27 @@ function parameterTerm(
   type: "text" | "bigint" | "boolean",
 ): TermSql {
   const cast = type === "boolean" ? "text::boolean" : type;
-  return nativeTerm(`${literal(tag)}::text`, `$${parameter}::${cast}`, type);
+  return nativeTerm(`${literal(tag)}::text`, `$${parameter}::${cast}`, type, `$${parameter}`);
+}
+
+/** Inline compile-time policy literals directly into SQL without allocating a bind slot. */
+function policyLiteralTerm(value: GroundTerm): TermSql {
+  const tag = `${literal(groundTag(value))}::text`;
+  const encoded = encodeTermValue(value);
+  if (
+    value.kind === "constant" &&
+    (typeof value.value === "number" || typeof value.value === "bigint")
+  ) {
+    // Quote integer literals so INT64_MIN (-9223372036854775808) does not overflow unary minus.
+    return nativeTerm(tag, `'${encoded}'::bigint`, "bigint");
+  }
+  if (value.kind === "constant" && typeof value.value === "boolean") {
+    return nativeTerm(tag, `${encoded}::boolean`, "boolean");
+  }
+  return {
+    ...nativeTerm(tag, `${literal(encoded)}::text`, "text"),
+    constantText: encoded,
+  };
 }
 
 function termStorage(term: TermSql): Storage {
@@ -1036,20 +1085,20 @@ function emptyTerm(): TermSql {
   return { tag: "NULL::text", value: "NULL::jsonb", empty: true };
 }
 
-function mappedTerm(term: PostgresFactSource["terms"][number]): TermSql {
+function mappedTerm(term: PostgresFactSource["terms"][number], alias = "s"): TermSql {
   return nativeTerm(
     `${literal(typeTag(term.type))}::text`,
-    `s.${identifier(term.column)}${term.physicalType === "text" ? "::text" : ""}`,
+    `${alias}.${identifier(term.column)}${term.physicalType === "text" ? "::text" : ""}`,
     term.physicalType,
   );
 }
 
 /** Mapped rows must satisfy every source column, including columns projected away later. */
-function sourceConditions(source: PostgresFactSource): string {
+function sourceConditions(source: PostgresFactSource, alias = "s"): string {
   return (
     source.terms
       .map((term) => {
-        const column = "s." + identifier(term.column);
+        const column = `${alias}.${identifier(term.column)}`;
         const present = column + " IS NOT NULL";
         const value = term.type.literal;
         if (value === undefined) return present;
@@ -1062,7 +1111,6 @@ function sourceConditions(source: PostgresFactSource): string {
             timestampBound(String(BigInt(value.integer)), term.physicalType, false)
           );
         }
-
         const sqlValue =
           typeof value === "object"
             ? String(BigInt(value.integer))
@@ -1079,11 +1127,12 @@ function scanLayout(
   columns: readonly Column[],
   sources: readonly PostgresFactSource[],
   context: readonly { tags: readonly (string | null)[] }[],
+  contextUuidTags?: ReadonlySet<string>,
 ): Storage[] {
   return columns.map((_, i) =>
     [
       ...sources.map((source) => source.terms[i].physicalType),
-      ...context.map(({ tags }) => arrayPhysicalType(tags[i])),
+      ...context.map(({ tags }) => arrayPhysicalType(tags[i], contextUuidTags)),
     ].reduce<Storage>(mergeStorage, undefined),
   );
 }
@@ -1125,7 +1174,8 @@ function postgresType(type: GroundType): "text" | "bigint" | "boolean" {
       : "text";
 }
 function postgresTypeFromTerm(term: GroundTerm): "text" | "bigint" | "boolean" {
-  return arrayPhysicalType(groundTag(term));
+  const tag = groundTag(term);
+  return tag === "integer" ? "bigint" : tag === "boolean" ? "boolean" : "text";
 }
 
 /** Splits alternatives before recursive legality checks, preserving union positional bindings. */

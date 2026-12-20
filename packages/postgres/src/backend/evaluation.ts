@@ -52,7 +52,13 @@ export type PostgresExecutionOptions<Conn = never, Tx = never> = {
 export type PostgresEvaluationOptions<Conn = never, Tx = never> = PostgresExecutionOptions<
   Conn,
   Tx
-> & { readonly sources: readonly PostgresFactSource[] };
+> & {
+  readonly sources: readonly PostgresFactSource[];
+  readonly defensiveCollation?: boolean;
+  readonly useSearchPath?: boolean;
+  readonly sqlComments?: boolean;
+  readonly maxStorageVariants?: number;
+};
 
 export type PostgresRequestOptions<Conn = never, Tx = never> = PostgresConnectionOptions<Conn, Tx> &
   PostgresEvaluationRequest;
@@ -181,7 +187,7 @@ function readSnapshot(request?: object): SnapshotSession | undefined {
 export function createPostgresEvaluation<Request extends PostgresEvaluationRequest>(
   assembly: PolicyPreparation<PostgresBackendTypes>,
   capabilities: PostgresCapabilities,
-  statementExecutor: (request?: Request) => StatementExecutorAsync<string>,
+  statementExecutor: (request?: Request) => StatementExecutorAsync<string | null>,
 ): PostgresQueryEvaluator<Request> {
   const { policy, dependencyCache, stages: preparation } = assembly;
   const defaultStatements = statementExecutor();

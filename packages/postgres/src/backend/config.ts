@@ -9,16 +9,8 @@ export type PostgresTerm = FactSourceTerm & {
 };
 /** Mapping for a PostgreSQL table or view. Duplicate rows represent the same fact. */
 export type PostgresFactSource = PolicyFactSource<"postgres">;
-/** Explicit unsupported semantics and malformed source contracts never become denials. */
-export class PostgresBackendError extends Error {
-  constructor(
-    readonly code: string,
-    message: string,
-  ) {
-    super(message);
-    this.name = "PostgresBackendError";
-  }
-}
+export { PostgresBackendError } from "../errors.js";
+import { PostgresBackendError } from "../errors.js";
 /** Captures and validates the immutable mapping used by a policy evaluator. */
 export function captureSources(
   sources: readonly PostgresFactSource[],
@@ -103,9 +95,13 @@ export function typeTag(type: GroundType): string {
 }
 
 /** Keep the row filter inside the relation used by every scan, join, and recursive step. */
-export function sourceRelation(source: PostgresFactSource): string {
+export function sourceRelation(
+  source: PostgresFactSource,
+  defensiveCollation = false,
+  alias = "s",
+): string {
   const table = relationName(source);
   if (!source.where) return table;
   const columns = [...new Set(source.terms.map((term) => identifier(term.column)))];
-  return `(SELECT ${columns.join(", ") || "1"} FROM ${table} AS s WHERE ${renderWhere(source.where, "postgres", "s")})`;
+  return `(SELECT ${columns.join(", ") || "1"} FROM ${table} AS ${alias} WHERE ${renderWhere(source.where, "postgres", alias, defensiveCollation)})`;
 }

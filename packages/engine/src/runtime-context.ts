@@ -51,7 +51,7 @@ export function expandRuntimeRules(rules: readonly Immutable<Rule>[]): readonly 
       collect(term);
       return term;
     });
-    const bindings = new Map<string, { kind: "variable"; name: string }>();
+    const bindings = new Map<string, { kind: "variable"; name: string; qualifier?: string }>();
     const expand = (term: Term): Term => {
       if (term.kind !== "runtime") return term;
       validateRuntimeName(term.name);
@@ -60,8 +60,14 @@ export function expandRuntimeRules(rules: readonly Immutable<Rule>[]): readonly 
         let name = "__verdict_runtime_" + term.name;
         while (names.has(name)) name += "_";
         names.add(name);
-        variable = { kind: "variable", name };
+        variable = {
+          kind: "variable",
+          name,
+          ...(term.qualifier ? { qualifier: term.qualifier } : {}),
+        };
         bindings.set(term.name, variable);
+      } else if (term.qualifier && !variable.qualifier) {
+        variable.qualifier = term.qualifier;
       }
       return { ...variable };
     };

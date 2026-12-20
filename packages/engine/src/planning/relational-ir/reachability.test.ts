@@ -23,7 +23,12 @@ import { constant } from "../../types.js";
 import type { Condition, Rule, Fact, Query } from "../../types.js";
 import { lowerRelational } from "./lower.js";
 import { verifyRelational } from "./verify.js";
-import type { Operator, RelationalPlan, SuccessfulTrace } from "./types.js";
+import type {
+  AuthorizationReachabilityStrategy,
+  Operator,
+  RelationalPlan,
+  SuccessfulTrace,
+} from "./types.js";
 
 const v = (name: string) => ({ kind: "variable" as const, name });
 const atom = (name: string, ...terms: Rule["head"]["terms"]): Condition => ({
@@ -381,13 +386,14 @@ function runtimeFixture(
   policyRules: Rule[],
   facts: Fact[],
   caps?: (value: StoreCapabilities) => StoreCapabilities,
+  strategy: AuthorizationReachabilityStrategy = "resource-first-v1",
 ) {
   const adapter = new NodeSqliteAdapter();
   const store = new Store(adapter);
   store.batch(facts, []);
   const capabilities = caps ? caps(store.getCapabilities()) : store.getCapabilities();
   const lowering = createRelationalLowering("B0", {
-    authorizationReachability: "resource-first-v1",
+    authorizationReachability: strategy,
     verifyPlan: true,
   });
   const executions: Extract<ReturnType<typeof lowering.lower>, { kind: "ok" }>["executable"][] = [];
@@ -560,9 +566,15 @@ it.each(layouts)("%s keeps distinct fixed input origins isolated after rebinding
     fixture.adapter.close();
   }
 });
-it.each(layouts)(
-  "%s executes typed traversal and rebinds cached start/context values",
-  (_layout, Store) => {
+it.each(
+  layouts.flatMap(([layout, Store]) =>
+    (["resource-first-v1", "actor-first-v1"] as const).map(
+      (direction) => [layout, direction, Store] as const,
+    ),
+  ),
+)(
+  "%s executes typed traversal (%s) and rebinds cached start/context values",
+  (_layout, direction, Store) => {
     const c = constant;
     const graphRules: Rule[] = [
       ...rules,
@@ -608,7 +620,7 @@ it.each(layouts)(
       f("parent", c(1), c("root")),
       f("parent", identity("Folder", "same"), c("root")),
     ];
-    const fixture = runtimeFixture(Store, graphRules, facts);
+    const fixture = runtimeFixture(Store, graphRules, facts, undefined, direction);
     try {
       for (const [node, expected] of [
         ["root", true],
@@ -641,7 +653,10 @@ it.each(layouts)(
         fixture.check(p("permission", c("alice"), node), expected);
       for (const execution of fixture.executions) {
         expect(execution.strategy.rejectedGuards).toEqual([]);
+        expect(execution.strategy.recursion).toContain(direction);
         expect(execution.sql).toContain("_walk");
+        if (direction === "actor-first-v1")
+          expect(execution.sql).not.toContain("direct_reachability_walk");
         expect(execution.sql).not.toContain("fixedpoint_");
       }
     } finally {
@@ -649,7 +664,13 @@ it.each(layouts)(
     }
   },
 );
-it.each(layouts)("%s isolates keyed invocation context and start nodes", (_layout, Store) => {
+it.each(
+  layouts.flatMap(([layout, Store]) =>
+    (["resource-first-v1", "actor-first-v1"] as const).map(
+      (direction) => [layout, direction, Store] as const,
+    ),
+  ),
+)("%s isolates keyed invocation context and start nodes (%s)", (_layout, direction, Store) => {
   const query = p("entry");
   const policyRules = [
     ...rules,
@@ -661,7 +682,7 @@ it.each(layouts)("%s isolates keyed invocation context and start nodes", (_layou
     f("requests", constant("alice"), constant("bad")),
     f("requests", constant("bob"), constant("good")),
   ];
-  const fixture = runtimeFixture(Store, policyRules, facts);
+  const fixture = runtimeFixture(Store, policyRules, facts, undefined, direction);
   try {
     fixture.check(query, false);
     const request = f("requests", constant("alice"), constant("good"));
@@ -670,6 +691,7 @@ it.each(layouts)("%s isolates keyed invocation context and start nodes", (_layou
     fixture.check(query, true);
     expect(fixture.executions).toHaveLength(1);
     expect(fixture.executions[0].strategy.rejectedGuards).toEqual([]);
+    expect(fixture.executions[0].strategy.recursion).toContain(direction);
   } finally {
     fixture.adapter.close();
   }

@@ -2,6 +2,7 @@ import { stringifyValues } from "@useverdict/values";
 import { sameTermType } from "../../type-symbols.js";
 import { detectSCCs } from "../../evaluation/dependency-graph.js";
 import { definitionPresentation, groundType, relationGoals } from "./compile-program.js";
+import { comparisonMayRejectIdentity } from "./input-validation.js";
 import { refineTypedSourceLiterals } from "./literal-selection.js";
 import type {
   Clause,
@@ -22,6 +23,7 @@ const MAX_GOALS = 8192;
 type View = {
   source: RelationDefinition;
   arguments: readonly TermType[];
+  literals: readonly (string | null)[];
   definition: RelationDefinition;
 };
 
@@ -32,6 +34,17 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
   const sourceGoals = new Map(source.goals.map((g) => [g.id, g]));
   const sourceVariables = new Map(source.variables.map((v) => [v.id, v]));
   const literals = new Map(source.literals.map((l) => [l.id, groundType(l.value)]));
+  const literalValues = new Map(
+    source.literals.map((literal) => [literal.id, stringifyValues(literal.value)]),
+  );
+  const canonicalLiterals = new Map(
+    source.literals.map((literal) => [literalValues.get(literal.id)!, literal.id]),
+  );
+  // Ordering diagnostics must still observe operands on the unrestricted path.
+  // Recursive definitions keep an unsplit literal demand so SCC structure stays intact.
+  const literalViews = !source.goals.some(
+    (goal) => goal.kind === "compare" && comparisonMayRejectIdentity(source, goal),
+  );
   const slots = new Map(source.parameters.map((s) => [s.id, s.type]));
   const provenance = new Map(source.provenance.map((p) => [p.node, p]));
   const presentations = new Map(source.presentation.definitions.map((d) => [d.definition, d]));
@@ -53,12 +66,31 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
       : term.kind === "policy-literal"
         ? (literals.get(term.literal) ?? ANY)
         : (slots.get(term.slot) ?? ANY);
-  const view = (definition: string, arguments_: readonly TermType[]): View | undefined => {
-    const key = stringifyValues([definition, arguments_]);
+  const literalOf = (
+    term: SemanticTerm,
+    environment: ReadonlyMap<string, string>,
+  ): string | null => {
+    if (!literalViews) return null;
+    if (term.kind === "variable") return environment.get(term.variable) ?? null;
+    return term.kind === "policy-literal"
+      ? canonicalLiterals.get(literalValues.get(term.literal)!)!
+      : null;
+  };
+  const view = (
+    definition: string,
+    arguments_: readonly TermType[],
+    demand: readonly (string | null)[],
+  ): View | undefined => {
+    const original = sourceDefinitions.get(definition);
+    if (!original) {
+      exhausted = true;
+      return undefined;
+    }
+    const effectiveDemand = original.region !== null ? demand.map(() => null) : demand;
+    const key = stringifyValues([definition, arguments_, effectiveDemand]);
     const old = views.get(key);
     if (old) return old;
-    const original = sourceDefinitions.get(definition);
-    if (!original || views.size >= MAX_VIEWS) {
+    if (views.size >= MAX_VIEWS) {
       exhausted = true;
       return undefined;
     }
@@ -70,6 +102,7 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
     const result: View = {
       source: original,
       arguments: arguments_,
+      literals: effectiveDemand,
       definition: {
         ...original,
         id,
@@ -77,7 +110,13 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
         formals,
         clauses: [],
         region: null,
-        typeRestriction: { sourceDefinition: definition, arguments: arguments_ },
+        typeRestriction: {
+          sourceDefinition: definition,
+          arguments: arguments_,
+          ...(effectiveDemand.some((literal) => literal !== null)
+            ? { literals: effectiveDemand }
+            : {}),
+        },
       },
     };
     views.set(key, result);
@@ -89,6 +128,7 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
   const rootView = view(
     root.reference.definition,
     root.arguments.map((t) => typeOf(t, new Map())),
+    root.arguments.map((t) => literalOf(t, new Map())),
   );
   if (!rootView) return source;
 
@@ -101,6 +141,7 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
     const clauseDisplays: ClausePresentation[] = [];
     for (const clause of owner.source.clauses) {
       const environment = new Map(source.variables.map((v) => [v.id, v.type]));
+      const literalEnvironment = new Map<string, string>();
       let compatible = true;
       const intersect = (value: SemanticTerm, restriction: TermType): boolean => {
         const known = typeOf(value, environment);
@@ -112,6 +153,11 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
       };
       clause.head.forEach((head, i) => {
         compatible = intersect(head, owner.arguments[i]) && compatible;
+        const demanded = owner.literals[i];
+        if (demanded === null) return;
+        const known = literalOf(head, literalEnvironment);
+        if (known !== null && known !== demanded) compatible = false;
+        if (head.kind === "variable") literalEnvironment.set(head.variable, demanded);
       });
       // Equality constrains successful conjunctions. OR and negation do not export their branch assumptions.
       const equalities: Extract<Goal, { kind: "equal" }>[] = [];
@@ -166,6 +212,7 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
           const target = view(
             goal.reference.definition,
             goal.arguments.map((t) => typeOf(t, environment)),
+            goal.arguments.map((t) => literalOf(t, literalEnvironment)),
           );
           if (!target) return id;
           result = {

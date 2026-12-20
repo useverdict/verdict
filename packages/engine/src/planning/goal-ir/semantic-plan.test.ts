@@ -650,7 +650,7 @@ describe("semantic producer", () => {
         ["__proto__", constant(3)],
       ]),
     );
-    expect(p.producerVersion).toBe("semantic-ir-v23-or-literal-selection");
+    expect(p.producerVersion).toBe("semantic-ir-v24-literal-demand-views");
   });
 
   it("OR output demands preserve every branch binder", () => {
@@ -1293,6 +1293,82 @@ describe("semantic producer", () => {
       ).toHaveLength(1);
     }
   });
+
+  it.each(["literal", "qualified", "unknown"])(
+    "keeps demand specialization for scalar ordering only when safe (%s)",
+    (scalar) => {
+      const operand =
+        scalar === "literal"
+          ? constant(2)
+          : variable("value", scalar === "qualified" ? "int" : undefined);
+      const p = plan(
+        [
+          {
+            head: { name: "path", terms: [variable("from"), variable("to")] },
+            body: atom("edge", variable("from"), variable("to")),
+          },
+          {
+            head: { name: "path", terms: [variable("from"), variable("to")] },
+            body: {
+              kind: "and",
+              conditions: [
+                atom("edge", variable("from"), variable("mid")),
+                ...(scalar !== "literal" ? [atom("threshold", operand)] : []),
+                atom("gt", operand, constant(1)),
+                atom("path", variable("mid"), variable("to")),
+              ],
+            },
+          },
+        ],
+        { name: "path", terms: [constant("a"), constant("z")] },
+        "check",
+      );
+      expect(Boolean(p.demandProgram)).toBe(scalar !== "unknown");
+    },
+  );
+
+  it.each(["typed-scalar", "typed-identity", "untyped"] as const)(
+    "keeps demand specialization for $runtime ordering comparisons only when statically scalar (%s)",
+    (kind) => {
+      const runtime =
+        kind === "typed-scalar"
+          ? { kind: "runtime" as const, name: "now", qualifier: "int" }
+          : kind === "typed-identity"
+            ? { kind: "runtime" as const, name: "now", qualifier: "User" }
+            : { kind: "runtime" as const, name: "now" };
+      const rules = [
+        {
+          head: { name: "path", terms: [variable("from"), variable("to")] },
+          body: atom("edge", variable("from"), variable("to")),
+        },
+        {
+          head: { name: "path", terms: [variable("from"), variable("to")] },
+          body: {
+            kind: "and" as const,
+            conditions: [
+              atom("edge", variable("from"), variable("mid")),
+              atom("expires", variable("exp", "int")),
+              atom("gt", variable("exp", "int"), runtime),
+              atom("path", variable("mid"), variable("to")),
+            ],
+          },
+        },
+      ];
+      const query = { name: "path", terms: [constant("a"), constant("z")] };
+      if (kind === "typed-identity") {
+        expect(
+          specialize(
+            compileProgram({ programId: "runtime-identity", rules }),
+            { query, result: "check" },
+            capabilities,
+          ),
+        ).toMatchObject({ kind: "invalid", code: "identity-comparison" });
+        return;
+      }
+      const p = plan(rules, query, "check");
+      expect(Boolean(p.demandProgram)).toBe(kind === "typed-scalar");
+    },
+  );
 
   it("keeps unsupported demand shapes on the unrestricted semantic plan", () => {
     const nonlinear = plan(

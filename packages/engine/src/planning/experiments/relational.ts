@@ -1,4 +1,7 @@
-import { mappedContextAffinities } from "../relational-ir/sqlite-mapped-context.js";
+import {
+  mappedContextAffinities,
+  sqlitePredicateKey,
+} from "../relational-ir/sqlite-mapped-context.js";
 import { sqlitePreparationBackend } from "../../store/sqlite-preparation.js";
 import { selectMaintainedClosures } from "../relational-ir/maintained-closure.js";
 import type { RelationalPlan } from "../relational-ir/types.js";
@@ -44,9 +47,9 @@ export function createRelationalLowering(
   lower: SqlLowering;
   deriveSqlCacheIdentity: DeriveSqlCacheIdentity;
 } {
+  const reachability = options.authorizationReachability ?? "baseline";
   const selectsReachability = (plan: SemanticPlan) =>
-    options.authorizationReachability === "resource-first-v1" &&
-    (plan.result.kind === "check" || plan.result.kind === "proof");
+    reachability !== "baseline" && (plan.result.kind === "check" || plan.result.kind === "proof");
   const enumerationFor = (plan: SemanticPlan): EnumerationMode | undefined =>
     selectsReachability(plan) ? "typed-set" : options.enumeration;
   const makeStrategy = (reachability: boolean): Strategy => ({
@@ -58,9 +61,9 @@ export function createRelationalLowering(
       (reachability ? `${REACHABILITY_RENDERER_VERSION}/` : "") +
       (options.rendering ? `${options.rendering.identity}/` : "") +
       (!reachability && options.enumeration === "public-bag"
-        ? "relational-sqlite-v31-acyclic-checks-public-bag-v1"
-        : "relational-sqlite-v31-acyclic-checks"),
-    recursion: `tagged-scc-union-cte-v1/authorization-${reachability ? "resource-first-v1" : "baseline"}/${REACHABILITY_OPERATOR_VERSION}`,
+        ? "relational-sqlite-v32-finite-fact-folding-public-bag-v1"
+        : "relational-sqlite-v32-finite-fact-folding"),
+    recursion: `tagged-scc-union-cte-v1/authorization-${reachability ? options.authorizationReachability : "baseline"}/${REACHABILITY_OPERATOR_VERSION}`,
     rewrites: [
       "factor-common-relation-probe-v3",
       "factor-common-literal-body-v6",
@@ -116,13 +119,29 @@ export function createRelationalLowering(
       };
     try {
       const rejectedGuards: Strategy["rejectedGuards"][number][] = [];
-      const analysis = createRelationalRewriteAnalysis(plan);
+      const layout = capabilities.layout;
+      const openPredicates =
+        layout.kind === "split-table"
+          ? new Set([
+              ...layout.tables.map(({ predicate }) =>
+                sqlitePredicateKey(predicate.name, predicate.arity),
+              ),
+              ...(capabilities.contextFacts ?? []).map((fact) =>
+                sqlitePredicateKey(fact.name, fact.terms.length),
+              ),
+            ])
+          : undefined;
+      const analysis = createRelationalRewriteAnalysis(
+        plan,
+        openPredicates &&
+          ((predicate) => !openPredicates.has(sqlitePredicateKey(predicate.name, predicate.arity))),
+      );
       let relational = compilerStage("lowering.relational", () => {
         try {
           return lowerAnalyzedRelational(
             analysis,
             capabilities.composition ? "typed-set" : enumerationFor(plan),
-            selectsReachability(plan) ? "resource-first-v1" : "baseline",
+            selectsReachability(plan) ? reachability : "baseline",
           );
         } catch (error) {
           if (

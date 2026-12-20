@@ -36,7 +36,7 @@ export interface PostgresFactSources {
 type PostgresSqlComposition = {
   compileSql(
     request: SqlCompositionRequest<PostgresPhysicalType>,
-  ): SqlFragment<PostgresPhysicalType, "postgres", string, "text">;
+  ): SqlFragment<PostgresPhysicalType, "postgres", string | null, "text" | "uuid">;
 };
 
 export type PostgresProgram<Conn = never, Tx = never> = PostgresPolicyEvaluator<Conn, Tx> &
@@ -56,13 +56,24 @@ export type PostgresSqlCompilerProgram = PostgresSqlComposition & {
 
 /** Assembles evaluation with matching read-only relations without acquiring a connection. */
 export function createPostgresBackend<Conn = never, Tx = never>(
-  options: PostgresExecutionOptions<Conn, Tx> & Pick<PostgresCompilationOptions, "sources">,
+  options: PostgresExecutionOptions<Conn, Tx> &
+    Pick<
+      PostgresCompilationOptions,
+      "sources" | "defensiveCollation" | "useSearchPath" | "sqlComments" | "maxStorageVariants"
+    >,
 ): Backend<PostgresProgram<Conn, Tx>, PostgresFactSources, PostgresRuntimeOptions, "read-only"> {
   const { adapter } = options;
   return assemblePostgres(options, (definition, preparation, capabilities, runtimeOptions) =>
     createPostgresPolicyEvaluator(
       definition,
-      { sources: capabilities.sources, adapter },
+      {
+        sources: capabilities.sources,
+        adapter,
+        defensiveCollation: capabilities.defensiveCollation,
+        useSearchPath: capabilities.useSearchPath,
+        sqlComments: capabilities.sqlComments,
+        maxStorageVariants: capabilities.maxStorageVariants,
+      },
       runtimeOptions,
       preparation,
     ),

@@ -16,7 +16,7 @@ function semantic(rules: Rule[], query: Query, result: "check" | "bindings") {
   if (selected.kind !== "ok") throw new Error(selected.reason);
   return selected.plan;
 }
-it("pools immutable literals and emits duplicate-preserving VALUES while keeping query origins distinct", () => {
+it("inlines compile-time policy literals and emits duplicate-preserving VALUES without bind slots", () => {
   const plan = lowerRelational(
     semantic(
       [rule(p("literal", c("same"))), rule(p("literal", c("same")))],
@@ -28,11 +28,9 @@ it("pools immutable literals and emits duplicate-preserving VALUES while keeping
   const renderer = new PostgresRenderer(plan, []);
   const sql = renderer.render(plan.root);
   expect(renderer.ctes.join(" ")).toContain("VALUES");
-  expect(renderer.parameters.filter((p) => p.kind === "policy-literal")).toHaveLength(1);
+  expect(renderer.ctes.join(" ")).toContain("'same'");
+  expect(renderer.parameters.filter((p) => p.kind === "policy-literal")).toHaveLength(0);
   expect(sql).not.toContain("SELECT DISTINCT");
-  const literal = plan.semantic.literals[0];
-  renderer.expression({ kind: "policy-literal", literal: literal.id }, new Map());
-  expect(renderer.parameters).toHaveLength(1);
 });
 it("pushes native fact restrictions while deduplicating only when rows are observed", () => {
   const plan = lowerRelational(semantic([], p("value", c(10)), "check"));
@@ -92,7 +90,7 @@ it("selects shared resource-first reachability only for membership contracts", (
   expect(bindings.kind).toBe("ok");
   if (bindings.kind === "ok") expect(bindings.executable.sql).not.toContain("pg_reach_");
 });
-it("keeps literal identity qualifier and ID boundaries distinct when pooling parameters", () => {
+it("keeps literal identity qualifier and ID boundaries distinct when inlining literals", () => {
   const first = { kind: "identity" as const, type: "User", id: "Team:a" };
   const second = { kind: "identity" as const, type: "User:Team", id: "a" };
   const plan = lowerRelational(
@@ -104,10 +102,13 @@ it("keeps literal identity qualifier and ID boundaries distinct when pooling par
     "public-bag",
   );
   const renderer = new PostgresRenderer(plan, []);
-  renderer.render(plan.root);
-  expect(
-    renderer.parameters
-      .filter((parameter) => parameter.kind === "policy-literal")
-      .map((parameter) => parameter.policyLiteral.value),
-  ).toEqual([first, second]);
+  const rootSql = renderer.render(plan.root);
+  const sql = [...renderer.ctes, rootSql].join(" ");
+  expect(renderer.parameters.filter((parameter) => parameter.kind === "policy-literal")).toEqual(
+    [],
+  );
+  expect(sql).toContain("'identity:User'");
+  expect(sql).toContain("'Team:a'");
+  expect(sql).toContain("'identity:User:Team'");
+  expect(sql).toContain("'a'");
 });

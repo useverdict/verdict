@@ -18,6 +18,7 @@ type MappedStatement = {
 export function renderMappedForwarding(
   plan: SemanticPlan,
   catalog: readonly PostgresFactSource[],
+  defensiveCollation = false,
 ): MappedStatement | undefined {
   const { result, specialization } = plan;
   if (result.kind === "proof" || specialization.assumptions.length) return undefined;
@@ -76,18 +77,21 @@ export function renderMappedForwarding(
       return [];
     const column = (position: number) => `s.${identifier(source.terms[position].column)}`;
     const predicates = source.terms.map((_, i) => `${column(i)} IS NOT NULL`);
+    const collate = defensiveCollation ? ' COLLATE "C"' : "";
     bound.forEach(({ position }, i) =>
-      predicates.push(`${column(position)} COLLATE "C" = $${i + 1}::text`),
+      predicates.push(`${column(position)}${collate} = $${i + 1}::text`),
     );
     const projection = outputs
       .flatMap((position, i) => [
-        `${tagLiteral(typeTag(source.terms[position].type))} COLLATE "C" AS t${i}_tag`,
-        `${column(position)}::text COLLATE "C" AS t${i}_value`,
+        `${tagLiteral(typeTag(source.terms[position].type))}${collate} AS t${i}_tag`,
+        `${column(position)}::text${collate} AS t${i}_value`,
       ])
       .join(", ");
     const select =
       result.kind === "check" ? "SELECT 1" : `SELECT DISTINCT ${projection || "1 AS unit"}`;
-    return [`${select} FROM ${sourceRelation(source)} AS s WHERE ${predicates.join(" AND ")}`];
+    return [
+      `${select} FROM ${sourceRelation(source, defensiveCollation)} AS s WHERE ${predicates.join(" AND ")}`,
+    ];
   });
   if (!branches.length) return undefined;
   return {
