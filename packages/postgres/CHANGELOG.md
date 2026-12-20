@@ -1,5 +1,22 @@
 # @useverdict/postgres
 
+## 0.3.0-alpha.1
+
+### Minor Changes
+
+- dd1dd59: Renamed `client.sql.exists` to `client.sql.isAuthorized` and `client.sql.enumerate` to `client.sql.authorizedIds` (leaving `client.enumerate` unchanged), replaced `strategy` with `{ correlated, traversal }`, and added two-column outer actor and resource correlation (`column(...)` in both slots). Update callers of `client.sql.exists(...)` and `client.sql.enumerate(...)` to `client.sql.isAuthorized(...)` and `client.sql.authorizedIds(...)`.
+- 9f1b67f: Added the compiler-free `@useverdict/verdict/aot` runtime for ahead-of-time generated clients (including single-chunk stateless `filter` execution, 64-bit integer decoding modes, and `verifyTables()`) and optional-peer PostgreSQL ORM adapters at `@useverdict/postgres/drizzle` (`verdictDrizzle`), `@useverdict/postgres/kysely` (`verdictKysely`), and `@useverdict/postgres/prisma` (`verdictPrisma`).
+- 5821354: Optimized Datalog IR specialization and PostgreSQL SQL lowering with declared `$runtime` scalar ordering specialization, non-recursive static-fact and literal-set folding, actor-gate hoisting, actor-first and resource-first reachability walks, native `$N::uuid` and `unnest($N::uuid[])` parameter bindings, storage-variant splitting (`maxStorageVariants`), fixpoint dead-projection pruning, opt-in `defensiveCollation` and `useSearchPath`, and optional rule provenance SQL comments (`sqlComments`).
+- d5a3dc4: Added `@useverdict/verdict/sqlgen` (`createSqlGenerator`, `formatSql`) and symbolic static PostgreSQL compilation in `@useverdict/postgres/compile` to expand `verdict.is_authorized(...)`, `verdict.authorized_ids(...)`, and `verdict.filter_ids(...)` inside SQL templates and check enclosing queries with seven configurable host-SQL composition diagnostics.
+- fa28a7f: Added `"timestamptz:s"` and `"timestamptz:ms"` physical column mappings to PostgreSQL `@table(...)` declarations so rules can compare native `timestamptz` columns as Unix epoch seconds or milliseconds while keeping B-tree indexes usable and verifying `timestamptz` columns in `verifyTables()`.
+
+### Patch Changes
+
+- Updated dependencies [dd1dd59]
+- Updated dependencies [5821354]
+- Updated dependencies [fa28a7f]
+  - @useverdict/engine@0.3.0-alpha.1
+
 ## 0.3.0-alpha.0
 
 ### Minor Changes
