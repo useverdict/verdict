@@ -395,10 +395,12 @@ it("preserves comments inside table mappings exactly once", async () => {
   expect(await format(output)).toBe(output);
 });
 
-it("formats the profile header and preserves directive order on roundtrip", async () => {
-  const source = '@database("sqlite")\n@profile ( "general" );\nauthorize(1);';
+it("formats root directives in place and preserves their order on roundtrip", async () => {
+  const source = 'authorize(1);\n@database("sqlite")\nauthorize(2);\n@profile ( "general" );';
   const formatted = await format(source);
-  expect(formatted).toBe('@database("sqlite")\n\n@profile("general")\n\nauthorize(1);\n');
+  expect(formatted).toBe(
+    'authorize(1);\n\n@database("sqlite")\n\nauthorize(2);\n\n@profile("general")\n',
+  );
   expect(await format(formatted)).toBe(formatted);
 });
 

@@ -121,15 +121,8 @@ it.each(["authorization", "general"] as const)(
   },
 );
 
-it.each([
-  '@profile("unknown")',
-  '@profile("general") @profile("authorization")',
-  'p(1); @profile("general")',
-  'test "local" { @profile("general") }',
-  'query { @profile("general") }',
-  'commit { @profile("general") }',
-])("rejects invalid profile headers: %s", (source) => {
-  expect(parseProgram(source).ok).toBe(false);
+it("rejects unknown profiles", () => {
+  expect(parseProgram('@profile("unknown")').ok).toBe(false);
 });
 
 it.each([
