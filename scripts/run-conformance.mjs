@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -27,7 +27,9 @@ if (!existsSync(conformanceBin)) {
   process.exit(1);
 }
 
-function run(command, args, label) {
+const failedSuites = [];
+
+function runRequired(command, args, label) {
   console.log(`\n==> ${label}`);
   execFileSync(command, args, {
     cwd: repoRoot,
@@ -36,13 +38,30 @@ function run(command, args, label) {
   });
 }
 
+function runSuite(command, args, label) {
+  console.log(`\n==> ${label}`);
+  const result = spawnSync(command, args, {
+    cwd: repoRoot,
+    stdio: "inherit",
+    env: process.env,
+  });
+  if (result.error) {
+    console.error(`Failed to run ${label}: ${result.error.message}`);
+    failedSuites.push(label);
+    return;
+  }
+  if (result.status !== 0 || result.signal !== null) {
+    failedSuites.push(label);
+  }
+}
+
 function workerSpec(name, flagArgs) {
   return `${name}=node ${workerEntry} ${flagArgs}`;
 }
 
-run(tscBin, ["-p", "test/conformance-worker/tsconfig.json"], "Compile conformance worker");
+runRequired(tscBin, ["-p", "test/conformance-worker/tsconfig.json"], "Compile conformance worker");
 
-run(
+runSuite(
   conformanceBin,
   [
     "reproducers",
@@ -54,10 +73,11 @@ run(
   "Replay TypeScript regression reproducers",
 );
 
-run(
+runSuite(
   conformanceBin,
   [
     "level1",
+    "--strict",
     "--worker",
     workerSpec("sqlite-split", "--stdio --backend sqlite-split"),
     "--worker",
@@ -67,13 +87,14 @@ run(
     "--out-dir",
     outDir,
   ],
-  `Level 1 (${mode}: ${seeds.level1} seeds)`,
+  `Level 1 strict (${mode}: ${seeds.level1} seeds)`,
 );
 
-run(
+runSuite(
   conformanceBin,
   [
     "level2",
+    "--strict",
     "--dialect",
     "pg",
     "--worker",
@@ -83,13 +104,14 @@ run(
     "--out-dir",
     outDir,
   ],
-  `Level 2 PostgreSQL (${mode}: ${seeds.level2Pg} seeds)`,
+  `Level 2 PostgreSQL strict (${mode}: ${seeds.level2Pg} seeds)`,
 );
 
-run(
+runSuite(
   conformanceBin,
   [
     "level2",
+    "--strict",
     "--dialect",
     "sqlite",
     "--worker",
@@ -99,10 +121,10 @@ run(
     "--out-dir",
     outDir,
   ],
-  `Level 2 SQLite (${mode}: ${seeds.level2Sqlite} seeds)`,
+  `Level 2 SQLite strict (${mode}: ${seeds.level2Sqlite} seeds)`,
 );
 
-run(
+runSuite(
   conformanceBin,
   [
     "negative",
@@ -116,3 +138,11 @@ run(
   ],
   `Negative strict (${mode}: ${seeds.negative} seeds)`,
 );
+
+if (failedSuites.length > 0) {
+  console.error(`\nConformance failed in ${failedSuites.length} suite(s):`);
+  for (const label of failedSuites) {
+    console.error(`  - ${label}`);
+  }
+  process.exit(1);
+}
