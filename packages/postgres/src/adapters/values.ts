@@ -1,4 +1,4 @@
-import { PostgresBackendError } from "../backend/config.js";
+import { PostgresBackendError } from "../errors.js";
 
 /** Rejects integer values whose exact value was lost in a driver parser. */
 export function preserveExactIntegers(value: unknown): unknown {

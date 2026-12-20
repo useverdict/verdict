@@ -1,5 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 const root = resolve(import.meta.dirname, "..");
@@ -46,43 +53,49 @@ try {
   writeFileSync(join(temp, "pnpm-workspace.yaml"), JSON.stringify({ overrides: dependencies }));
   run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   const exports = Object.entries(current.exports ?? {});
-  for (const ext of ["mjs", "cjs", "mts", "cts"]) {
-    const entries = exports
-      .filter(
-        ([, entry]) =>
-          typeof entry !== "string" && (!(ext === "cjs" || ext === "cts") || entry.require),
-      )
-      .map(([key]) => current.name + (key === "." ? "" : key.slice(1)));
-    const source = entries
-      .map((entry, i) =>
-        ext === "cjs"
-          ? `require(${JSON.stringify(entry)});`
-          : `import * as e${i} from ${JSON.stringify(entry)}; void e${i};`,
-      )
-      .join("\n");
-    const file = join(temp, "consumer." + ext);
-    writeFileSync(file, source);
-    if (ext.endsWith("js")) run(process.execPath, [file]);
-    else
-      run(
-        "pnpm",
-        [
-          "exec",
-          "tsc",
-          "--noEmit",
-          "--strict",
-          "--skipLibCheck",
-          "--target",
-          "es2022",
-          "--module",
-          "nodenext",
-          "--moduleResolution",
-          "nodenext",
-          file,
-        ],
-        root,
-      );
-  }
+  const optionalPeerSubpaths =
+    current.name === "@useverdict/postgres" ? new Set(["./drizzle", "./kysely"]) : new Set();
+  const checkExports = (exportEntries) => {
+    for (const ext of ["mjs", "cjs", "mts", "cts"]) {
+      const entries = exportEntries
+        .filter(
+          ([, entry]) =>
+            typeof entry !== "string" && (!(ext === "cjs" || ext === "cts") || entry.require),
+        )
+        .map(([key]) => current.name + (key === "." ? "" : key.slice(1)));
+      const source = entries
+        .map((entry, i) =>
+          ext === "cjs"
+            ? `require(${JSON.stringify(entry)});`
+            : `import * as e${i} from ${JSON.stringify(entry)}; void e${i};`,
+        )
+        .join("\n");
+      const file = join(temp, "consumer." + ext);
+      writeFileSync(file, source);
+      if (ext.endsWith("js")) run(process.execPath, [file]);
+      else
+        run(
+          "pnpm",
+          [
+            "exec",
+            "tsc",
+            "--noEmit",
+            "--strict",
+            "--skipLibCheck",
+            "--target",
+            "es2022",
+            "--module",
+            "nodenext",
+            "--moduleResolution",
+            "nodenext",
+            file,
+          ],
+          root,
+        );
+    }
+  };
+  // Phase 1: verify all exports that do not require optional runtime peers.
+  checkExports(exports.filter(([key]) => !optionalPeerSubpaths.has(key)));
   writeFileSync(
     join(temp, "smoke.mjs"),
     `import assert from 'node:assert/strict';
@@ -119,6 +132,25 @@ try {
  `,
   );
   run(process.execPath, ["smoke.mjs"]);
+  if (current.name === "@useverdict/postgres") {
+    // Phase 2: install optional runtime ORM peers from the local workspace and verify all exports.
+    const optionalPeerDeps = {};
+    for (const pkg of ["drizzle-orm", "kysely"]) {
+      optionalPeerDeps[pkg] =
+        "file:" + realpathSync(join(root, "packages", "postgres", "node_modules", pkg));
+    }
+    writeFileSync(
+      join(temp, "package.json"),
+      JSON.stringify({
+        private: true,
+        type: "module",
+        pnpm: { overrides: dependencies },
+        dependencies: { ...dependencies, ...optionalPeerDeps },
+      }),
+    );
+    run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
+    checkExports(exports);
+  }
   if (current.name === "@useverdict/cli") {
     const cli = join(temp, "node_modules/@useverdict/cli/dist/cli.mjs");
     writeFileSync(
