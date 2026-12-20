@@ -1,5 +1,22 @@
 # @useverdict/sqlite
 
+## 0.3.0
+
+### Minor Changes
+
+- dd1dd59: Renamed `client.sql.exists` to `client.sql.isAuthorized` and `client.sql.enumerate` to `client.sql.authorizedIds` (leaving `client.enumerate` unchanged), replaced `strategy` with `{ correlated, traversal }`, and added two-column outer actor and resource correlation (`column(...)` in both slots). Update callers of `client.sql.exists(...)` and `client.sql.enumerate(...)` to `client.sql.isAuthorized(...)` and `client.sql.authorizedIds(...)`.
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
+### Patch Changes
+
+- Updated dependencies [dd1dd59]
+- Updated dependencies [5821354]
+- Updated dependencies [d1cd2e6]
+- Updated dependencies [e262594]
+- Updated dependencies [fa28a7f]
+- Updated dependencies [a4eae08]
+  - @useverdict/engine@0.3.0
+
 ## 0.3.0-alpha.1
 
 ### Minor Changes

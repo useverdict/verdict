@@ -1,5 +1,28 @@
 # @useverdict/language
 
+## 0.3.0
+
+### Minor Changes
+
+- 5821354: Optimized Datalog IR specialization and PostgreSQL SQL lowering with declared `$runtime` scalar ordering specialization, non-recursive static-fact and literal-set folding, actor-gate hoisting, actor-first and resource-first reachability walks, native `$N::uuid` and `unnest($N::uuid[])` parameter bindings, storage-variant splitting (`maxStorageVariants`), fixpoint dead-projection pruning, opt-in `defensiveCollation` and `useSearchPath`, and optional rule provenance SQL comments (`sqlComments`).
+- d1cd2e6: Added `verdict generate sdk` to compile PostgreSQL policies into typed Go clients for pgx and `database/sql`. Added `verdict generate sdk --check` to detect when generated files are out of date.
+
+  Changed PostgreSQL filter and `@context` parameters to bind typed arrays via `unnest`, so the same SQL statement handles different row counts.
+
+- fa9bd6d: Allowed `@database(...)` and `@profile(...)` anywhere at root scope, at most once per file, while keeping declaration annotations attached directly to their `declare` statement.
+- fa28a7f: Added `"timestamptz:s"` and `"timestamptz:ms"` physical column mappings to PostgreSQL `@table(...)` declarations so rules can compare native `timestamptz` columns as Unix epoch seconds or milliseconds while keeping B-tree indexes usable and verifying `timestamptz` columns in `verifyTables()`.
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
+### Patch Changes
+
+- Updated dependencies [dd1dd59]
+- Updated dependencies [5821354]
+- Updated dependencies [d1cd2e6]
+- Updated dependencies [e262594]
+- Updated dependencies [fa28a7f]
+- Updated dependencies [a4eae08]
+  - @useverdict/engine@0.3.0
+
 ## 0.3.0-alpha.1
 
 ### Minor Changes
