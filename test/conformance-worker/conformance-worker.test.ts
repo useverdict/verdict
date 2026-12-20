@@ -1,0 +1,297 @@
+import { describe, expect, it } from "vitest";
+import { CompileError, LexError, ParseError, ProgramValidationError } from "@useverdict/language";
+import type { SemanticBundle } from "@useverdict/oracle";
+import {
+  evaluateNegativeVd,
+  evaluateWithPostgres1to1,
+  evaluateWithPostgresMapped,
+  evaluateWithSqliteMapped,
+  evaluateWithSqliteSplit,
+  isValidationDiagnostic,
+} from "./src/index.js";
+
+const LEVEL1_POLICY_VD = [
+  "declare member(User, Document);",
+  "allow(user:User, action:string, doc:Document) if",
+  '  action = "read" and',
+  "  member(user, doc);",
+].join("\n");
+
+function makeLevel1Bundle(): SemanticBundle {
+  return {
+    schemaVersion: "1.0",
+    seed: "unit-level1",
+    level: "deductive",
+    profile: "authorization",
+    capabilities: ["core-deductive"],
+    declarations: {
+      globals: [],
+      predicates: [
+        { name: "member", kind: "fact", argTypes: ["User", "Document"], acceptContext: false },
+      ],
+      tables: [],
+    },
+    rules: {
+      helpers: [],
+      allows: [
+        {
+          head: {
+            predicate: "allow",
+            terms: [
+              { kind: "var", name: "user", typeName: "User" },
+              { kind: "var", name: "action", typeName: "string" },
+              { kind: "var", name: "doc", typeName: "Document" },
+            ],
+          },
+          body: {
+            kind: "and",
+            items: [
+              {
+                kind: "cmp",
+                op: "eq",
+                left: { kind: "var", name: "action", typeName: "string" },
+                right: { kind: "const", value: { kind: "string", value: "read" } },
+              },
+              {
+                kind: "atom",
+                predicate: "member",
+                terms: [
+                  { kind: "var", name: "user", typeName: "User" },
+                  { kind: "var", name: "doc", typeName: "Document" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      denies: [],
+    },
+    renderedPolicyVd: LEVEL1_POLICY_VD,
+    physicalTables: [],
+    groundFacts: [
+      {
+        predicate: "member",
+        terms: [
+          { kind: "identity", entityType: "User", id: "alice" },
+          { kind: "identity", entityType: "Document", id: "d1" },
+        ],
+      },
+    ],
+    requests: [
+      {
+        id: "r0",
+        runtimeBindings: {},
+        contextFacts: [],
+        operations: [
+          {
+            id: "auth_allow",
+            kind: "authorize",
+            actor: { kind: "identity", entityType: "User", id: "alice" },
+            action: "read",
+            resource: { kind: "identity", entityType: "Document", id: "d1" },
+          },
+          {
+            id: "auth_deny",
+            kind: "authorize",
+            actor: { kind: "identity", entityType: "User", id: "alice" },
+            action: "read",
+            resource: { kind: "identity", entityType: "Document", id: "d2" },
+          },
+          {
+            id: "enum",
+            kind: "enumerate",
+            actor: { kind: "identity", entityType: "User", id: "alice" },
+            action: "read",
+            resourceType: "Document",
+          },
+          {
+            id: "filter",
+            kind: "filter",
+            actor: { kind: "identity", entityType: "User", id: "alice" },
+            action: "read",
+            candidates: [
+              { kind: "identity", entityType: "Document", id: "d2" },
+              { kind: "identity", entityType: "Document", id: "d1" },
+            ],
+          },
+          {
+            id: "sql_exists",
+            kind: "sql.exists",
+            actor: { kind: "identity", entityType: "User", id: "alice" },
+            action: "read",
+            candidateDomain: [
+              { kind: "identity", entityType: "Document", id: "d1" },
+              { kind: "identity", entityType: "Document", id: "d2" },
+            ],
+            correlated: false,
+          },
+          {
+            id: "sql_enum",
+            kind: "sql.enumerate",
+            actor: { kind: "identity", entityType: "User", id: "alice" },
+            action: "read",
+            resourceType: "Document",
+            candidateDomain: [
+              { kind: "identity", entityType: "Document", id: "d1" },
+              { kind: "identity", entityType: "Document", id: "d2" },
+            ],
+          },
+          {
+            id: "q",
+            kind: "query",
+            predicate: "member",
+            args: [
+              { bound: { kind: "identity", entityType: "User", id: "alice" } },
+              { free: "doc", typeName: "Document" },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}
+
+function makeLevel2Bundle(dialect: "pg" | "sqlite"): SemanticBundle {
+  const dbName = dialect === "pg" ? "postgres" : "sqlite";
+  const capability = dialect === "pg" ? "core-mapped-pg" : "core-mapped-sqlite";
+  const policyVd = [
+    `@database("${dbName}")`,
+    '@table("doc_members", user_id: "text", doc_id: "text")',
+    "declare member(User, Document);",
+    "allow(user:User, action:string, doc:Document) if",
+    '  action = "read" and',
+    "  member(user, doc);",
+  ].join("\n");
+
+  return {
+    ...makeLevel1Bundle(),
+    seed: `unit-level2-${dialect}`,
+    level: "physical-sql",
+    capabilities: [capability],
+    declarations: {
+      globals: [],
+      predicates: [
+        { name: "member", kind: "fact", argTypes: ["User", "Document"], acceptContext: false },
+      ],
+      tables: [
+        {
+          predicate: "member",
+          tableName: "doc_members",
+          columns: [
+            { column: "user_id", termType: "User" },
+            { column: "doc_id", termType: "Document" },
+          ],
+        },
+      ],
+    },
+    renderedPolicyVd: policyVd,
+    physicalTables: [
+      {
+        tableName: "doc_members",
+        columns: [
+          { name: "user_id", sqlType: "text", nullable: false },
+          { name: "doc_id", sqlType: "text", nullable: false },
+        ],
+        rows: [
+          {
+            user_id: { kind: "identity", entityType: "User", id: "alice" },
+            doc_id: { kind: "identity", entityType: "Document", id: "d1" },
+          },
+        ],
+      },
+    ],
+    groundFacts: [],
+  };
+}
+
+const expectedOperations = [
+  { id: "auth_allow", result: { kind: "boolean", value: true } },
+  { id: "auth_deny", result: { kind: "boolean", value: false } },
+  {
+    id: "enum",
+    result: { kind: "values", values: [{ kind: "identity", entityType: "Document", id: "d1" }] },
+  },
+  {
+    id: "filter",
+    result: { kind: "values", values: [{ kind: "identity", entityType: "Document", id: "d1" }] },
+  },
+  {
+    id: "sql_exists",
+    result: { kind: "values", values: [{ kind: "identity", entityType: "Document", id: "d1" }] },
+  },
+  {
+    id: "sql_enum",
+    result: { kind: "values", values: [{ kind: "identity", entityType: "Document", id: "d1" }] },
+  },
+  {
+    id: "q",
+    result: { kind: "tuples", tuples: [[{ kind: "identity", entityType: "Document", id: "d1" }]] },
+  },
+];
+
+describe("conformance-worker", () => {
+  it("evaluates Level 1 bundles on sqlite-split", () => {
+    const results = evaluateWithSqliteSplit(makeLevel1Bundle());
+    expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+  });
+
+  it("evaluates Level 2 bundles on sqlite-mapped", () => {
+    const results = evaluateWithSqliteMapped(makeLevel2Bundle("sqlite"));
+    expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+  });
+
+  describe("negative validation classification", () => {
+    it("accepts valid policies and rejects malformed policy and inline SQL inputs", () => {
+      expect(evaluateNegativeVd(LEVEL1_POLICY_VD)).toEqual({ rejected: false });
+
+      const badPolicy = evaluateNegativeVd("allow(x if");
+      expect(badPolicy.rejected).toBe(true);
+      expect(badPolicy.errorName).toBeDefined();
+
+      const badSql = evaluateNegativeVd(
+        makeLevel2Bundle("pg").renderedPolicyVd,
+        "SELECT * FROM doc WHERE verdict.unknown_fn(id)",
+      );
+      expect(badSql.rejected).toBe(true);
+      expect(badSql.errorName).toBe("Error");
+    });
+
+    it("recognizes SDK validation diagnostics and lets internal exceptions escape", () => {
+      expect(isValidationDiagnostic(new LexError("bad token", { line: 1, column: 1 }))).toBe(true);
+      expect(isValidationDiagnostic(new ParseError("bad syntax", { line: 1, column: 1 }))).toBe(
+        true,
+      );
+      expect(isValidationDiagnostic(new CompileError("compile failure"))).toBe(true);
+      expect(isValidationDiagnostic(new ProgramValidationError([]))).toBe(true);
+
+      const wrappedSqlError = new Error("fuzz.sql:1:1: invalid SQL", {
+        cause: new Error("unknown Verdict SQL function verdict.foo"),
+      });
+      expect(isValidationDiagnostic(wrappedSqlError)).toBe(true);
+
+      const unknownCauseSqlError = new Error("fuzz.sql:1:1: unexpected crash", {
+        cause: new Error("cannot read properties of undefined"),
+      });
+      expect(isValidationDiagnostic(unknownCauseSqlError)).toBe(false);
+      expect(isValidationDiagnostic(new Error("internal bug"))).toBe(false);
+      expect(isValidationDiagnostic(new TypeError("unexpected null"))).toBe(false);
+    });
+  });
+
+  describe.runIf(Boolean(process.env.VERDICT_PG_TEST_URL || process.env.DATABASE_URL))(
+    "postgres workers",
+    () => {
+      const postgresUrl = process.env.VERDICT_PG_TEST_URL || process.env.DATABASE_URL;
+
+      it("evaluates Level 1 bundles on postgres-1to1", async () => {
+        const results = await evaluateWithPostgres1to1(makeLevel1Bundle(), { postgresUrl });
+        expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+      });
+
+      it("evaluates Level 2 bundles on postgres-mapped", async () => {
+        const results = await evaluateWithPostgresMapped(makeLevel2Bundle("pg"), { postgresUrl });
+        expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+      });
+    },
+  );
+});
