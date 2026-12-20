@@ -1,5 +1,11 @@
 # @useverdict/tree-sitter
 
+## 0.3.0-alpha.1
+
+### Minor Changes
+
+- fa9bd6d: Allowed `@database(...)` and `@profile(...)` anywhere at root scope, at most once per file, while keeping declaration annotations attached directly to their `declare` statement.
+
 ## 0.3.0-alpha.0
 
 ### Minor Changes

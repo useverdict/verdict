@@ -1,5 +1,18 @@
 # @useverdict/sqlite
 
+## 0.3.0-alpha.1
+
+### Minor Changes
+
+- dd1dd59: Renamed `client.sql.exists` to `client.sql.isAuthorized` and `client.sql.enumerate` to `client.sql.authorizedIds` (leaving `client.enumerate` unchanged), replaced `strategy` with `{ correlated, traversal }`, and added two-column outer actor and resource correlation (`column(...)` in both slots). Update callers of `client.sql.exists(...)` and `client.sql.enumerate(...)` to `client.sql.isAuthorized(...)` and `client.sql.authorizedIds(...)`.
+
+### Patch Changes
+
+- Updated dependencies [dd1dd59]
+- Updated dependencies [5821354]
+- Updated dependencies [fa28a7f]
+  - @useverdict/engine@0.3.0-alpha.1
+
 ## 0.3.0-alpha.0
 
 ### Minor Changes

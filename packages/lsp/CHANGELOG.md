@@ -1,5 +1,19 @@
 # @useverdict/lsp
 
+## 0.3.0-alpha.1
+
+### Minor Changes
+
+- fa9bd6d: Allowed `@database(...)` and `@profile(...)` anywhere at root scope, at most once per file, while keeping declaration annotations attached directly to their `declare` statement.
+
+### Patch Changes
+
+- Updated dependencies [5821354]
+- Updated dependencies [fa9bd6d]
+- Updated dependencies [fa28a7f]
+  - @useverdict/language@0.3.0-alpha.1
+  - @useverdict/tree-sitter@0.3.0-alpha.1
+
 ## 0.3.0-alpha.0
 
 ### Minor Changes

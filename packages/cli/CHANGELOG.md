@@ -1,5 +1,27 @@
 # @useverdict/cli
 
+## 0.3.0-alpha.1
+
+### Minor Changes
+
+- 7479597: Replaced `verdict generate catalog` and `verdict generate sdk` with `verdict generate` (`--config`, `--check`, `--allow-warnings`, `--target`, `--skip`) driven by `verdict.gen.yaml` v1, adding TypeScript ahead-of-time client and `fake.gen.ts` generation (`typescript:`), static SQL template expansion (`sql:`), JSON catalog generation (`catalog:`), and `go tool verdict-gen` delegation (`go:`). Migrate CLI scripts from `verdict generate catalog policy.vd --output verdict.catalog.json` to `verdict.gen.yaml` (`catalog: ./verdict.catalog.json`) with `verdict generate` and `verdict generate --check`.
+
+### Patch Changes
+
+- Updated dependencies [dd1dd59]
+- Updated dependencies [9f1b67f]
+- Updated dependencies [5821354]
+- Updated dependencies [fa9bd6d]
+- Updated dependencies [d5a3dc4]
+- Updated dependencies [fa28a7f]
+  - @useverdict/engine@0.3.0-alpha.1
+  - @useverdict/postgres@0.3.0-alpha.1
+  - @useverdict/verdict@0.3.0-alpha.1
+  - @useverdict/language@0.3.0-alpha.1
+  - @useverdict/fmt@0.3.0-alpha.1
+  - @useverdict/lsp@0.3.0-alpha.1
+  - @useverdict/runtime@0.3.0-alpha.1
+
 ## 0.3.0-alpha.0
 
 ### Minor Changes

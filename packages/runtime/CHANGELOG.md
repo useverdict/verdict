@@ -1,5 +1,16 @@
 # @useverdict/runtime
 
+## 0.3.0-alpha.1
+
+### Patch Changes
+
+- Updated dependencies [dd1dd59]
+- Updated dependencies [5821354]
+- Updated dependencies [fa9bd6d]
+- Updated dependencies [fa28a7f]
+  - @useverdict/engine@0.3.0-alpha.1
+  - @useverdict/language@0.3.0-alpha.1
+
 ## 0.3.0-alpha.0
 
 ### Minor Changes
