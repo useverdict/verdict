@@ -1,5 +1,36 @@
 # @useverdict/cli
 
+## 0.3.0
+
+### Minor Changes
+
+- d1cd2e6: Added `verdict generate sdk` to compile PostgreSQL policies into typed Go clients for pgx and `database/sql`. Added `verdict generate sdk --check` to detect when generated files are out of date.
+
+  Changed PostgreSQL filter and `@context` parameters to bind typed arrays via `unnest`, so the same SQL statement handles different row counts.
+
+- 7479597: Replaced `verdict generate catalog` and `verdict generate sdk` with `verdict generate` (`--config`, `--check`, `--allow-warnings`, `--target`, `--skip`) driven by `verdict.gen.yaml` v1, adding TypeScript ahead-of-time client and `fake.gen.ts` generation (`typescript:`), static SQL template expansion (`sql:`), JSON catalog generation (`catalog:`), and `go tool verdict-gen` delegation (`go:`). Migrate CLI scripts from `verdict generate catalog policy.vd --output verdict.catalog.json` to `verdict.gen.yaml` (`catalog: ./verdict.catalog.json`) with `verdict generate` and `verdict generate --check`.
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
+### Patch Changes
+
+- d2acdeb: Fixed standalone CLI bundling so `verdict generate` resolves `@useverdict/verdict/sqlgen` directly.
+- Updated dependencies [dd1dd59]
+- Updated dependencies [9f1b67f]
+- Updated dependencies [5821354]
+- Updated dependencies [d1cd2e6]
+- Updated dependencies [e262594]
+- Updated dependencies [fa9bd6d]
+- Updated dependencies [d5a3dc4]
+- Updated dependencies [fa28a7f]
+- Updated dependencies [a4eae08]
+  - @useverdict/engine@0.3.0
+  - @useverdict/postgres@0.3.0
+  - @useverdict/verdict@0.3.0
+  - @useverdict/language@0.3.0
+  - @useverdict/fmt@0.3.0
+  - @useverdict/lsp@0.3.0
+  - @useverdict/runtime@0.3.0
+
 ## 0.3.0-alpha.1
 
 ### Minor Changes

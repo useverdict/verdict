@@ -1,5 +1,12 @@
 # @useverdict/tree-sitter
 
+## 0.3.0
+
+### Minor Changes
+
+- fa9bd6d: Allowed `@database(...)` and `@profile(...)` anywhere at root scope, at most once per file, while keeping declaration annotations attached directly to their `declare` statement.
+- a4eae08: Added `@where(...)` filters to PostgreSQL and SQLite table mappings. Policies can now select rows by comparing columns with null, scalar literals, or policy constants. Added PostgreSQL `varchar` support for string and identity columns.
+
 ## 0.3.0-alpha.1
 
 ### Minor Changes
