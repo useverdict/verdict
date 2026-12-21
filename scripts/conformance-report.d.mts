@@ -42,6 +42,8 @@ export type Report = ReportInput & {
 };
 export function parseConformanceReport(raw: unknown): Report;
 export function buildConformanceReport(input: ReportInput): Report;
+export function formatWorkflowAnnotation(report: Report): string;
+export function renderJobSummary(report: Report, context?: { headSha?: string | null }): string;
 export function shouldFailConformance(report: Report): boolean;
 export function compareConformanceReports(
   current: Report,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   buildConformanceReport,
+  formatWorkflowAnnotation,
+  renderJobSummary,
   parseConformanceReport,
   resolvePullRequest,
   upsertConformanceComment,
@@ -249,4 +251,31 @@ it("bounds baseline artifact checks", async () => {
   expect(result).toBeNull();
   expect(paths).toHaveLength(11);
   expect(paths[0]).toContain("per_page=15&page=1");
+});
+
+it("formats safe workflow annotations for passing, failing, and incomplete runs", () => {
+  expect(formatWorkflowAnnotation(report(0, ""))).toContain(
+    "::notice title=Conformance (smoke)%3A All passing::20 passed",
+  );
+  const failing = formatWorkflowAnnotation(report(1, "bad%\n::error, x"));
+  expect(failing).toContain("::error title=Conformance (smoke)%3A 1 failed::");
+  expect(failing).toContain("bad%25-::error, x (1)");
+  expect(failing).not.toContain("\n");
+  const incomplete = report(0, "");
+  incomplete.suites[0].completed = 0;
+  expect(formatWorkflowAnnotation(incomplete)).toContain("Incomplete or fatal suite");
+});
+
+it("renders bounded job summaries with target and failure details", () => {
+  expect(renderJobSummary(report(0, ""))).toContain("All passing");
+  const current = report(1, "bad|signature");
+  current.suites[0].diagnostics = ["x".repeat(100000)];
+  const summary = renderJobSummary(current, { headSha: "abcdef123456" });
+  expect(summary).toContain("Failing (1 failures)");
+  expect(summary).toContain("20/20");
+  expect(summary).toContain("Failure signature");
+  expect(summary).toContain("abcdef1");
+  expect(summary.length).toBeLessThanOrEqual(60000);
+  expect(summary).toContain("\n```\n");
+  expect(summary).toContain("</details>");
 });

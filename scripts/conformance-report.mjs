@@ -363,6 +363,81 @@ export function renderConformanceComment(current, baseline = null, context = {})
   );
 }
 
+/** Format a single safe GitHub Actions workflow command. */
+export function formatWorkflowAnnotation(report) {
+  const failed = shouldFailConformance(report);
+  const elapsed = (report.elapsedMs / 1000).toFixed(1) + "s";
+  const title = `Conformance (${report.mode}): ${failed ? (report.totalFailed > 0 ? `${report.totalFailed} failed` : "Incomplete or fatal suite") : "All passing"}`;
+  const signatures = Object.entries(report.signatures)
+    .sort(([a, x], [b, y]) => y.count - x.count || a.localeCompare(b))
+    .slice(0, 6)
+    .map(([name, entry]) => `${name} (${entry.count})`)
+    .join(", ");
+  const message = `${report.totalPassed} passed, ${report.totalFailed} failed, ${report.totalSkipped} skipped in ${elapsed}${failed && signatures ? `; signatures: ${signatures}` : ""}.`;
+  // oxlint-disable-next-line no-control-regex -- Prevent workflow command injection.
+  const clean = (value) =>
+    String(value)
+      // oxlint-disable-next-line no-control-regex -- Prevent workflow command injection.
+      .replace(/[\u0000-\u001f\u007f\u2014]/g, "-")
+      .replaceAll("%", "%25");
+  return `::${failed ? "error" : "notice"} title=${clean(title).replaceAll(":", "%3A").replaceAll(",", "%2C")}::${clean(message)}`;
+}
+
+/** Render a bounded GitHub Actions job summary. */
+export function renderJobSummary(report, context = {}) {
+  const elapsed = (report.elapsedMs / 1000).toFixed(1);
+  const status = shouldFailConformance(report)
+    ? report.totalFailed > 0
+      ? `Failing (${report.totalFailed} failures)`
+      : "Incomplete or fatal suite"
+    : "All passing";
+  const sha = context.headSha ?? report.headSha;
+  const shortSha = /^[a-f0-9]{7,40}$/i.test(sha ?? "") ? ` \`${escapeCell(sha.slice(0, 7))}\`` : "";
+  let out = `### Conformance Summary (${escapeCell(report.mode)}): ${status}\n\nEvaluated${shortSha} in \`${elapsed}s\` (\`${report.totalPassed}\` passed, \`${report.totalFailed}\` failed, \`${report.totalSkipped}\` skipped).\n\n| Target | Suite | Completed | Passed | Failed | Skipped |\n| --- | --- | ---: | ---: | ---: | ---: |\n`;
+  const append = (line) => {
+    if (out.length + line.length < 40000) out += line;
+  };
+  for (const t of report.targets)
+    append(
+      `| ${escapeCell(t.target)} | ${escapeCell(t.suiteLabel)} | ${t.completed}/${t.requested} | ${t.passed} | ${t.failed} | ${t.skipped} |\n`,
+    );
+  const signatures = Object.entries(report.signatures).sort(
+    ([a, x], [b, y]) => y.count - x.count || a.localeCompare(b),
+  );
+  if (signatures.length) {
+    append("\n| Failure signature | Target(s) | Failures |\n| --- | --- | ---: |\n");
+    for (const [name, entry] of signatures)
+      append(
+        `| ${escapeCell(name)} | ${entry.targets.map(escapeCell).join(", ")} | ${entry.count} |\n`,
+      );
+  }
+  out += `\n<details>\n<summary>Full conformance breakdown and diagnostics (${elapsed}s)</summary>\n\n`;
+  for (const s of report.suites)
+    append(
+      `- ${escapeCell(s.label)}: ${s.completed}/${s.requested} completed, ${(s.elapsedMs / 1000).toFixed(1)}s, exit ${s.exitCode}${s.fatal ? ", fatal" : ""}\n`,
+    );
+  const diagnostics = report.suites
+    .flatMap((s) => s.diagnostics)
+    .join("\n")
+    // oxlint-disable-next-line no-control-regex -- Sanitize untrusted diagnostics.
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, " ")
+    .replaceAll("\u2014", "-")
+    .replaceAll("`", "'")
+    .replaceAll("<", "‹")
+    .replaceAll(">", "›")
+    .replaceAll("@", "＠");
+  const closing = `\n\`\`\`\n\nRun locally with \`pnpm test:conformance${report.mode === "full" ? ":full" : ""}\`.\n</details>\n`;
+  out += "\n```text\n";
+  const budget = Math.max(0, MAX_COMMENT_LENGTH - out.length - closing.length);
+  return (
+    out +
+    (diagnostics.length > budget
+      ? diagnostics.slice(0, Math.max(0, budget - 12)) + "\n[truncated]"
+      : diagnostics) +
+    closing
+  );
+}
+
 /** Encode punctuation so artifact text cannot introduce Markdown or mentions. */
 function escapeCell(value) {
   return (

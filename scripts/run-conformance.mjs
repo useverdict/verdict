@@ -1,9 +1,14 @@
 import { spawnSync, execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildConformanceReport, shouldFailConformance } from "./conformance-report.mjs";
+import {
+  buildConformanceReport,
+  shouldFailConformance,
+  formatWorkflowAnnotation,
+  renderJobSummary,
+} from "./conformance-report.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const mode = process.argv[2] ?? "smoke";
@@ -190,5 +195,14 @@ try {
   compileError = error;
 }
 const passes = mode === "full" && reportDir ? ["smoke", "full"] : [mode];
-if (passes.map((pass) => runPass(pass, compileError)).some(shouldFailConformance))
-  process.exitCode = 1;
+const reports = passes.map((pass) => runPass(pass, compileError));
+const primaryReport = reports.find((report) => report.mode === mode);
+if (process.env.GITHUB_ACTIONS === "true" || process.env.CONFORMANCE_EMIT_ANNOTATIONS === "1")
+  console.log(formatWorkflowAnnotation(primaryReport));
+if (process.env.GITHUB_STEP_SUMMARY)
+  appendFileSync(
+    process.env.GITHUB_STEP_SUMMARY,
+    renderJobSummary(primaryReport, { headSha: process.env.GITHUB_SHA }) + "\n",
+    "utf8",
+  );
+if (reports.some(shouldFailConformance)) process.exitCode = 1;
