@@ -176,8 +176,8 @@ importers:
         specifier: ^8.15.5
         version: 8.23.1
       '@useverdict/conformance':
-        specifier: 0.1.0
-        version: 0.1.0
+        specifier: 0.1.1
+        version: 0.1.1
       '@useverdict/engine':
         specifier: workspace:*
         version: link:packages/engine
@@ -1338,8 +1338,8 @@ packages:
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
 
-  '@useverdict/conformance@0.1.0':
-    resolution: {integrity: sha512-PW5Xt5eTFz/c5MhxwQrV1rOtfLcwLkK9ZqwpGCmbmx0am0DRSt15vtwGSP+U1WaqdHkk5qV4itXo1OdBK3rgPg==}
+  '@useverdict/conformance@0.1.1':
+    resolution: {integrity: sha512-4Pi8U/ByNhwzzNG9S3aquPbItiOz+C2sS1xNP4cLohvl2roE8ero+WaO0Fv30m/BjNetEdWV8Rmpu73AC6rqDg==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -2625,7 +2625,7 @@ snapshots:
       pg-protocol: 1.16.1
       pg-types: 2.2.0
 
-  '@useverdict/conformance@0.1.0':
+  '@useverdict/conformance@0.1.1':
     dependencies:
       '@useverdict/oracle': 0.1.0
 

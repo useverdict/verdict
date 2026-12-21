@@ -96,4 +96,9 @@ export function upsertConformanceComment(
   body: string,
 ): Promise<boolean>;
 
+export function readArtifact(
+  api: (path: string, options?: { binary?: boolean }) => Promise<unknown>,
+  runId: number,
+): Promise<Report | null>;
+
 export function findBaseline(api: Api, ref: string, workflowId: number): Promise<Report | null>;

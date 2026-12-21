@@ -1,9 +1,14 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildConformanceReport,
   formatWorkflowAnnotation,
   renderJobSummary,
   parseConformanceReport,
+  readArtifact,
   resolvePullRequest,
   upsertConformanceComment,
   COMMENT_MARKER,
@@ -278,4 +283,79 @@ it("renders bounded job summaries with target and failure details", () => {
   expect(summary.length).toBeLessThanOrEqual(60000);
   expect(summary).toContain("\n```\n");
   expect(summary).toContain("</details>");
+});
+
+const smokeReport = (reproducerCount: number) => {
+  const suite = (id: string, label: string, requested: number, names: string[]) => ({
+    id,
+    label,
+    requested,
+    completed: requested,
+    elapsedMs: 1,
+    fatal: false,
+    exitCode: 0,
+    diagnostics: [],
+    targets: names.map((target) => ({
+      target,
+      suiteId: id,
+      suiteLabel: label,
+      requested,
+      completed: requested,
+      passed: requested,
+      failed: 0,
+      skipped: 0,
+      signatures: {},
+    })),
+  });
+  return buildConformanceReport({
+    mode: "smoke",
+    elapsedMs: 1,
+    suites: [
+      suite("reproducers", "TypeScript reproducers", reproducerCount, ["ts-reproducers"]),
+      suite("level1", "Level 1", 25, ["sqlite-split", "postgres-1to1"]),
+      suite("level2-pg", "Level 2 PostgreSQL", 20, ["postgres-mapped"]),
+      suite("level2-sqlite", "Level 2 SQLite", 15, ["sqlite-mapped"]),
+      suite("negative", "Negative strict", 150, ["ts-negative"]),
+    ],
+  });
+};
+
+const zipSmokeReport = (data: ReturnType<typeof smokeReport>) => {
+  const dir = mkdtempSync(join(tmpdir(), "conformance-report-test-"));
+  try {
+    const jsonPath = join(dir, "conformance-smoke.json");
+    const zipPath = join(dir, "report.zip");
+    writeFileSync(jsonPath, JSON.stringify(data));
+    execFileSync("zip", ["-j", zipPath, jsonPath]);
+    return readFileSync(zipPath);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+
+it("accepts 7-fixture and 1-fixture smoke reproducer artifacts while rejecting mismatched suite counts", async () => {
+  const makeApi = (bytes: Buffer) => async (path: string, options?: { binary?: boolean }) => {
+    if (options?.binary) return bytes;
+    if (path.includes("/artifacts?")) {
+      return {
+        artifacts: [
+          {
+            id: 7,
+            name: "conformance-report",
+            expired: false,
+            size_in_bytes: bytes.length,
+          },
+        ],
+      };
+    }
+    return null;
+  };
+
+  const seven = smokeReport(7);
+  const one = smokeReport(1);
+  const two = smokeReport(2);
+
+  expect((await readArtifact(makeApi(zipSmokeReport(seven)), 1))?.suites[0].requested).toBe(7);
+  expect((await readArtifact(makeApi(zipSmokeReport(one)), 1))?.suites[0].requested).toBe(1);
+  expect(await readArtifact(makeApi(zipSmokeReport(two)), 1)).toBeNull();
 });

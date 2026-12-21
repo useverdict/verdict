@@ -509,7 +509,7 @@ export async function upsertConformanceComment(api, pull, run, body) {
 }
 
 /** Extract only the named report, with bounded compressed and expanded sizes. */
-async function readArtifact(api, runId) {
+export async function readArtifact(api, runId) {
   const { artifacts = [] } =
     (await api(`/actions/runs/${runId}/artifacts?name=conformance-report&per_page=100`)) ?? {};
   const artifact = artifacts.find(
@@ -527,8 +527,10 @@ async function readArtifact(api, runId) {
       timeout: 10000,
     });
     const report = parseConformanceReport(raw);
+    const matchesCount = (actual, count) =>
+      Array.isArray(count) ? count.includes(actual) : actual === count;
     const expected = {
-      reproducers: [1, "ts-reproducers"],
+      reproducers: [[1, 7], "ts-reproducers"],
       level1: [25, "sqlite-split", "postgres-1to1"],
       "level2-pg": [20, "postgres-mapped"],
       "level2-sqlite": [15, "sqlite-mapped"],
@@ -540,11 +542,10 @@ async function readArtifact(api, runId) {
         report.suites.some(
           (suite) =>
             suite.id === id &&
-            suite.requested === count &&
+            matchesCount(suite.requested, count) &&
             suite.targets.length === names.length &&
-            names.every((name) =>
-              suite.targets.some((target) => target.target === name && target.requested === count),
-            ),
+            suite.targets.every((target) => target.requested === suite.requested) &&
+            names.every((name) => suite.targets.some((target) => target.target === name)),
         ),
       )
       ? report
