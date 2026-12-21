@@ -1,5 +1,12 @@
 # @useverdict/engine
 
+## 0.3.1
+
+### Patch Changes
+
+- f6b2088: Fixed lexical branch scopes when specializing recursive authorization policies with disjunctive rules by retaining the original plan when a magic guard would require lifting a branch-local prefix.
+- bf04993: Fixed exact 64-bit integer comparisons with runtime bindings in SQLite and supported SQL composition for comparisons whose operands are known to be scalar values.
+
 ## 0.3.0
 
 ### Minor Changes

@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/verdict",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "TypeScript SDK for Verdict declarative logic-to-SQL authorization",
   "keywords": [
     "abac",

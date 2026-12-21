@@ -1,5 +1,15 @@
 # @useverdict/postgres
 
+## 0.3.1
+
+### Patch Changes
+
+- 8d84189: Fixed PostgreSQL comparison validation to use its original relation definitions even when the optimized query removes those definitions, including deny-only enumeration and runtime bindings.
+- 4bff20c: Fixed correlated PostgreSQL authorization fragments to evaluate each outer row independently, including recursive policies that use correlated execution when a semi-join is unavailable.
+- Updated dependencies [f6b2088]
+- Updated dependencies [bf04993]
+  - @useverdict/engine@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes

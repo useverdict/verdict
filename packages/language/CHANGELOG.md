@@ -1,5 +1,13 @@
 # @useverdict/language
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [f6b2088]
+- Updated dependencies [bf04993]
+  - @useverdict/engine@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes
