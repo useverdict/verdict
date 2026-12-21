@@ -1,0 +1,3 @@
+member(User:alice, Team:infra);
+member(User:alice, Team:infra);
+member(User:bob, Team:ops);

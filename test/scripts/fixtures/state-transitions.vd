@@ -1,0 +1,42 @@
+declare $revision: int;
+revision($revision);
+status("queued");
+status("retained");
+
+before: status(state)?;
+let $revision = 2;
+assert revision(2);
+commit {
+  status("retained");
+  delete status("queued");
+  delete status("retained");
+  status("running");
+}
+assert status(state) contains { status("running") };
+assert status(state) equals { status("retained"), status("running") };
+delete status("retained");
+after: status(state)?;
+
+test "local transition" {
+  assert status(state) equals { status("queued"), status("retained") };
+  let $revision = 3;
+  preview: query {
+    let $revision = 4;
+    clock: revision(value)?;
+  }
+  clock: revision(value)?;
+  commit {
+    delete status("queued");
+    status("complete");
+  }
+  assert status(state) equals { status("complete"), status("retained") };
+}
+
+test "fresh baseline" {
+  baseline: status(state)?;
+  assert not status("complete");
+}
+
+test "unassigned revision" {
+  revision(value)?;
+}

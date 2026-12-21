@@ -1,0 +1,11 @@
+@database("sqlite")
+
+@table("memberships", user_id: "text", team_id: "text")
+declare member(user: User, team: Team);
+
+@table("grants", team_id: "text", action: "text")
+declare grant(team: Team, action: string);
+
+allow(user) if
+  member(user, team) and
+  grant(team, "read");

@@ -1,7 +1,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseAndCompileProgramRules } from "@useverdict/language";
-import { SqliteFactStore, SqliteSplitFactStore, type Fact, type Query } from "@useverdict/engine";
+import {
+  SqliteFactStore,
+  SqliteSplitFactStore,
+  type Fact,
+  type BoundQuery,
+} from "@useverdict/engine";
 import { createSqliteProgramEvaluation } from "@useverdict/engine/internal";
 import { NodeSqliteAdapter } from "@useverdict/engine/sqlite";
 import { folderRules } from "../../test-fixtures/src/compiler/corpus.js";
@@ -10,7 +15,7 @@ const policy = readFileSync(new URL("./policy.vd", import.meta.url), "utf-8");
 const rules = parseAndCompileProgramRules(policy);
 const identity = (type: string, id: string) => ({ kind: "identity" as const, type, id });
 const constant = (value: string) => ({ kind: "constant" as const, value });
-const query: Query = {
+const query: BoundQuery = {
   name: "allow",
   terms: [identity("User", "alice"), constant("read"), identity("Document", "deep-doc")],
 };

@@ -1,0 +1,8 @@
+declare left(*);
+declare right(*);
+
+p(x) if
+  left(x);
+
+p(x) if
+  right(x);

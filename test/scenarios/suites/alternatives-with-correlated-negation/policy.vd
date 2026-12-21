@@ -1,0 +1,50 @@
+declare excluded(*, *);
+declare member(*, *);
+declare team_grant_0(*, *);
+declare team_grant_1(*, *);
+declare team_grant_2(*, *);
+declare team_grant_3(*, *);
+declare team_grant_4(*, *);
+declare team_grant_5(*, *);
+declare team_grant_6(*, *);
+declare team_grant_7(*, *);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_0(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_1(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_2(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_3(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_4(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_5(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_6(team, resource) and
+  not excluded(team, resource);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_grant_7(team, resource) and
+  not excluded(team, resource);

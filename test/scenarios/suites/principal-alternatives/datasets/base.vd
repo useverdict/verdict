@@ -1,0 +1,2 @@
+grantee(User:reviewer, Document:draft);
+grantee(ServiceAccount:reviewer, Document:status);

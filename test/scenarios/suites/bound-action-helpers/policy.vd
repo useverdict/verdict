@@ -1,0 +1,20 @@
+declare member(*, *);
+declare stored(*, *, *);
+
+allow(u, a, r) if
+  helper(u, a, r);
+
+helper(u, a, r) if
+  permission(u, a, r);
+
+permission(u, 1, r) if
+  member(u, r);
+
+permission(u, 2, r) if
+  member(u, r);
+
+permission(u, 1, r) if
+  member(u, r);
+
+permission(u, a, r) if
+  stored(u, a, r);

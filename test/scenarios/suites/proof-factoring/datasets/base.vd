@@ -1,0 +1,2 @@
+has_role(User:"u", "member", Organisation:"o");
+has_relation(Instance:"i", "organisation", Organisation:"o");

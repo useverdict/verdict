@@ -1,0 +1,7 @@
+role(User:alice, Project:alpha, "viewer");
+role(User:bob, Project:alpha, "editor");
+role(User:carol, Project:beta, "editor");
+belongs_to(Document:overview, Project:alpha);
+belongs_to(Document:draft, Project:alpha);
+belongs_to(Document:roadmap, Project:beta);
+blocked(User:bob, Document:draft);

@@ -1,0 +1,7 @@
+value("1");
+value(true);
+value(1);
+value(User:"1");
+value(Team:"1");
+value(-9223372036854775808);
+value(9223372036854775807);

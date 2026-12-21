@@ -1,0 +1,2 @@
+owner(Document:draft, User:alice);
+owner(Document:notes, User:bob);

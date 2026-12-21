@@ -1,0 +1,4 @@
+approver(User:"00000000-0000-0000-0000-000000000001", Invoice:open);
+approver(User:"00000000-0000-0000-0000-000000000001", Invoice:closed);
+invoice_status(Invoice:open, 9223372036854775807, true);
+invoice_status(Invoice:closed, 17, false);

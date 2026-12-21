@@ -1,0 +1,7 @@
+declare $deadline: int;
+deadline($deadline);
+pending(name) if task(name) and deadline(time) and time > 0;
+task("review");
+
+available: task(name)?;
+blocked: pending(name)?;

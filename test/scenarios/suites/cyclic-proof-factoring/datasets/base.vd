@@ -1,0 +1,9 @@
+role(User:"u", "member", Document:"seed");
+parent(Document:"start", Document:"dead");
+parent(Document:"dead", Document:"start");
+parent(Document:"start", Document:"middle");
+parent(Document:"middle", Document:"start");
+parent(Document:"middle", Document:"seed");
+parent(Document:"start", Document:"alternate");
+parent(Document:"alternate", Document:"seed");
+permission(User:"stored", "read", Document:"start");
