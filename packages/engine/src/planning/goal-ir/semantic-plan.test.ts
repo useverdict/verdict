@@ -650,7 +650,7 @@ describe("semantic producer", () => {
         ["__proto__", constant(3)],
       ]),
     );
-    expect(p.producerVersion).toBe("semantic-ir-v24-literal-demand-views");
+    expect(p.producerVersion).toBe("semantic-ir-v25-branch-scope-guards");
   });
 
   it("OR output demands preserve every branch binder", () => {
