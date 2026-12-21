@@ -1,12 +1,12 @@
 import { rejectRuntimeConstantOverrides } from "./evaluation/program-operations.js";
 import { EngineError } from "./errors.js";
 import type { GroundType, ProgramPlan, TermType } from "./planning/goal-ir/types.js";
-import type { ParameterReference, SqlBackendTypes } from "./planning/experiments/contracts.js";
+import type { ParameterReference, SqlBackendTypes } from "./planning/contracts.js";
 import type { EvaluationOptions, GroundTerm, Query } from "./index.js";
 import { qualifierType, sameTermType } from "./type-symbols.js";
 import type { PolicyPreparation } from "./query-preparation.js";
-import type { PreparedSql } from "./planning/experiments/execute.js";
-import { isFailure } from "./planning/experiments/execute.js";
+import type { PreparedSql } from "./planning/execution/execute.js";
+import { isFailure } from "./planning/execution/execute.js";
 
 export type PostgresPhysicalType =
   | "text"

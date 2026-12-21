@@ -1,10 +1,10 @@
 import { createEvaluationTermCodec } from "./identity-codec.js";
 import { qualifierType } from "../type-symbols.js";
 import { normalizeInteger } from "@useverdict/values";
-import { createPreparationContext } from "../planning/experiments/execute.js";
+import { createPreparationContext } from "../planning/execution/execute.js";
 import { isOwnedProgram } from "../planning/goal-ir/compile-program.js";
-import type { SqlBackend, Failure } from "../planning/experiments/contracts.js";
-import type { SqlPreparationContext, SqlRuntimeInput } from "../planning/experiments/execute.js";
+import type { SqlBackend, Failure } from "../planning/contracts.js";
+import type { SqlPreparationContext, SqlRuntimeInput } from "../planning/execution/execute.js";
 import type { ProgramPlan } from "../planning/goal-ir/types.js";
 
 const policyIdentityNames = new WeakMap<ProgramPlan, ReadonlySet<string>>();

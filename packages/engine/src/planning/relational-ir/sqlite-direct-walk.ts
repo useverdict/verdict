@@ -1,6 +1,6 @@
 import { stringifyValues } from "@useverdict/values";
 import { isRuntimePredicate } from "../../runtime-context.js";
-import type { TermColumns } from "../experiments/contracts.js";
+import type { TermColumns } from "../contracts.js";
 import { groundType } from "../goal-ir/compile-program.js";
 import type { GroundType, SemanticPlan, SemanticTerm } from "../goal-ir/types.js";
 import { sqlitePredicateKey } from "./sqlite-mapped-context.js";

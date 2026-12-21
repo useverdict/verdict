@@ -78,7 +78,7 @@ export {
   assembleRelationalExecutable,
   lower,
   deriveSqlCacheIdentity,
-} from "./planning/experiments/relational.js";
+} from "./planning/relational-lowering.js";
 export {
   lowerRelational,
   analyzeRelationalFactoring,
@@ -169,7 +169,7 @@ export type {
   FixtureOperation,
   CorpusCase,
   FixtureV1,
-} from "./planning/experiments/contracts.js";
+} from "./planning/contracts.js";
 export type {
   SuccessfulTrace,
   SupportReference,
@@ -273,7 +273,7 @@ export {
   executePreparedAsync,
   decodePrepared,
   isFailure,
-} from "./planning/experiments/execute.js";
+} from "./planning/execution/execute.js";
 export type {
   SqlRuntimeInput,
   PreparedSql,
@@ -292,13 +292,13 @@ export type {
   SqlLowered,
   SqlLoweringStage,
   ExecutablePreparationStage,
-} from "./planning/experiments/execute.js";
+} from "./planning/execution/execute.js";
 export {
   createSemanticPreparationCache,
   createSqlLoweringCache,
   canonicalSerialize,
-} from "./planning/experiments/preparation-cache.js";
-export type { PreparationCache } from "./planning/experiments/preparation-cache.js";
+} from "./planning/execution/preparation-cache.js";
+export type { PreparationCache } from "./planning/execution/preparation-cache.js";
 export {
   buildDependencyTemplate,
   createSourceSelectionCache,
@@ -366,7 +366,7 @@ export {
   createProofEvaluation,
   createCheckEvaluationAsync,
   createProofEvaluationAsync,
-} from "./planning/experiments/result-paths.js";
+} from "./planning/execution/result-paths.js";
 export type {
   DecisionInput,
   CheckOutcome,
@@ -389,7 +389,7 @@ export type {
   ProofSemanticPreparation,
   CheckExecutablePreparation,
   ProofExecutablePreparation,
-} from "./planning/experiments/result-paths.js";
+} from "./planning/execution/result-paths.js";
 export {
   initializeMaintainedClosures,
   readMaintainedClosures,

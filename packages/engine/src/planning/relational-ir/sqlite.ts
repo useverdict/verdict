@@ -30,7 +30,7 @@ import type {
   ParameterReference,
   StoreCapabilities,
   TermColumns,
-} from "../experiments/contracts.js";
+} from "../contracts.js";
 import type { Expression, Operator, Predicate, RelationalPlan } from "./types.js";
 import { groundType as groundTypeForLiteral } from "../goal-ir/compile-program.js";
 import { renderCheckWithProof } from "./sqlite-proof.js";

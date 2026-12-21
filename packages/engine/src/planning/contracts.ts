@@ -1,8 +1,8 @@
-import type { SqlCompositionShape } from "../../sql-composition.js";
-import type { Bindings, Fact, GroundTerm, Query, Rule, Term } from "../../types.js";
-import type { EvaluationTermCodec, IdentityCodecSnapshot } from "../../store/identity-codec.js";
-import type { MaintainedClosureCapability } from "../../store/maintained-closure.js";
-import type { SqlRuntimeInput } from "./execute.js";
+import type { SqlCompositionShape } from "../sql-composition.js";
+import type { Bindings, Fact, GroundTerm, Query, Rule, Term } from "../types.js";
+import type { EvaluationTermCodec, IdentityCodecSnapshot } from "../store/identity-codec.js";
+import type { MaintainedClosureCapability } from "../store/maintained-closure.js";
+import type { SqlRuntimeInput } from "./execution/execute.js";
 import type {
   CompileProgram,
   ContractVersion,
@@ -21,7 +21,7 @@ import type {
   SpecializationIdentity,
   SpecializeInput,
   TermType,
-} from "../goal-ir/types.js";
+} from "./goal-ir/types.js";
 
 export type EncodedComponent = "typeCode" | "val";
 export type SqlValue = string | number | bigint | null | Uint8Array;

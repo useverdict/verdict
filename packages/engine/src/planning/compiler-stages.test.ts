@@ -2,8 +2,8 @@ import { expect, it } from "vitest";
 import { withCompilerObserver } from "./compiler-stages.js";
 import * as specialization from "./goal-ir/specialize.js";
 import { compileProgram } from "./goal-ir/compile-program.js";
-import { createRelationalLowering } from "./experiments/relational.js";
-import type { StoreCapabilities } from "./experiments/contracts.js";
+import { createRelationalLowering } from "./relational-lowering.js";
+import type { StoreCapabilities } from "./contracts.js";
 import { c, v, pred, rule, and } from "../testing/ast.js";
 
 const capabilities: StoreCapabilities = {

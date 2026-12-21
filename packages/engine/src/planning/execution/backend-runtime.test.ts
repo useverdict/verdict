@@ -6,7 +6,7 @@ import type {
   RuntimeDependencies,
   SqlBackendTypes,
   Strategy,
-} from "./contracts.js";
+} from "../contracts.js";
 import type { SqlRuntimeInput } from "./execute.js";
 
 type NativeBackend = SqlBackendTypes & {

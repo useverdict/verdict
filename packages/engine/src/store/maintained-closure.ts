@@ -1,6 +1,6 @@
 import { stringifyValues } from "@useverdict/values";
 import type { MaintainedClosureGraph } from "../planning/goal-ir/maintained-closure.js";
-import type { StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities } from "../planning/contracts.js";
 import type { SplitOperation, SplitProgram } from "./sqlite-program.js";
 import type { Fact, FactPattern } from "../types.js";
 import { compactLayout, compactTermDefinitions, compactBindings } from "./compact-operations.js";

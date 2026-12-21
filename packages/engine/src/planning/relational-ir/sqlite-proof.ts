@@ -1,5 +1,5 @@
 import type { MaintainedClosureSelection } from "./maintained-closure.js";
-import type { EncodedComponent, TermColumns } from "../experiments/contracts.js";
+import type { EncodedComponent, TermColumns } from "../contracts.js";
 import type { Expression, Operator, SuccessfulTrace, SupportReference } from "./types.js";
 import { proofRouteExpressions } from "./proof-route.js";
 

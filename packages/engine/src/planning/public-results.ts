@@ -1,7 +1,7 @@
 import { EngineError } from "../errors.js";
 import type { QueryResult, BindingsResult } from "../public-contract.js";
 import type { Query } from "../types.js";
-import type { ExecutionOutcome, Failure } from "./experiments/contracts.js";
+import type { ExecutionOutcome, Failure } from "./contracts.js";
 import type { Immutable } from "./goal-ir/types.js";
 
 /** Formats completed SQL output for public callers without normalizing raw binding rows. */

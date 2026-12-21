@@ -11,7 +11,7 @@ import type {
   SqlRow,
   Success,
   TraceMapping,
-} from "./contracts.js";
+} from "../contracts.js";
 import type { ResultRequirements, SemanticPlan } from "../goal-ir/types.js";
 import {
   decodePrepared,

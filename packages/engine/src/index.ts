@@ -95,7 +95,7 @@ export { EngineError } from "./errors.js";
 export type { EngineErrorCategory, EngineErrorOptions } from "./errors.js";
 
 // Named contracts needed to inspect supported evaluation results and sources.
-export type { TraceEvidence, ExecutionScope } from "./planning/experiments/contracts.js";
+export type { TraceEvidence, ExecutionScope } from "./planning/contracts.js";
 export type { PredicateKey } from "./planning/goal-ir/types.js";
 
 export {

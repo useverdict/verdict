@@ -5,8 +5,8 @@ import { compileProgram, deriveSemanticCacheIdentity, specialize, verify } from 
 import { createSqliteProgramEvaluation } from "../../sql-engine.js";
 import { NodeSqliteAdapter } from "../../store/node-adapter.js";
 import { SqliteFactStore } from "../../store/sqlite.js";
-import { createSqlRuntime } from "../experiments/execute.js";
-import { createRelationalLowering } from "../experiments/relational.js";
+import { createSqlRuntime } from "../execution/execute.js";
+import { createRelationalLowering } from "../relational-lowering.js";
 import {
   evaluateReference,
   normalizeBindings,

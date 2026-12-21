@@ -11,11 +11,7 @@ import { qualifierType, sameTermType } from "../../type-symbols.js";
 import { stringifyValues } from "@useverdict/values";
 import { validateConstantValue } from "../../types.js";
 import type { Constant } from "../../types.js";
-import type {
-  DeriveSemanticCacheIdentity,
-  Specialize,
-  BackendCapabilities,
-} from "../experiments/contracts.js";
+import type { DeriveSemanticCacheIdentity, Specialize, BackendCapabilities } from "../contracts.js";
 import { recognizeAuthorizationReachability } from "./hierarchy.js";
 import { adornGroundedPositiveCheck } from "./adorn.js";
 import { normalizeEqualities } from "./normalize-equalities.js";

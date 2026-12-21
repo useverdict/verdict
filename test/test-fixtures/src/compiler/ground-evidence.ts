@@ -11,7 +11,7 @@ import type { Immutable } from "../../../../packages/engine/src/planning/goal-ir
 import type {
   EvaluateReference,
   TraceEvidence,
-} from "../../../../packages/engine/src/planning/experiments/contracts.js";
+} from "../../../../packages/engine/src/planning/contracts.js";
 import { finiteGrounding, readEvidenceGraph } from "./evidence.js";
 import {
   evaluateReferenceContext,

@@ -7,12 +7,12 @@ import {
 import { NodeSqliteAdapter } from "../../store/node-adapter.js";
 import { SqliteFactStore } from "../../store/sqlite.js";
 import { SqliteSplitFactStore } from "../../store/sqlite-split.js";
-import { createSqlRuntime } from "../experiments/execute.js";
+import { createSqlRuntime } from "../execution/execute.js";
 import { evaluateReference } from "../../../../../test/test-fixtures/src/compiler/reference-evaluator.js";
 import { f, p, identity } from "../../testing/ast.js";
 
-import { createRelationalLowering } from "../experiments/relational.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import { createRelationalLowering } from "../relational-lowering.js";
+import type { StoreCapabilities } from "../contracts.js";
 import { expect, it, vi } from "vitest";
 import { validateGroundEvidence } from "../../../../../test/test-fixtures/src/compiler/ground-evidence.js";
 import { validateSuccessfulEvidence } from "../../../../../test/test-fixtures/src/compiler/successful-evidence.js";
