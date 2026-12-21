@@ -80,7 +80,7 @@ const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v18-lowering-parity",
+  renderer: "postgres-native-columns-v19-source-validation",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
@@ -286,7 +286,11 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
           sql = plan.root.kind === "empty" ? "FALSE" : `${outer} IN (${sql})`;
         }
       }
-      if (renderComparisonValidation(renderer, originalPlan))
+      if (
+        renderer.renderSourceValidation(originalPlan, (sourceRenderer) =>
+          renderComparisonValidation(sourceRenderer, originalPlan),
+        )
+      )
         return {
           kind: "invalid",
           code: "invalid-identity-operand",
@@ -488,7 +492,12 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       sql = `SELECT proof.proof_steps FROM (SELECT 1 WHERE EXISTS (${root})) AS matched LEFT JOIN LATERAL (${rendered.sql}) AS proof ON TRUE`;
       decode = createProofEvidenceDecode<PostgresBackendTypes>(trace, decodeTerm);
     }
-    const validation = direct || path ? null : renderComparisonValidation(renderer, originalPlan);
+    const validation =
+      direct || path
+        ? null
+        : renderer.renderSourceValidation(originalPlan, (sourceRenderer) =>
+            renderComparisonValidation(sourceRenderer, originalPlan),
+          );
     if (validation) {
       const originalDecode = decode;
       sql = `SELECT TRUE AS invalid_identity_operand, NULL::jsonb AS verdict_row WHERE EXISTS(SELECT 1 FROM ${validation}) UNION ALL SELECT FALSE AS invalid_identity_operand, to_jsonb(verdict_output) AS verdict_row FROM (${sql}) AS verdict_output WHERE NOT EXISTS(SELECT 1 FROM ${validation})`;

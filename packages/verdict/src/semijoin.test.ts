@@ -421,3 +421,43 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
     }
   },
 );
+
+it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL)).each([false, true])(
+  "enumerates deny-only policies with comparison helpers (runtime=%s)",
+  async (runtime) => {
+    const tx = new pg.Client({ connectionString: process.env.VERDICT_PG_TEST_URL });
+    await tx.connect();
+    try {
+      await tx.query(
+        `CREATE TEMP TABLE direct(actor text, doc uuid); CREATE TEMP TABLE attr(doc text, val ${runtime ? "text" : "timestamptz"}); CREATE TEMP TABLE parent(child uuid, parent text); CREATE TEMP TABLE member(actor uuid, group_id text); CREATE TEMP TABLE owns(group_id text, doc text);`,
+      );
+      const policy = runtime
+        ? `@database("postgres")
+        declare $threshold: string;
+        @context declare direct(User, Document);
+        @table("pg_temp.attr", doc: "text", val: "text") declare attr(Document, string);
+        @table("pg_temp.member", actor: "uuid", group_id: "varchar") declare member(User, Group);
+        @table("pg_temp.owns", group_id: "text", doc: "varchar") declare owns(Group, Document);
+        link(u, d) if member(u, g) and owns(g, d);
+        link(u, d) if direct(u, d) and attr(d, n) and n < $threshold;
+        deny(u, "write", d) if link(u, d);`
+        : `@database("postgres")
+        @table("pg_temp.direct", actor: "varchar", doc: "uuid") declare direct(User, Document);
+        @context declare direct(User, Document);
+        @table("pg_temp.attr", doc: "text", val: "timestamptz:s") declare attr(Document, int);
+        @table("pg_temp.parent", child: "uuid", parent: "text") declare parent(Document, Document);
+        link(u, p) if direct(u, d) and parent(d, p);
+        link(u, d) if direct(u, d) and attr(d, n) and n < -9007199254740992;
+        deny(u, "write", d) if link(u, d);`;
+      const client = clientFor(policy);
+      const options = runtime
+        ? { tx, runtimeBindings: { threshold: { kind: "constant" as const, value: "write" } } }
+        : { tx };
+      expect(await client.enumerate(actor, "write", wildcard("Document"), options)).toEqual(
+        new Set(),
+      );
+    } finally {
+      await tx.end();
+    }
+  },
+);
