@@ -24,7 +24,7 @@ import type {
   Failure,
   StoreCapabilities,
   BackendCapabilities,
-} from "../planning/experiments/contracts.js";
+} from "../planning/contracts.js";
 import { diagnoseGroundFactHeads } from "../planning/goal-ir/input-validation.js";
 import { formatBindingsResult } from "../planning/public-results.js";
 import type {
@@ -34,8 +34,8 @@ import type {
   ProofEvaluationAsync,
   CheckOutcome,
   ProofOutcome,
-} from "../planning/experiments/result-paths.js";
-import type { SqlRuntimeInput } from "../planning/experiments/execute.js";
+} from "../planning/execution/result-paths.js";
+import type { SqlRuntimeInput } from "../planning/execution/execute.js";
 import type {
   EvaluationOptions,
   CapturedBoundQuery,

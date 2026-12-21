@@ -7,7 +7,7 @@ import { SqliteFactStore } from "../../store/sqlite.js";
 import { SqliteSplitFactStore } from "../../store/sqlite-split.js";
 import { NodeSqliteAdapter } from "../../store/node-adapter.js";
 import { compileProgram, specialize, deriveSemanticCacheIdentity } from "../goal-ir/index.js";
-import { lower, deriveSqlCacheIdentity } from "./relational.js";
+import { lower, deriveSqlCacheIdentity } from "../relational-lowering.js";
 import * as execution from "./execute.js";
 import type { Fact, Rule } from "../../types.js";
 

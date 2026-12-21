@@ -3,9 +3,9 @@ import { NodeSqliteAdapter } from "../store/node-adapter.js";
 import { SqliteFactStore } from "../store/sqlite.js";
 import type { Condition, GroundTerm, Query, Rule } from "../types.js";
 import { compileProgram, deriveSemanticCacheIdentity, specialize } from "./goal-ir/index.js";
-import { createExperimentalRuntime } from "./experiments/execute.js";
-import { createRelationalLowering } from "./experiments/relational.js";
-import type { StoreCapabilities } from "./experiments/contracts.js";
+import { createExperimentalRuntime } from "./execution/execute.js";
+import { createRelationalLowering } from "./relational-lowering.js";
+import type { StoreCapabilities } from "./contracts.js";
 import { formatPublicResult } from "./public-results.js";
 
 const x = { kind: "variable" as const, name: "x" };

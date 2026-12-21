@@ -1,13 +1,13 @@
 import {
   mappedContextAffinities,
   sqlitePredicateKey,
-} from "../relational-ir/sqlite-mapped-context.js";
-import { sqlitePreparationBackend } from "../../store/sqlite-preparation.js";
-import { selectMaintainedClosures } from "../relational-ir/maintained-closure.js";
-import type { RelationalPlan } from "../relational-ir/types.js";
-import { REACHABILITY_RENDERER_VERSION } from "../relational-ir/sqlite-reachability.js";
-import { REACHABILITY_OPERATOR_VERSION } from "../relational-ir/reachability.js";
-import type { AuthorizationReachabilityStrategy } from "../relational-ir/types.js";
+} from "./relational-ir/sqlite-mapped-context.js";
+import { sqlitePreparationBackend } from "../store/sqlite-preparation.js";
+import { selectMaintainedClosures } from "./relational-ir/maintained-closure.js";
+import type { RelationalPlan } from "./relational-ir/types.js";
+import { REACHABILITY_RENDERER_VERSION } from "./relational-ir/sqlite-reachability.js";
+import { REACHABILITY_OPERATOR_VERSION } from "./relational-ir/reachability.js";
+import type { AuthorizationReachabilityStrategy } from "./relational-ir/types.js";
 import {
   compilerStage,
   skippedCompilerStage,
@@ -15,20 +15,20 @@ import {
   withSqliteRenderAttempt,
   publishSelectedLoweringArtifacts,
   type PhysicalSelectionObservation,
-} from "../compiler-stages.js";
-import { verifyForLowering } from "../goal-ir/specialize.js";
-import type { SemanticPlan } from "../goal-ir/types.js";
+} from "./compiler-stages.js";
+import { verifyForLowering } from "./goal-ir/specialize.js";
+import type { SemanticPlan } from "./goal-ir/types.js";
 import type { DeriveSqlCacheIdentity, SqlLowering, Strategy, Executable } from "./contracts.js";
 import {
   lowerRelational,
   lowerAnalyzedRelational,
   createRelationalRewriteAnalysis,
   type EnumerationMode,
-} from "../relational-ir/lower.js";
-import { verifyRelational } from "../relational-ir/verify.js";
-import { renderSqlite, RelationalFailure, type RenderedSqlite } from "../relational-ir/sqlite.js";
-import { decode, createProofDecode } from "../relational-ir/decode.js";
-import type { SqliteLoweringOptions } from "../relational-ir/sqlite-options.js";
+} from "./relational-ir/lower.js";
+import { verifyRelational } from "./relational-ir/verify.js";
+import { renderSqlite, RelationalFailure, type RenderedSqlite } from "./relational-ir/sqlite.js";
+import { decode, createProofDecode } from "./relational-ir/decode.js";
+import type { SqliteLoweringOptions } from "./relational-ir/sqlite-options.js";
 
 /** Configures one relational candidate without creating an engine, store, cache, or executor. */
 export function createRelationalLowering(

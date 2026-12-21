@@ -8,7 +8,7 @@ import {
 import type { DependencyGuard } from "../planning/goal-ir/dependency-conditions.js";
 import { stringifyValues } from "@useverdict/values";
 import type { GroundTerm, Query } from "../types.js";
-import type { StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities } from "../planning/contracts.js";
 import type { FactClassTerm } from "../planning/goal-ir/dependency-analysis.js";
 import { analyzeSourcePlan } from "../planning/goal-ir/dependency-analysis.js";
 import {

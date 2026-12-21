@@ -7,7 +7,7 @@ import {
   deriveSemanticCacheIdentity as deriveActions,
   specialize as specializeActions,
 } from "../goal-ir/index.js";
-import { createRelationalLowering } from "./relational.js";
+import { createRelationalLowering } from "../relational-lowering.js";
 import { c, v, p, f, rule, pred, identity } from "../../testing/ast.js";
 
 import type { Query } from "../../types.js";
@@ -16,7 +16,7 @@ import type {
   Executable,
   OutputMapping,
   StoreCapabilities,
-} from "./contracts.js";
+} from "../contracts.js";
 import { createExperimentalRuntime, createSqlPreparation, decodePrepared } from "./execute.js";
 import type { ProgramPlan, SemanticPlan, SpecializeInput } from "../goal-ir/types.js";
 

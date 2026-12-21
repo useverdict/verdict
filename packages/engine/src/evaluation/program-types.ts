@@ -2,7 +2,7 @@ import type { Fact, BoundQuery, Query, GroundTerm } from "../types.js";
 import type { BindingsResult, ProofResult } from "../public-contract.js";
 import type { SQLiteAdapter } from "../store/adapter.js";
 import type { SqlAdapterAsync } from "../store/adapter-async.js";
-import type { ExecutionScope, StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { ExecutionScope, StoreCapabilities } from "../planning/contracts.js";
 import type {
   BoundDependencySelection,
   DependencyCacheOptions,

@@ -1,11 +1,11 @@
 import { expect, it } from "vitest";
-import { compileProgram, specialize } from "../goal-ir/index.js";
-import { createRelationalLowering } from "./relational.js";
-import { NodeSqliteAdapter } from "../../store/node-adapter.js";
-import { SqliteFactStore } from "../../store/sqlite.js";
-import { partitionStaticFacts } from "../../static-facts.js";
-import { compileRules } from "../../../../../test/test-fixtures/src/compiler/compile-rules.js";
-import { buildSqliteBudgetCase } from "../../../../../test/test-fixtures/src/compiler/sqlite-budget-fixtures.js";
+import { compileProgram, specialize } from "./goal-ir/index.js";
+import { createRelationalLowering } from "./relational-lowering.js";
+import { NodeSqliteAdapter } from "../store/node-adapter.js";
+import { SqliteFactStore } from "../store/sqlite.js";
+import { partitionStaticFacts } from "../static-facts.js";
+import { compileRules } from "../../../../test/test-fixtures/src/compiler/compile-rules.js";
+import { buildSqliteBudgetCase } from "../../../../test/test-fixtures/src/compiler/sqlite-budget-fixtures.js";
 
 it("isolates SQL cache identities for independently selected budget rewrites", () => {
   const adapter = new NodeSqliteAdapter(":memory:");

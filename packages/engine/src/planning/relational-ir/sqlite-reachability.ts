@@ -1,4 +1,4 @@
-import type { EncodedComponent, StoreCapabilities, TermColumns } from "../experiments/contracts.js";
+import type { EncodedComponent, StoreCapabilities, TermColumns } from "../contracts.js";
 import type { Column, Operator } from "./types.js";
 import { RelationalFailure, type RenderedCteGraph } from "./sqlite.js";
 

@@ -22,7 +22,7 @@ import type {
   StatementExecutorAsync,
   RuntimeDependencies,
   SqlRow,
-} from "./contracts.js";
+} from "../contracts.js";
 import type {
   GroundType,
   Immutable,

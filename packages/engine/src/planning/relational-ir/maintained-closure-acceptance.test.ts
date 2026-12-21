@@ -10,8 +10,8 @@ import { SqliteFactStoreAsync } from "../../store/sqlite-async.js";
 import { SqliteSplitFactStoreAsync } from "../../store/sqlite-split-async.js";
 import { constant, type Condition, type Fact, type Rule } from "../../types.js";
 import { compileProgram, specialize, deriveSemanticCacheIdentity } from "../goal-ir/index.js";
-import { createSqlRuntime, createSqlRuntimeAsync } from "../experiments/execute.js";
-import { createRelationalLowering } from "../experiments/relational.js";
+import { createSqlRuntime, createSqlRuntimeAsync } from "../execution/execute.js";
+import { createRelationalLowering } from "../relational-lowering.js";
 
 const variable = (name: string) => ({ kind: "variable" as const, name });
 const atom = (name: string, ...terms: Rule["head"]["terms"]): Condition => ({

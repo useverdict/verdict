@@ -2,7 +2,7 @@ import type { SemanticPlan } from "./goal-ir/types.js";
 import type { RelationalPlan } from "./relational-ir/types.js";
 import type { SqlitePhysicalPlan } from "./relational-ir/sqlite-physical.js";
 import type { RenderedSqlite } from "./relational-ir/sqlite.js";
-import type { Executable, StoreCapabilities } from "./experiments/contracts.js";
+import type { Executable, StoreCapabilities } from "./contracts.js";
 
 export type PhysicalSelectionObservation =
   | { kind: "available"; value: SqlitePhysicalPlan; renderAttempt: number }
