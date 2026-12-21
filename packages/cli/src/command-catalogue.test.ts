@@ -37,6 +37,10 @@ describe("installed command discovery", () => {
     expect(listed.commands.map((command) => command.path.join(" ")).sort()).toEqual([
       "commands",
       "describe",
+      "docs",
+      "docs get",
+      "docs list",
+      "docs search",
       "fmt",
       "generate",
       "lsp",
@@ -47,6 +51,11 @@ describe("installed command discovery", () => {
     ]);
     const described = await discover<CommandInspection>("describe", "validate");
     expect(described.path).toEqual(["validate"]);
+    expect((await discover<CommandInspection>("describe", "docs")).children).toEqual([
+      ["docs", "list"],
+      ["docs", "search"],
+      ["docs", "get"],
+    ]);
     expect(error).not.toHaveBeenCalled();
     for (const loader of loaders) expect(loader).not.toHaveBeenCalled();
   });
