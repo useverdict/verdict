@@ -12,11 +12,7 @@ import type {
   SemanticPlan,
   SqlCompositionShape,
 } from "@useverdict/engine/internal";
-import {
-  isRuntimePredicate,
-  RUNTIME_PREDICATE_PREFIX,
-  sqlOuterColumn,
-} from "@useverdict/engine/internal";
+import { isRuntimePredicate, RUNTIME_PREDICATE_PREFIX } from "@useverdict/engine/internal";
 import type { ContextDeclaration, GroundTerm } from "@useverdict/engine";
 import type { ParameterReference } from "@useverdict/engine/internal";
 import { renderPostgresReachability } from "./reachability.js";
@@ -466,7 +462,7 @@ export class PostgresRenderer {
             const base =
               this.composition.actorColumn || this.staticInputs
                 ? this.composition.column
-                : sqlOuterColumn();
+                : '"verdict_outer_column"."value"';
             const sql = base + (this.composition.physicalType === "text" ? "::text" : "");
             return nativeTerm(
               literal(typeTag(slot.type)),

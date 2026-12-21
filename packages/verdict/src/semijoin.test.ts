@@ -461,3 +461,45 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL)).each([false, true])(
     }
   },
 );
+
+it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
+  "evaluates a recursive deny against each outer candidate independently",
+  async () => {
+    const tx = new pg.Client({ connectionString: process.env.VERDICT_PG_TEST_URL });
+    await tx.connect();
+    try {
+      await tx.query(
+        `CREATE TEMP TABLE edge(src text, dst text); CREATE TEMP TABLE direct(actor text, doc text); CREATE TEMP TABLE attr(doc text, val text); CREATE TEMP TABLE parent(child text, parent text);`,
+      );
+      const program = `@database("postgres")
+        declare $g_0: string;
+        @table("pg_temp.edge", src: "text", dst: "text") declare edge(User, User);
+        @table("pg_temp.direct", actor: "text", doc: "text") declare direct(User, Document);
+        @table("pg_temp.attr", doc: "text", val: "text") declare attr(Document, string);
+        @table("pg_temp.parent", child: "text", parent: "text") declare parent(Document, Document);
+        reach(u0, u2) if reach(u0, u1) and edge(u1, u2);
+        reach2(u0, u1) if reach(u0, u1);
+        link(u0, d1) if direct(u0, d0) and parent(d0, d1);
+        link(u0, d0) if direct(u0, d0) and attr(d0, s0) and s0 = $g_0;
+        allow(u0, "read", d0) if link(u0, d0);
+        allow(User:"café", "write", Document:"same");
+        deny(u0, "write", d0) if reach2(u0, u1) and direct(u1, d0);`;
+      const client = clientFor(program);
+      for (const correlated of [false, true]) {
+        const filter = client.sql.isAuthorized(
+          identity("User", "café"),
+          "write",
+          column("c.id", "Document"),
+          { correlated, runtimeBindings: { g_0: { kind: "constant", value: "write" } } },
+        );
+        const { rows } = await tx.query(
+          `SELECT id FROM (VALUES ('same'), ('c')) AS c(id) WHERE ${filter.sql}`,
+          [...filter.parameters],
+        );
+        expect(rows).toEqual([{ id: "same" }]);
+      }
+    } finally {
+      await tx.end();
+    }
+  },
+);
