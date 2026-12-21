@@ -1,4 +1,3 @@
-import Ajv from "ajv";
 import { isAlias, isMap, isPair, isScalar, isSeq, parseAllDocuments } from "yaml";
 import type { SqlLintSeverity } from "./sql-target.js";
 
@@ -82,113 +81,6 @@ export const JS_RESERVED_WORDS = new Set(
     " ",
   ),
 );
-
-const nonempty = { type: "string", minLength: 1 };
-const identifier = { type: "string", pattern: "^[A-Za-z][A-Za-z0-9_]*$" };
-const identifiers = { type: "array", uniqueItems: true, items: identifier };
-
-const authorizeSchema = {
-  type: "object",
-  propertyNames: identifier,
-  additionalProperties: {
-    type: "object",
-    additionalProperties: false,
-    required: ["actions", "operations"],
-    properties: {
-      actions: {
-        anyOf: [{ const: "*" }, { type: "array", minItems: 1, uniqueItems: true, items: nonempty }],
-      },
-      operations: {
-        type: "array",
-        minItems: 1,
-        uniqueItems: true,
-        items: { enum: operations },
-      },
-    },
-  },
-};
-
-const queriesSchema = {
-  type: "array",
-  items: {
-    type: "object",
-    additionalProperties: false,
-    required: ["name", "query", "mode"],
-    properties: {
-      name: nonempty,
-      query: nonempty,
-      mode: { enum: ["check", "query"] },
-      inputs: identifiers,
-    },
-  },
-};
-
-const tsTargetSchema = {
-  type: "object",
-  additionalProperties: false,
-  properties: {
-    out: { type: "string", minLength: 1, default: "src/generated/verdict" },
-    id_types: { enum: ["raw", "branded"], default: "raw" },
-    integer_mode: { enum: ["bigint", "number", "adaptive"], default: "bigint" },
-    sql_variants: { enum: ["specialized", "shared"], default: "specialized" },
-    max_variants: { type: "integer", minimum: 1, default: DEFAULT_MAX_VARIANTS },
-    sql_comments: { type: "boolean", default: false },
-    defensive_collation: { type: "boolean", default: false },
-    use_search_path: { type: "boolean", default: false },
-    emit_test_fake: { type: "boolean", default: false },
-    authorize: authorizeSchema,
-    queries: queriesSchema,
-  },
-};
-
-const sqlTargetSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: ["inline"],
-  properties: {
-    inline: {
-      type: "array",
-      minItems: 1,
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["src", "out"],
-        properties: {
-          src: nonempty,
-          out: nonempty,
-        },
-      },
-    },
-    lint: {
-      type: "object",
-      propertyNames: nonempty,
-      additionalProperties: { enum: ["error", "warn", "off"] },
-    },
-    sql_comments: { type: "boolean", default: false },
-    defensive_collation: { type: "boolean", default: false },
-    use_search_path: { type: "boolean", default: false },
-  },
-};
-
-const ajv = new Ajv({ useDefaults: true, allErrors: true });
-const validateAuthorize = ajv.compile<Record<string, ResourceConfig>>(authorizeSchema);
-const validateQueries =
-  ajv.compile<{ name: string; query: string; inputs?: string[]; mode: "check" | "query" }[]>(
-    queriesSchema,
-  );
-const validateTsTarget = ajv.compile<
-  Omit<TypeScriptTargetConfig, "authorize" | "queries"> & {
-    authorize?: Record<string, ResourceConfig>;
-    queries?: { name: string; query: string; inputs?: string[]; mode: "check" | "query" }[];
-  }
->(tsTargetSchema);
-const validateSqlTarget = ajv.compile<SqlTargetConfig>(sqlTargetSchema);
-
-function formatAjvErrors(prefix: string, errors: typeof validateTsTarget.errors): string {
-  return (errors ?? [])
-    .map(({ instancePath, message }) => `${prefix}${instancePath || ""} ${message ?? ""}`.trim())
-    .join("\n");
-}
 
 function rejectAliasesAndMergeKeys(node: unknown): void {
   if (!node || typeof node !== "object") return;
@@ -308,24 +200,9 @@ export function parseConfig(source: string): UnifiedGenConfig {
     throw new Error("Config requires version: 1 and a non-empty policy path");
   }
 
-  let rootAuthorize: Record<string, ResourceConfig> = {};
-  if (record.authorize !== undefined) {
-    const cloned = structuredClone(record.authorize);
-    if (!validateAuthorize(cloned)) {
-      throw new Error(formatAjvErrors("authorize", validateAuthorize.errors));
-    }
-    rootAuthorize = cloned;
-  }
-
-  let rootQueries: { name: string; query: string; inputs?: string[]; mode: "check" | "query" }[] =
-    [];
-  if (record.queries !== undefined) {
-    const cloned = structuredClone(record.queries);
-    if (!validateQueries(cloned)) {
-      throw new Error(formatAjvErrors("queries", validateQueries.errors));
-    }
-    rootQueries = cloned;
-  }
+  const rootAuthorize =
+    record.authorize === undefined ? {} : parseAuthorize(record.authorize, "authorize");
+  const rootQueries = record.queries === undefined ? [] : parseQueries(record.queries, "queries");
 
   const catalog = record.catalog !== undefined ? parseCatalogEntries(record.catalog) : [];
 
@@ -336,10 +213,7 @@ export function parseConfig(source: string): UnifiedGenConfig {
       throw new Error("typescript target list must not be empty");
     }
     for (const [index, entry] of rawTargets.entries()) {
-      const cloned = structuredClone(entry);
-      if (!validateTsTarget(cloned)) {
-        throw new Error(formatAjvErrors(`typescript[${index}]`, validateTsTarget.errors));
-      }
+      const cloned = parseTypeScriptTarget(entry, `typescript[${index}]`);
       if (!cloned.out.trim()) {
         throw new Error(`typescript[${index}].out must not be empty`);
       }
@@ -368,10 +242,7 @@ export function parseConfig(source: string): UnifiedGenConfig {
 
   let sql: SqlTargetConfig | undefined;
   if (record.sql !== undefined) {
-    const cloned = structuredClone(record.sql);
-    if (!validateSqlTarget(cloned)) {
-      throw new Error(formatAjvErrors("sql", validateSqlTarget.errors));
-    }
+    const cloned = parseSqlTarget(record.sql, "sql");
     for (const [index, entry] of cloned.inline.entries()) {
       if (!entry.src.trim() || !entry.out.trim()) {
         throw new Error(`sql.inline[${index}] requires non-empty src and out paths`);
@@ -399,4 +270,263 @@ export function parseConfig(source: string): UnifiedGenConfig {
     ...(sql ? { sql } : {}),
     hasGo,
   };
+}
+
+type RawQuery = { name: string; query: string; inputs?: string[]; mode: "check" | "query" };
+type RawTypeScriptTarget = Omit<TypeScriptTargetConfig, "authorize" | "queries"> & {
+  authorize?: Record<string, ResourceConfig>;
+  queries?: RawQuery[];
+};
+
+/** Collects validation errors while building fresh configuration objects. */
+class ConfigValidator {
+  readonly errors: string[] = [];
+
+  object(value: unknown, path: string): Record<string, unknown> {
+    if (
+      value === null ||
+      typeof value !== "object" ||
+      Array.isArray(value) ||
+      (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)
+    ) {
+      this.errors.push(`${path} must be an object`);
+      return {};
+    }
+    return value as Record<string, unknown>;
+  }
+
+  keys(value: Record<string, unknown>, allowed: readonly string[], path: string): void {
+    for (const key of Object.keys(value)) {
+      if (!allowed.includes(key)) this.errors.push(`${path}/${key} is not allowed`);
+    }
+  }
+
+  string(value: unknown, path: string): string {
+    if (typeof value !== "string" || value.length === 0) {
+      this.errors.push(`${path} must be a non-empty string`);
+      return "";
+    }
+    return value;
+  }
+
+  choice<T extends string>(value: unknown, choices: readonly T[], path: string): T {
+    if (typeof value !== "string" || !choices.includes(value as T)) {
+      this.errors.push(`${path} must be one of ${choices.join(", ")}`);
+      return choices[0];
+    }
+    return value as T;
+  }
+
+  boolean(value: unknown, path: string): boolean {
+    if (typeof value !== "boolean") {
+      this.errors.push(`${path} must be a boolean`);
+      return false;
+    }
+    return value;
+  }
+
+  array(value: unknown, path: string, nonempty: boolean): unknown[] {
+    if (!Array.isArray(value)) {
+      this.errors.push(`${path} must be an array`);
+      return [];
+    }
+    if (nonempty && value.length === 0) this.errors.push(`${path} must not be empty`);
+    return value;
+  }
+
+  unique(values: readonly unknown[], path: string): void {
+    if (new Set(values).size !== values.length)
+      this.errors.push(`${path} must contain unique values`);
+  }
+
+  finish(): void {
+    if (this.errors.length) throw new Error(this.errors.join("\n"));
+  }
+}
+
+const IDENTIFIER = /^[A-Za-z][A-Za-z0-9_]*$/;
+
+/** Validates authorization resources without retaining caller-owned arrays. */
+function readAuthorize(
+  value: unknown,
+  path: string,
+  v: ConfigValidator,
+): Record<string, ResourceConfig> {
+  const record = v.object(value, path);
+  const result: Record<string, ResourceConfig> = {};
+  for (const [name, raw] of Object.entries(record)) {
+    const resourcePath = `${path}/${name}`;
+    if (!IDENTIFIER.test(name))
+      v.errors.push(`${resourcePath} must be a valid resource identifier`);
+    const resource = v.object(raw, resourcePath);
+    v.keys(resource, ["actions", "operations"], resourcePath);
+    let actions: "*" | string[] = "*";
+    if (resource.actions !== "*") {
+      const items = v.array(resource.actions, `${resourcePath}/actions`, true);
+      v.unique(items, `${resourcePath}/actions`);
+      actions = items.map((item, index) => v.string(item, `${resourcePath}/actions/${index}`));
+    }
+    const items = v.array(resource.operations, `${resourcePath}/operations`, true);
+    v.unique(items, `${resourcePath}/operations`);
+    const ops = items.map((item, index) =>
+      v.choice(item, operations, `${resourcePath}/operations/${index}`),
+    );
+    result[name] = { actions, operations: ops };
+  }
+  return result;
+}
+
+/** Validates query definitions before TypeScript name normalization. */
+function readQueries(value: unknown, path: string, v: ConfigValidator): RawQuery[] {
+  return v.array(value, path, false).map((raw, index) => {
+    const itemPath = `${path}/${index}`;
+    const item = v.object(raw, itemPath);
+    v.keys(item, ["name", "query", "mode", "inputs"], itemPath);
+    const name = v.string(item.name, `${itemPath}/name`);
+    const query = v.string(item.query, `${itemPath}/query`);
+    const mode = v.choice(item.mode, ["check", "query"] as const, `${itemPath}/mode`);
+    let inputs: string[] | undefined;
+    if (item.inputs !== undefined) {
+      const values = v.array(item.inputs, `${itemPath}/inputs`, false);
+      v.unique(values, `${itemPath}/inputs`);
+      inputs = values.map((input, i) => {
+        if (typeof input !== "string" || !IDENTIFIER.test(input)) {
+          v.errors.push(`${itemPath}/inputs/${i} must be a valid identifier`);
+          return "";
+        }
+        return input;
+      });
+    }
+    return { name, query, mode, ...(inputs !== undefined ? { inputs } : {}) };
+  });
+}
+
+function parseAuthorize(value: unknown, path: string): Record<string, ResourceConfig> {
+  const v = new ConfigValidator();
+  const result = readAuthorize(value, path, v);
+  v.finish();
+  return result;
+}
+
+function parseQueries(value: unknown, path: string): RawQuery[] {
+  const v = new ConfigValidator();
+  const result = readQueries(value, path, v);
+  v.finish();
+  return result;
+}
+
+/** Validates target options and applies defaults only to absent values. */
+function parseTypeScriptTarget(value: unknown, path: string): RawTypeScriptTarget {
+  const v = new ConfigValidator();
+  const item = v.object(value, path);
+  v.keys(
+    item,
+    [
+      "out",
+      "id_types",
+      "integer_mode",
+      "sql_variants",
+      "max_variants",
+      "sql_comments",
+      "defensive_collation",
+      "use_search_path",
+      "emit_test_fake",
+      "authorize",
+      "queries",
+    ],
+    path,
+  );
+  const max = item.max_variants === undefined ? DEFAULT_MAX_VARIANTS : item.max_variants;
+  if (typeof max !== "number" || !Number.isInteger(max) || max < 1)
+    v.errors.push(`${path}/max_variants must be an integer >= 1`);
+  const result: RawTypeScriptTarget = {
+    out: v.string(item.out === undefined ? "src/generated/verdict" : item.out, `${path}/out`),
+    id_types: v.choice(
+      item.id_types === undefined ? "raw" : item.id_types,
+      ["raw", "branded"] as const,
+      `${path}/id_types`,
+    ),
+    integer_mode: v.choice(
+      item.integer_mode === undefined ? "bigint" : item.integer_mode,
+      ["bigint", "number", "adaptive"] as const,
+      `${path}/integer_mode`,
+    ),
+    sql_variants: v.choice(
+      item.sql_variants === undefined ? "specialized" : item.sql_variants,
+      ["specialized", "shared"] as const,
+      `${path}/sql_variants`,
+    ),
+    max_variants: typeof max === "number" ? max : DEFAULT_MAX_VARIANTS,
+    sql_comments: v.boolean(
+      item.sql_comments === undefined ? false : item.sql_comments,
+      `${path}/sql_comments`,
+    ),
+    defensive_collation: v.boolean(
+      item.defensive_collation === undefined ? false : item.defensive_collation,
+      `${path}/defensive_collation`,
+    ),
+    use_search_path: v.boolean(
+      item.use_search_path === undefined ? false : item.use_search_path,
+      `${path}/use_search_path`,
+    ),
+    emit_test_fake: v.boolean(
+      item.emit_test_fake === undefined ? false : item.emit_test_fake,
+      `${path}/emit_test_fake`,
+    ),
+    ...(item.authorize !== undefined
+      ? { authorize: readAuthorize(item.authorize, `${path}/authorize`, v) }
+      : {}),
+    ...(item.queries !== undefined
+      ? { queries: readQueries(item.queries, `${path}/queries`, v) }
+      : {}),
+  };
+  v.finish();
+  return result;
+}
+
+/** Validates SQL target entries and lint severity settings. */
+function parseSqlTarget(value: unknown, path: string): SqlTargetConfig {
+  const v = new ConfigValidator();
+  const item = v.object(value, path);
+  v.keys(item, ["inline", "lint", "sql_comments", "defensive_collation", "use_search_path"], path);
+  const inline = v.array(item.inline, `${path}/inline`, true).map((raw, index) => {
+    const entryPath = `${path}/inline/${index}`;
+    const entry = v.object(raw, entryPath);
+    v.keys(entry, ["src", "out"], entryPath);
+    return {
+      src: v.string(entry.src, `${entryPath}/src`),
+      out: v.string(entry.out, `${entryPath}/out`),
+    };
+  });
+  let lint: Record<string, SqlLintSeverity> | undefined;
+  if (item.lint !== undefined) {
+    lint = {};
+    for (const [key, severity] of Object.entries(v.object(item.lint, `${path}/lint`))) {
+      if (!key.length) v.errors.push(`${path}/lint key must not be empty`);
+      Object.defineProperty(lint, key, {
+        value: v.choice(severity, ["error", "warn", "off"] as const, `${path}/lint/${key}`),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
+    }
+  }
+  const result: SqlTargetConfig = {
+    inline,
+    ...(lint !== undefined ? { lint } : {}),
+    sql_comments: v.boolean(
+      item.sql_comments === undefined ? false : item.sql_comments,
+      `${path}/sql_comments`,
+    ),
+    defensive_collation: v.boolean(
+      item.defensive_collation === undefined ? false : item.defensive_collation,
+      `${path}/defensive_collation`,
+    ),
+    use_search_path: v.boolean(
+      item.use_search_path === undefined ? false : item.use_search_path,
+      `${path}/use_search_path`,
+    ),
+  };
+  v.finish();
+  return result;
 }

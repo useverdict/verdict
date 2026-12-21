@@ -42,6 +42,102 @@ typescript: {}
     expect(Object.keys(cfg.typescript[0].authorize)).toEqual(["Document"]);
   });
 
+  it("accepts explicit TypeScript options and SQL targets", () => {
+    const config = parseConfig(`version: 1
+policy: policy.vd
+typescript:
+  out: generated
+  id_types: branded
+  integer_mode: adaptive
+  sql_variants: shared
+  max_variants: 2
+  sql_comments: true
+  defensive_collation: true
+  use_search_path: true
+  emit_test_fake: true
+  authorize:
+    Document: { actions: [read, write], operations: [authorize, filter] }
+  queries:
+    - { name: Find, query: find(x), mode: query, inputs: [x] }
+sql:
+  inline: [{ src: input.sql, out: output.sql }]
+  lint: { rule: warn, other: off }
+`);
+    expect(config.typescript[0]).toMatchObject({
+      out: "generated",
+      id_types: "branded",
+      integer_mode: "adaptive",
+      sql_variants: "shared",
+      max_variants: 2,
+      sql_comments: true,
+      defensive_collation: true,
+      use_search_path: true,
+      emit_test_fake: true,
+    });
+    expect(config.sql).toEqual({
+      inline: [{ src: "input.sql", out: "output.sql" }],
+      lint: { rule: "warn", other: "off" },
+      sql_comments: false,
+      defensive_collation: false,
+      use_search_path: false,
+    });
+  });
+
+  it.each([
+    ["authorize: []", "authorize"],
+    ["authorize: { 1bad: { actions: '*', operations: [authorize] } }", "authorize/1bad"],
+    [
+      "authorize: { Doc: { actions: [read, read], operations: [authorize, authorize] } }",
+      "authorize/Doc/actions",
+    ],
+    ["authorize: { Doc: { actions: [], operations: [unknown], extra: true } }", "authorize/Doc"],
+    ["authorize: { Doc: {} }", "authorize/Doc/actions"],
+    [
+      "authorize: { Doc: { actions: [read], operations: [authorize, authorize] } }",
+      "authorize/Doc/operations",
+    ],
+    ["authorize: { Doc: { actions: [''], operations: [authorize] } }", "authorize/Doc/actions/0"],
+    ["queries: {}", "queries"],
+    ["queries: [{ name: q, query: q, mode: check, inputs: [x, x] }]", "queries/0/inputs"],
+    ["queries: [{ name: q, query: q, mode: check, inputs: [1bad] }]", "queries/0/inputs/0"],
+    ["queries: [{ name: '', query: '', mode: invalid, inputs: [x, x], extra: true }]", "queries/0"],
+    ["queries: [{ inputs: [1bad] }]", "queries/0/name"],
+    ["typescript: null", "typescript[0]"],
+    [
+      "typescript: { out: '', id_types: nope, integer_mode: nope, sql_variants: nope, unknown: true }",
+      "typescript[0]/out",
+    ],
+    ["typescript: { sql_comments: null }", "typescript[0]/sql_comments"],
+    ["typescript: { max_variants: 0 }", "typescript[0]/max_variants"],
+    ["typescript: { max_variants: 1.5 }", "typescript[0]/max_variants"],
+    ["typescript: { authorize: [], queries: {} }", "typescript[0]/authorize"],
+    ["sql: []", "sql"],
+    ["sql: { inline: [] }", "sql/inline"],
+    ["sql: { inline: [{}], lint: { rule: invalid }, unknown: true }", "sql/inline/0/src"],
+    ["sql: { inline: [{ src: a, out: b, extra: 1 }] }", "sql/inline/0/extra"],
+    ["sql: { inline: [{ src: a, out: b }], lint: { '': warn } }", "sql/lint"],
+    ["sql: { inline: [null] }", "sql/inline/0"],
+    ["sql: { inline: [{ src: a, out: b }], lint: { rule: invalid } }", "sql/lint/rule"],
+  ])("rejects invalid config %s", (section, path) => {
+    expect(() => parseConfig(`version: 1\npolicy: p.vd\n${section}\ncatalog: c.json\n`)).toThrow(
+      path,
+    );
+  });
+
+  it("reports multiple errors in one section", () => {
+    try {
+      parseConfig(
+        "version: 1\npolicy: p.vd\nsql: { inline: [{}], lint: { bad: invalid }, extra: true }",
+      );
+      throw new Error("expected validation failure");
+    } catch (error) {
+      expect(String(error)).toContain("sql/inline/0/src");
+      expect(String(error)).toContain("sql/inline/0/out");
+      expect(String(error)).toContain("sql/lint/bad");
+      expect(String(error)).toContain("sql/extra");
+    }
+  });
+
   it("supports catalog as string, object, or array of either", () => {
     expect(parseConfig("version: 1\npolicy: p.vd\ncatalog: ./cat.json\n").catalog).toEqual([
       "./cat.json",
