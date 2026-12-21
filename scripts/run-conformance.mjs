@@ -1,148 +1,194 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { spawnSync, execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildConformanceReport, shouldFailConformance } from "./conformance-report.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const mode = process.argv[2] ?? "smoke";
+if (!["smoke", "full"].includes(mode)) throw new Error("Expected smoke or full mode");
 
-if (mode !== "smoke" && mode !== "full") {
-  console.error(`Invalid mode "${mode}" (expected "smoke" or "full").`);
-  process.exit(1);
-}
-
-const seeds =
-  mode === "full"
-    ? { level1: 250, level2Pg: 250, level2Sqlite: 125, negative: 500 }
-    : { level1: 25, level2Pg: 20, level2Sqlite: 15, negative: 150 };
-
-const tscBin = join(repoRoot, "node_modules", ".bin", "tsc");
-const conformanceBin = join(repoRoot, "node_modules", ".bin", "verdict-conformance");
-const workerEntry = "./test/conformance-worker/dist/cli.js";
+const reportDir = process.env.CONFORMANCE_REPORT_DIR;
 const outDir = process.env.CONFORMANCE_OUT_DIR ?? join(tmpdir(), "verdict-conformance-reproducers");
+const bin = join(repoRoot, "node_modules", ".bin");
+const worker = (name, flags = `--stdio --backend ${name}`) => [
+  "--worker",
+  `${name}=node ./test/conformance-worker/dist/cli.js ${flags}`,
+];
 
-if (!existsSync(conformanceBin)) {
-  console.error(`Missing ${conformanceBin}. Run "pnpm install" first.`);
-  process.exit(1);
+function prNumber() {
+  let eventNumber;
+  if (process.env.GITHUB_EVENT_PATH) {
+    try {
+      eventNumber = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).pull_request
+        ?.number;
+    } catch {
+      /* Fall back to the pull request ref. */
+    }
+  }
+  return (
+    Number(
+      process.env.CONFORMANCE_PR_NUMBER ||
+        eventNumber ||
+        /^refs\/pull\/(\d+)\//.exec(process.env.GITHUB_REF ?? "")?.[1],
+    ) || null
+  );
 }
 
-const failedSuites = [];
+function runSuite(id, label, requested, args, names, compileError) {
+  console.log(`\n==> ${label} (${requested} requested)`);
+  const start = performance.now();
+  const result = compileError
+    ? { error: compileError }
+    : spawnSync(join(bin, "verdict-conformance"), [...args, "--json"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        maxBuffer: 16 * 1024 * 1024,
+      });
+  const diagnostics = [result.stderr, result.error?.message].filter(Boolean);
+  let summary;
+  try {
+    if (result.error || result.signal) {
+      throw new Error(result.error?.message ?? `Process terminated by ${result.signal}`);
+    }
+    summary = JSON.parse(result.stdout);
+    if (
+      !Number.isSafeInteger(summary.completed) ||
+      summary.completed < 0 ||
+      summary.completed > requested ||
+      typeof summary.fatal !== "boolean" ||
+      (result.status !== 0 && !summary.fatal) ||
+      (id !== "reproducers" &&
+        (summary.requested !== requested ||
+          !names.every((name) => {
+            const score = summary.scores?.[name];
+            return (
+              score &&
+              [score.passed, score.failed, score.skipped ?? 0].every(
+                (n) => Number.isSafeInteger(n) && n >= 0,
+              )
+            );
+          })))
+    )
+      throw new Error("Invalid campaign summary");
+  } catch (error) {
+    diagnostics.push(`Invalid or missing suite JSON: ${error.message}`);
+    summary = {
+      completed: 0,
+      fatal: true,
+      scores: Object.fromEntries(
+        names.map((name) => [
+          name,
+          { passed: 0, failed: 1, signatures: { "suite-execution-failed": 1 } },
+        ]),
+      ),
+    };
+  }
+  const targets = names.map((target) => {
+    const score = summary.scores?.[target] ?? { passed: summary.completed, failed: 0 };
+    return {
+      target,
+      suiteId: id,
+      suiteLabel: label,
+      requested,
+      completed: summary.completed,
+      passed: score.passed,
+      failed: score.failed,
+      skipped: score.skipped ?? 0,
+      signatures: score.signatures ?? {},
+    };
+  });
+  const suite = {
+    id,
+    label,
+    requested,
+    completed: summary.completed,
+    elapsedMs: performance.now() - start,
+    fatal: summary.fatal || !!result.error || !!result.signal,
+    exitCode: result.status ?? 1,
+    diagnostics,
+    targets,
+  };
+  console.error(diagnostics.join("\n"));
+  console.log(`${label}: ${suite.completed}/${requested} completed`);
+  for (const t of targets)
+    console.log(
+      `  ${t.target}: ${t.passed} passed, ${t.failed} failed, ${t.skipped} skipped ${JSON.stringify(t.signatures)}`,
+    );
+  return suite;
+}
 
-function runRequired(command, args, label) {
-  console.log(`\n==> ${label}`);
-  execFileSync(command, args, {
+function runPass(pass, compileError) {
+  const start = performance.now();
+  const [l1, pg, sqlite, negative] = pass === "full" ? [250, 250, 125, 500] : [25, 20, 15, 150];
+  const campaign = (args, seeds) => [...args, "--seeds", String(seeds), "--out-dir", outDir];
+  const suites = [
+    [
+      "reproducers",
+      "TypeScript reproducers",
+      1,
+      ["reproducers", "--suite", "ts", ...worker("postgres-1to1")],
+      ["ts-reproducers"],
+    ],
+    [
+      "level1",
+      "Level 1",
+      l1,
+      campaign(["level1", ...worker("sqlite-split"), ...worker("postgres-1to1")], l1),
+      ["sqlite-split", "postgres-1to1"],
+    ],
+    [
+      "level2-pg",
+      "Level 2 PostgreSQL",
+      pg,
+      campaign(["level2", "--dialect", "pg", ...worker("postgres-mapped")], pg),
+      ["postgres-mapped"],
+    ],
+    [
+      "level2-sqlite",
+      "Level 2 SQLite",
+      sqlite,
+      campaign(["level2", "--dialect", "sqlite", ...worker("sqlite-mapped")], sqlite),
+      ["sqlite-mapped"],
+    ],
+    [
+      "negative",
+      "Negative strict",
+      negative,
+      campaign(["negative", "--strict", ...worker("ts-negative", "--negative-stdio")], negative),
+      ["ts-negative"],
+    ],
+  ].map((args) => runSuite(...args, compileError));
+  const report = buildConformanceReport({
+    mode: pass,
+    headSha: process.env.GITHUB_SHA,
+    prNumber: prNumber(),
+    elapsedMs: performance.now() - start,
+    suites,
+  });
+  if (reportDir) {
+    mkdirSync(reportDir, { recursive: true });
+    writeFileSync(
+      join(reportDir, `conformance-${pass}.json`),
+      JSON.stringify(report, null, 2) + "\n",
+    );
+  }
+  console.log(
+    `\n${pass}: ${report.totalPassed} passed, ${report.totalFailed} failed, ${report.totalSkipped} skipped`,
+  );
+  return report;
+}
+
+let compileError;
+try {
+  execFileSync(join(bin, "tsc"), ["-p", "test/conformance-worker/tsconfig.json"], {
     cwd: repoRoot,
     stdio: "inherit",
-    env: process.env,
   });
+} catch (error) {
+  compileError = error;
 }
-
-function runSuite(command, args, label) {
-  console.log(`\n==> ${label}`);
-  const result = spawnSync(command, args, {
-    cwd: repoRoot,
-    stdio: "inherit",
-    env: process.env,
-  });
-  if (result.error) {
-    console.error(`Failed to run ${label}: ${result.error.message}`);
-    failedSuites.push(label);
-    return;
-  }
-  if (result.status !== 0 || result.signal !== null) {
-    failedSuites.push(label);
-  }
-}
-
-function workerSpec(name, flagArgs) {
-  return `${name}=node ${workerEntry} ${flagArgs}`;
-}
-
-runRequired(tscBin, ["-p", "test/conformance-worker/tsconfig.json"], "Compile conformance worker");
-
-runSuite(
-  conformanceBin,
-  [
-    "reproducers",
-    "--suite",
-    "ts",
-    "--worker",
-    workerSpec("postgres-1to1", "--stdio --backend postgres-1to1"),
-  ],
-  "Replay TypeScript regression reproducers",
-);
-
-runSuite(
-  conformanceBin,
-  [
-    "level1",
-    "--strict",
-    "--worker",
-    workerSpec("sqlite-split", "--stdio --backend sqlite-split"),
-    "--worker",
-    workerSpec("postgres-1to1", "--stdio --backend postgres-1to1"),
-    "--seeds",
-    String(seeds.level1),
-    "--out-dir",
-    outDir,
-  ],
-  `Level 1 strict (${mode}: ${seeds.level1} seeds)`,
-);
-
-runSuite(
-  conformanceBin,
-  [
-    "level2",
-    "--strict",
-    "--dialect",
-    "pg",
-    "--worker",
-    workerSpec("postgres-mapped", "--stdio --backend postgres-mapped"),
-    "--seeds",
-    String(seeds.level2Pg),
-    "--out-dir",
-    outDir,
-  ],
-  `Level 2 PostgreSQL strict (${mode}: ${seeds.level2Pg} seeds)`,
-);
-
-runSuite(
-  conformanceBin,
-  [
-    "level2",
-    "--strict",
-    "--dialect",
-    "sqlite",
-    "--worker",
-    workerSpec("sqlite-mapped", "--stdio --backend sqlite-mapped"),
-    "--seeds",
-    String(seeds.level2Sqlite),
-    "--out-dir",
-    outDir,
-  ],
-  `Level 2 SQLite strict (${mode}: ${seeds.level2Sqlite} seeds)`,
-);
-
-runSuite(
-  conformanceBin,
-  [
-    "negative",
-    "--strict",
-    "--worker",
-    workerSpec("ts-negative", "--negative-stdio"),
-    "--seeds",
-    String(seeds.negative),
-    "--out-dir",
-    outDir,
-  ],
-  `Negative strict (${mode}: ${seeds.negative} seeds)`,
-);
-
-if (failedSuites.length > 0) {
-  console.error(`\nConformance failed in ${failedSuites.length} suite(s):`);
-  for (const label of failedSuites) {
-    console.error(`  - ${label}`);
-  }
-  process.exit(1);
-}
+const passes = mode === "full" && reportDir ? ["smoke", "full"] : [mode];
+if (passes.map((pass) => runPass(pass, compileError)).some(shouldFailConformance))
+  process.exitCode = 1;

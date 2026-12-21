@@ -75,3 +75,12 @@ jobs:
         run: pnpm build
       - name: Run conformance suite
         run: ${{ github.event_name == 'pull_request' && 'pnpm test:conformance' || 'pnpm test:conformance:full' }}
+        env:
+          CONFORMANCE_REPORT_DIR: ${{ runner.temp }}/conformance-report
+          CONFORMANCE_PR_NUMBER: ${{ github.event.pull_request.number || '' }}
+      - name: Upload conformance report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: conformance-report
+          path: ${{ runner.temp }}/conformance-report/*.json
