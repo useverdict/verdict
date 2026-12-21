@@ -105,6 +105,8 @@ export type StoreCapabilities = BackendCapabilities & {
           readonly sql?: string;
           /** Trusted mapped scan exposing the declared term columns with residual validation and possible duplicates. */
           readonly mappedScanSql?: string;
+          /** Positions that can contain identities in any mapped source arm. */
+          readonly mappedIdentityPositions?: readonly boolean[];
           readonly factIdColumn: string | null;
           readonly terms: readonly TermColumns[];
         }[];
