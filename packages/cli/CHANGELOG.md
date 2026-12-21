@@ -1,5 +1,21 @@
 # @useverdict/cli
 
+## 0.3.1
+
+### Patch Changes
+
+- Updated dependencies [f6b2088]
+- Updated dependencies [8d84189]
+- Updated dependencies [4bff20c]
+- Updated dependencies [bf04993]
+  - @useverdict/engine@0.3.1
+  - @useverdict/postgres@0.3.1
+  - @useverdict/language@0.3.1
+  - @useverdict/runtime@0.3.1
+  - @useverdict/verdict@0.3.1
+  - @useverdict/fmt@0.3.0
+  - @useverdict/lsp@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes

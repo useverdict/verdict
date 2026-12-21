@@ -1,5 +1,14 @@
 # @useverdict/sqlite
 
+## 0.3.1
+
+### Patch Changes
+
+- bf04993: Fixed exact 64-bit integer comparisons with runtime bindings in SQLite and supported SQL composition for comparisons whose operands are known to be scalar values.
+- Updated dependencies [f6b2088]
+- Updated dependencies [bf04993]
+  - @useverdict/engine@0.3.1
+
 ## 0.3.0
 
 ### Minor Changes

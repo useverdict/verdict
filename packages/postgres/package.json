@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/postgres",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "PostgreSQL backend and driver adapters for Verdict authorization",
   "keywords": [
     "authorization",
