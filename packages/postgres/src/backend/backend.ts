@@ -6,7 +6,6 @@ import {
   selectRootInlineDefinition,
   inlineRootDefinition,
   verifyRelational,
-  sqlOuterColumn,
 } from "@useverdict/engine/internal";
 import type { PostgresPhysicalType, SemanticPlan } from "@useverdict/engine/internal";
 import type {
@@ -80,7 +79,7 @@ const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v19-source-validation",
+  renderer: "postgres-native-columns-v20-correlated-columns",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
@@ -233,18 +232,18 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
             ? `${composition.actorColumn} IS NOT NULL AND ${composition.column} IS NOT NULL`
             : isStatic
               ? `${composition.column} IS NOT NULL`
-              : `${sqlOuterColumn()} IS NOT NULL`;
-          if (!composition.actorColumn && !isStatic) {
-            renderer.ctes.unshift(
-              `"verdict_outer_column" AS (SELECT ${composition.column} AS "value")`,
-            );
-          }
+              : '"verdict_outer_column"."value" IS NOT NULL';
           ({ sql, parameters } = finalizeExists(
             `SELECT 1 WHERE ${nonnull} AND ${predicate}`,
             renderer.ctes,
             renderer.parameters,
             isStatic,
           ));
+          if (!composition.actorColumn && !isStatic) {
+            // Bind the caller's column in the outer SELECT. A scalar CTE lookup can be
+            // cached as an InitPlan even when the surrounding expression is correlated.
+            sql = `EXISTS (SELECT 1 FROM LATERAL (SELECT ${composition.column} AS "value") AS "verdict_outer_column" WHERE ${sql})`;
+          }
         }
       } else {
         const cast = composition.physicalType;
