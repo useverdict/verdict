@@ -1,0 +1,35 @@
+declare parent(*, *);
+declare role(*, *, *);
+
+permission(actor0: User, "read", item0: Document) if
+  role(actor0, "member", item0);
+
+permission(actor1: User, "write", item1: Document) if
+  role(actor1, "member", item1);
+
+permission(actor2: User, "audit", item2: Document) if
+  role(actor2, "member", item2);
+
+permission(actor3: User, "list", item3: Document) if
+  role(actor3, "member", item3);
+
+permission(actor4: User, "archive", item4: Document) if
+  role(actor4, "member", item4);
+
+permission(actor5: User, "manage", item5: Document) if
+  role(actor5, "member", item5);
+
+permission(user: User, "read", document: Document) if
+  parent(document, next: Document) and
+  permission(user, "write", next);
+
+permission(actor: User, "write", item: Document) if
+  parent(item, ancestor: Document) and
+  permission(actor, "read", ancestor);
+
+permission(user: User, "read", document: Document) if
+  parent(document, next: Document) and
+  permission(user, "write", next);
+
+allow(user: User, action, document: Document) if
+  permission(user, action, document);

@@ -1,0 +1,48 @@
+declare blocked(*);
+declare grant_0(*, *);
+declare grant_1(*, *);
+declare grant_2(*, *);
+declare grant_3(*, *);
+declare grant_4(*, *);
+declare grant_5(*, *);
+declare grant_6(*, *);
+declare grant_7(*, *);
+declare member(*, *);
+declare team_document(*, *);
+
+can_read(user, resource) if
+  grant_0(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_1(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_2(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_3(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_4(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_5(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_6(user, resource) and
+  not blocked(user);
+
+can_read(user, resource) if
+  grant_7(user, resource) and
+  not blocked(user);
+
+allow(user, "read", resource) if
+  member(user, team) and
+  team_document(team, resource) and
+  can_read(user, resource);

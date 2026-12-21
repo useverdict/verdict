@@ -1,0 +1,14 @@
+grant_0(User:"user-0", Document:"guide");
+grant_1(User:"user-1", Document:"guide");
+grant_2(User:"user-2", Document:"guide");
+grant_3(User:"user-3", Document:"guide");
+grant_4(User:"user-4", Document:"guide");
+grant_5(User:"user-5", Document:"guide");
+grant_6(User:"user-6", Document:"guide");
+grant_7(User:"user-7", Document:"guide");
+grant_0(User:"blocked", Document:"guide");
+blocked(User:"blocked");
+team_document(Team:"editors", Document:"guide");
+member(User:"user-0", Team:"editors");
+member(User:"user-7", Team:"editors");
+member(User:"blocked", Team:"editors");

@@ -1,0 +1,24 @@
+@profile("authorization")
+declare archived(Folder);
+declare has_attribute(Folder, string, *);
+parent(Folder:team, Folder:root);
+parent(Folder:docs, Folder:team);
+parent(Folder:drafts, Folder:team);
+parent(Folder:private, Folder:team);
+parent(Folder:legacy, Folder:team);
+has_attribute(Folder:docs, "level", 3);
+has_attribute(Folder:drafts, "level", 2);
+has_attribute(Folder:private, "level", 3);
+has_attribute(Folder:legacy, "level", 3);
+archived(Folder:legacy);
+
+ancestor(folder, root) if parent(folder, root);
+ancestor(folder, root) if parent(folder, intermediate) and ancestor(intermediate, root);
+allow(User:reader, "read", folder) if ancestor(folder, Folder:root) and folder.level > 2 and not archived(folder);
+deny(User:reader, "read", Folder:private);
+
+assert allow(User:reader, "read", folder) equals {
+  allow(User:reader, "read", Folder:docs),
+  allow(User:reader, "read", Folder:private)
+};
+readable: authorize(User:reader, "read", ?folder)?;

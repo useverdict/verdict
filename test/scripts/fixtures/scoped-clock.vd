@@ -1,0 +1,24 @@
+declare $now: int;
+const $expires = 5;
+declare $unused: int;
+
+current($now);
+unused($unused);
+active(name) if lease(name) and $now < $expires;
+lease("base");
+
+let $now = 4;
+before: active(name)?;
+preview: query {
+  lease("preview");
+  assert active(name) equals { active("base"), active("preview") };
+  let $now = 5;
+  assert not active(name);
+  clock: current(now)?;
+}
+assert current(now) equals { current(4) };
+assert active(name) equals { active("base") };
+
+let $now = 6;
+assert not active(name);
+after: current(now)?;

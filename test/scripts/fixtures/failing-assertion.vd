@@ -1,0 +1,11 @@
+item("actual");
+assert item(value) equals { item("expected") };
+
+test "reports mismatch" {
+  assert item(value) equals { item("expected") };
+  continued: item(value)?;
+}
+
+test "still runs" {
+  assert item("actual");
+}

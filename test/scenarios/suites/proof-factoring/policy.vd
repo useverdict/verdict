@@ -1,0 +1,19 @@
+declare has_relation(*, *, *);
+declare has_role(*, *, *);
+
+has_permission(user: User, "read", organisation: Organisation) if
+  has_role(user, "member", organisation);
+
+has_permission(actor: User, "write", org: Organisation) if
+  has_role(actor, "member", org);
+
+has_permission(user: User, "read", instance: Instance) if
+  has_relation(instance, "organisation", organisation: Organisation) and
+  has_permission(user, "read", organisation);
+
+has_permission(actor: User, "write", item: Instance) if
+  has_relation(item, "organisation", org: Organisation) and
+  has_permission(actor, "write", org);
+
+allow(user: User, action, resource) if
+  has_permission(user, action, resource);

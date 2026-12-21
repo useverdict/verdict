@@ -1,0 +1,9 @@
+direct_grant(User:alice, Document:root);
+
+shared_grant(User:alice, Document:root);
+
+parent(Document:leaf, Document:root);
+
+parent(Document:blocked, Document:root);
+
+blocked(User:alice, Document:blocked);

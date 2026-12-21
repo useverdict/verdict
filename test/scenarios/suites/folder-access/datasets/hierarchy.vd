@@ -1,0 +1,3 @@
+grant("alice", "root");
+parent("child", "root");
+parent("orphan", "elsewhere");

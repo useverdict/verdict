@@ -1,0 +1,6 @@
+@profile("general")
+allow(User:alice, "read", Folder:docs);
+deny(User:bob, "read", Folder:docs);
+authorize(User:bob, "read", Folder:docs);
+
+readable: authorize(?user, "read", Folder:docs)?;
