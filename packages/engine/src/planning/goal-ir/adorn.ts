@@ -575,6 +575,19 @@ export function adornGroundedPositiveCheck(plan: SemanticPlan): SemanticPlan {
   )
     return plan;
 
+  // A branch prefix cannot be lifted into a clause-scoped magic guard without
+  // also preserving its lexical scope and branch exports.
+  if (
+    [...calls.values()].some(
+      (call) =>
+        call.target !== null &&
+        guarded.has(call.target.key) &&
+        call.inputs.some((input) => input.origin === null) &&
+        call.prefix.some((id) => sourceGoals.get(id)?.scope !== call.clause.scope),
+    )
+  )
+    return plan;
+
   const reachabilityMappings: { source: string; execution: string }[] = [];
   const scopes: Scope[] = [...plan.scopes];
   const variables: Variable[] = [...plan.variables];

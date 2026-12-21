@@ -387,3 +387,37 @@ it("composes mapped SQLite integer comparisons against runtime bindings", () => 
     db.close();
   }
 });
+it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
+  "compiles disjunctive recursive deny for a mismatched resource type",
+  async () => {
+    const tx = new pg.Client({ connectionString: process.env.VERDICT_PG_TEST_URL });
+    await tx.connect();
+    try {
+      await tx.query(
+        `CREATE TEMP TABLE edges(src text, dst text); CREATE TEMP TABLE direct(actor text, doc text); INSERT INTO direct VALUES ('same', 'same');`,
+      );
+      const policy = `@database("postgres")
+        @table("pg_temp.edges", src: "text", dst: "text") declare edge(User, User);
+        @table("pg_temp.direct", actor: "text", doc: "text") declare direct(User, Document);
+        reach(u0, u2) if reach(u0, u1) and edge(u1, u2);
+        link(u0, d0) if direct(u0, d0);
+        allow(u0, "write", d0) if link(u0, d0);
+        deny(u0, "write", d0) if direct(u0, d0) or reach(u0, u1) and direct(u1, d0);`;
+      const client = clientFor(policy);
+      const result = client.sql.isAuthorized(
+        identity("User", "same"),
+        "write",
+        column("c.id", "User"),
+      );
+      expect(
+        (
+          await tx.query(`SELECT id FROM (VALUES ('same')) AS c(id) WHERE ${result.sql}`, [
+            ...result.parameters,
+          ])
+        ).rows,
+      ).toEqual([]);
+    } finally {
+      await tx.end();
+    }
+  },
+);
