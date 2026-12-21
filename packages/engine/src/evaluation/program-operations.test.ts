@@ -1,8 +1,8 @@
 import { EngineError } from "../errors.js";
 import { describe, expect, it, vi } from "vitest";
 import { compileProgram } from "../planning/goal-ir/index.js";
-import type { DecisionInput } from "../planning/experiments/result-paths.js";
-import type { Failure, StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { DecisionInput } from "../planning/execution/result-paths.js";
+import type { Failure, StoreCapabilities } from "../planning/contracts.js";
 import {
   captureBoundQuery,
   captureBoundQueryAsync,

@@ -5,7 +5,7 @@ import { evaluateReference } from "../../../../../test/test-fixtures/src/compile
 import { compileProgram } from "./compile-program.js";
 import { analyzeBoundDependencies, analyzeSourcePlan } from "./dependency-analysis.js";
 import { specializeSource, specializeExecutionSource } from "./specialize.js";
-import { createRelationalLowering } from "../experiments/relational.js";
+import { createRelationalLowering } from "../relational-lowering.js";
 import { NodeSqliteAdapter } from "../../store/node-adapter.js";
 import { SqliteFactStore } from "../../store/sqlite.js";
 import { DependencyTemplateCache } from "../../evaluation/dependency-template-cache.js";

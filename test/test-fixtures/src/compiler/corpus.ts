@@ -15,10 +15,10 @@ import type {
   FixtureV1,
   StoreCapabilities,
   TraceEvidence,
-} from "../../../../packages/engine/src/planning/experiments/contracts.js";
+} from "../../../../packages/engine/src/planning/contracts.js";
 import type { Immutable } from "../../../../packages/engine/src/planning/goal-ir/types.js";
 
-export type { CorpusCase } from "../../../../packages/engine/src/planning/experiments/contracts.js";
+export type { CorpusCase } from "../../../../packages/engine/src/planning/contracts.js";
 export const CORPUS_VERSION = "finite-ast-corpus-v1";
 export const CACHE_MODES = ["uncached", "semantic-only", "SQL-only", "both"] as const;
 export const REFERENCE_LIMITS = { maxIterations: 200, maxTuples: 20000 } as const;

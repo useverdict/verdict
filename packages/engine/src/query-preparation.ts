@@ -2,7 +2,7 @@ import { specializeSource } from "./planning/goal-ir/specialize.js";
 import { analyzeSourcePlan } from "./planning/goal-ir/dependency-analysis.js";
 import { resolveDependencyConditions } from "./planning/goal-ir/dependency-conditions.js";
 import type { ProgramPlan, Immutable, PredicateKey, Diagnostic } from "./planning/goal-ir/types.js";
-import type { SqlPreparationStages, SqlRuntimeInput } from "./planning/experiments/execute.js";
+import type { SqlPreparationStages, SqlRuntimeInput } from "./planning/execution/execute.js";
 import type { ProgramDefinition, Query, EvaluationOptions, RuntimeOptions, Fact } from "./index.js";
 import type {
   RuntimeDependencies,
@@ -10,10 +10,10 @@ import type {
   SqliteBackendTypes,
   ParameterReference,
   OutputMapping,
-} from "./planning/experiments/contracts.js";
+} from "./planning/contracts.js";
 import { compileProgram } from "./planning/goal-ir/compile-program.js";
 
-import { createSqlPreparationStages, isFailure } from "./planning/experiments/execute.js";
+import { createSqlPreparationStages, isFailure } from "./planning/execution/execute.js";
 import { DependencyTemplateCache } from "./evaluation/dependency-template-cache.js";
 import {
   captureEvaluationInput,
@@ -22,7 +22,7 @@ import {
   captureProgram,
 } from "./evaluation/program-operations.js";
 import { validateProgramDefinition } from "./static-facts.js";
-import { createCheckPreparation } from "./planning/experiments/result-paths.js";
+import { createCheckPreparation } from "./planning/execution/result-paths.js";
 import { EngineError } from "./errors.js";
 
 /** Request inputs shared by executing callers and SQL inspection. */

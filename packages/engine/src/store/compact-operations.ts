@@ -1,7 +1,7 @@
 import { storedPatternFilter, patternIdentityTypes, validateQualifier } from "./pattern-filter.js";
 import type { Fact, FactPattern, GroundTerm } from "../types.js";
 import type { BatchMutationResult } from "./types.js";
-import type { StoreCapabilities, TermColumns } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities, TermColumns } from "../planning/contracts.js";
 import type { SplitOperation, SplitProgram } from "./sqlite-program.js";
 import { validateGroundTerm } from "./encoding.js";
 import { buildFactKey } from "../evaluation/cache-key.js";

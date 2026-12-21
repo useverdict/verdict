@@ -8,7 +8,7 @@ import type {
   SqlBackendTypes,
   SqliteBackendTypes,
   Success,
-} from "../experiments/contracts.js";
+} from "../contracts.js";
 import type { SuccessfulTrace, SupportReference } from "./types.js";
 import { proofRouteExpressions } from "./proof-route.js";
 

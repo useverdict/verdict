@@ -1,4 +1,4 @@
-import type { Failure } from "./planning/experiments/contracts.js";
+import type { Failure } from "./planning/contracts.js";
 
 /** Stable failure categories shared by default and independently composed engines. */
 export type EngineErrorCategory =

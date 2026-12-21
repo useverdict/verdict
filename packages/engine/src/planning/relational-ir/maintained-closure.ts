@@ -1,6 +1,6 @@
 import { createMaintainedClosureAnalysis } from "../goal-ir/maintained-closure.js";
 import type { MaintainedClosureConsumer } from "../goal-ir/maintained-closure.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import type { StoreCapabilities } from "../contracts.js";
 import type { AuthorizationReachability, SemanticPlan, SemanticTerm } from "../goal-ir/types.js";
 import { stringifyValues } from "@useverdict/values";
 import type { MaintainedClosureCapability } from "../../store/maintained-closure.js";

@@ -1,5 +1,5 @@
 import type { MaintainedClosureSelection } from "./maintained-closure.js";
-import type { TermColumns } from "../experiments/contracts.js";
+import type { TermColumns } from "../contracts.js";
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const literal = (value: string) => "'" + value.replaceAll("'", "''") + "'";
 export function closureGuard(selection: MaintainedClosureSelection): string {

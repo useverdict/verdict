@@ -1,5 +1,5 @@
 import { MIN_INT64, MAX_INT64, stringifyValues } from "../../../../packages/values/src/index.js";
-import type { TraceEvidence } from "../../../../packages/engine/src/planning/experiments/contracts.js";
+import type { TraceEvidence } from "../../../../packages/engine/src/planning/contracts.js";
 
 type Node = TraceEvidence["nodes"][number];
 export type EvidenceGraph = {

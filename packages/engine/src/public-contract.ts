@@ -1,5 +1,5 @@
 import type { GroundTerm, BoundQuery, Rule } from "./types.js";
-import type { ExecutionScope, TraceEvidence } from "./planning/experiments/contracts.js";
+import type { ExecutionScope, TraceEvidence } from "./planning/contracts.js";
 import type { ContextDeclaration } from "./fact-source.js";
 import type { Fact } from "./types.js";
 import type { Immutable } from "./planning/goal-ir/types.js";
