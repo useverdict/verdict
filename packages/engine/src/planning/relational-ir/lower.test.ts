@@ -1688,7 +1688,7 @@ it("factors sibling Boolean relation probes with one differing literal", () => {
     kind: "ok",
     identity: {
       producerVersion: specialized.plan.producerVersion,
-      renderer: "relational-sqlite-v32-finite-fact-folding",
+      renderer: "relational-sqlite-v33-integer-comparisons",
       rewrites: [
         "factor-common-relation-probe-v3",
         "factor-common-literal-body-v6",
@@ -1709,7 +1709,7 @@ it("factors sibling Boolean relation probes with one differing literal", () => {
     kind: "ok",
     identity: {
       producerVersion: specialized.plan.producerVersion,
-      renderer: "relational-sqlite-v32-finite-fact-folding-public-bag-v1",
+      renderer: "relational-sqlite-v33-integer-comparisons-public-bag-v1",
       rewrites: [
         "factor-common-relation-probe-v3",
         "factor-common-literal-body-v6",

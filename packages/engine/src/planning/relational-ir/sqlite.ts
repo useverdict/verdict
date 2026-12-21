@@ -645,8 +645,8 @@ export function renderSqlitePhysical(
           .map((column, i) => {
             const input = `column${i + 1}`;
             const component = components[i % components.length];
-            if (component === "typeCode" || !affinities) return `${input} AS ${quote(column)}`;
-            const affinity = affinities[Math.floor(i / components.length)];
+            if (component === "typeCode") return `${input} AS ${quote(column)}`;
+            const affinity = affinities?.[Math.floor(i / components.length)];
             const value = affinity
               ? `CAST(${input} AS ${affinity})`
               : `CASE column${i} WHEN 3 THEN CAST(${input} AS INTEGER) ELSE ${input} END`;
@@ -1403,6 +1403,67 @@ export function renderSqlitePhysical(
         )
       : compound;
   }
+  /** Prove that composition operands cannot contain identity values through their producers. */
+  function mayBeIdentity(value: Expression, input: Operator, budget = 64): boolean {
+    if (budget <= 0) return true;
+    if (value.kind === "policy-literal")
+      return literals.get(value.literal)?.value.kind !== "constant";
+    if (value.kind === "query-slot") return slots.get(value.slot)?.type.kind !== "constant";
+    if (value.kind !== "column") return false;
+    const position = input.columns.findIndex((column) => column.id === value.column);
+    if (position < 0) return true;
+    const trace = (operator: Operator, id = value.column) =>
+      mayBeIdentity({ kind: "column", column: id }, operator, budget - 1);
+    switch (input.kind) {
+      case "empty":
+        return false;
+      case "project":
+        return mayBeIdentity(input.values[position].value, input.input, budget - 1);
+      case "select":
+        if (
+          input.predicate.kind === "type" &&
+          input.predicate.value.kind === "column" &&
+          input.predicate.value.column === value.column
+        )
+          return input.predicate.type.kind === "identity";
+        return trace(input.input);
+      case "anti":
+        return trace(input.input);
+      case "join":
+        return trace(
+          input.right.columns.some((column) => column.id === value.column)
+            ? input.right
+            : input.left,
+        );
+      case "union":
+        return input.inputs.some((branch) => trace(branch, branch.columns[position].id));
+      case "reference": {
+        const definition = definitions.get(input.definition);
+        return (
+          !definition ||
+          definition.region !== null ||
+          trace(definition.input, definition.input.columns[position].id)
+        );
+      }
+      case "scan": {
+        const definition = semanticDefinitions.get(input.definition);
+        if (!definition || layout.kind !== "split-table") return true;
+        const { name, arity } = definition.predicate;
+        const key = sqlitePredicateKey(name, arity);
+        const table = isRuntimePredicate(name) ? undefined : tablesByPredicate?.get(key);
+        return (
+          (table !== undefined && table.mappedIdentityPositions?.[position] !== false) ||
+          (contextByPredicate
+            ?.get(key)
+            ?.some(({ fact }) => fact.terms[position].kind === "identity") ??
+            false)
+        );
+      }
+      default:
+        return true;
+    }
+  }
+
   /** Detects invalid operands at their input relation, before later filters can discard evidence. */
   const comparisonWitnessDependencies = new Set<string>();
   function invalidComparisons(op: Operator, ambient: Fragment = blank()): string[] {
@@ -1415,6 +1476,12 @@ export function renderSqlitePhysical(
           op.predicate.kind !== "compare" ||
           op.predicate.operator === "eq" ||
           op.predicate.operator === "neq"
+        )
+          return witnesses;
+        if (
+          composition &&
+          !mayBeIdentity(op.predicate.left, op.input) &&
+          !mayBeIdentity(op.predicate.right, op.input)
         )
           return witnesses;
         for (const dependency of operatorDependencies(op.input, null))

@@ -166,3 +166,26 @@ it("rebinds request values without rebuilding source templates or changing SQL",
   expect(sql).not.toContain("alpha");
   expect(sql).not.toContain("beta");
 });
+
+it("compares full-width integer runtime bindings with stored integers", () => {
+  const x = v("x");
+  const { evaluation, store } = fixture([
+    {
+      head: { name: "matching", terms: [x] },
+      body: {
+        kind: "and",
+        conditions: [
+          { kind: "predicate", predicate: { name: "value", terms: [x] } },
+          { kind: "predicate", predicate: { name: "eq", terms: [x, runtime("input")] } },
+        ],
+      },
+    },
+  ]);
+  const values = [9007199254740992n, 9007199254740993n];
+  for (const value of values) store.insert({ name: "value", terms: [c(value)] });
+  for (const value of values) {
+    expect(
+      evaluation.query({ name: "matching", terms: [x] }, { runtimeBindings: { input: c(value) } }),
+    ).toEqual([{ x: c(value) }]);
+  }
+});

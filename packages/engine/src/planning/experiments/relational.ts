@@ -61,8 +61,8 @@ export function createRelationalLowering(
       (reachability ? `${REACHABILITY_RENDERER_VERSION}/` : "") +
       (options.rendering ? `${options.rendering.identity}/` : "") +
       (!reachability && options.enumeration === "public-bag"
-        ? "relational-sqlite-v32-finite-fact-folding-public-bag-v1"
-        : "relational-sqlite-v32-finite-fact-folding"),
+        ? "relational-sqlite-v33-integer-comparisons-public-bag-v1"
+        : "relational-sqlite-v33-integer-comparisons"),
     recursion: `tagged-scc-union-cte-v1/authorization-${reachability ? options.authorizationReachability : "baseline"}/${REACHABILITY_OPERATOR_VERSION}`,
     rewrites: [
       "factor-common-relation-probe-v3",
@@ -88,9 +88,21 @@ export function createRelationalLowering(
     const strategy = selectsReachability(plan) ? reachabilityStrategy : baselineStrategy;
     // Context values are rebound, but their storage classes determine the emitted casts.
     const affinities = mappedContextAffinities(capabilities);
-    const renderer = affinities?.byPredicate.size
+    const baseRenderer = affinities?.byPredicate.size
       ? `${strategy.renderer}/mapped-context-affinity-v1/${affinities.key}`
       : strategy.renderer;
+    // Composition validation depends on whether context positions may hold identities.
+    const identityShape =
+      capabilities.composition && capabilities.contextFacts?.length
+        ? JSON.stringify(
+            capabilities.contextFacts.map((fact) =>
+              fact.terms.map((term) => term.kind === "identity"),
+            ),
+          )
+        : undefined;
+    const renderer = identityShape
+      ? `${baseRenderer}/context-identity/${identityShape}`
+      : baseRenderer;
     return options.maintainedClosure
       ? {
           ...strategy,

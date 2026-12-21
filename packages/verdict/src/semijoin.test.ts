@@ -346,3 +346,44 @@ it("correlates both outer columns in SQLite, including null checks", () => {
     db.close();
   }
 });
+
+it("composes mapped SQLite integer comparisons against runtime bindings", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec(`CREATE TABLE ranks(doc TEXT, rank INTEGER);
+      INSERT INTO ranks VALUES ('low', 1), ('high', 3);`);
+    const program = `@database("sqlite")
+      declare $minimum: int;
+      @table("ranks", doc: "text", rank: "integer") declare rank(Document, int);
+      allow(User:alice, "read", d) if rank(d, n) and n >= $minimum;`;
+    const client = createClient({
+      profile: "authorization",
+      program,
+      backend: createSqliteBackend(
+        createSqliteSource({
+          adapter: createNodeSqliteAdapter(db),
+          sources: createFactSources(parseAndCompileProgram(program), "sqlite"),
+        }),
+      ),
+    });
+    const options = { runtimeBindings: { minimum: { kind: "constant" as const, value: 2 } } };
+    const exists = client.sql.isAuthorized(
+      identity("User", "alice"),
+      "read",
+      column("r.doc", "Document"),
+      options,
+    );
+    expect(
+      db.prepare(`SELECT doc FROM ranks r WHERE ${exists.sql}`).all(...exists.parameters),
+    ).toEqual([{ doc: "high" }]);
+    const ids = client.sql.authorizedIds(
+      identity("User", "alice"),
+      "read",
+      wildcard("Document"),
+      options,
+    );
+    expect(db.prepare(ids.sql).all(...ids.parameters)).toEqual([{ value: "high" }]);
+  } finally {
+    db.close();
+  }
+});

@@ -223,6 +223,9 @@ function sourceLayout(
         table: predicate,
         factIdColumn: null,
         terms,
+        mappedIdentityPositions: terms.map((_, i) =>
+          alternatives.some((source) => source.terms[i].type.kind === "identity"),
+        ),
         mappedScanSql: alternatives
           .map((source) => mappedSelect(source, codec))
           .join(" UNION ALL "),
