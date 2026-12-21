@@ -25,7 +25,7 @@
     "@changesets/cli": "3.0.3",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.15.5",
-    "@useverdict/conformance": "0.1.0",
+    "@useverdict/conformance": "0.1.1",
     "@useverdict/engine": "workspace:*",
     "@useverdict/language": "workspace:*",
     "@useverdict/oracle": "0.1.0",

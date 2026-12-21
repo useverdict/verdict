@@ -132,8 +132,16 @@ function runPass(pass, compileError) {
     [
       "reproducers",
       "TypeScript reproducers",
-      1,
-      ["reproducers", "--suite", "ts", ...worker("postgres-1to1")],
+      7,
+      [
+        "reproducers",
+        "--suite",
+        "ts",
+        ...worker("postgres-1to1"),
+        ...worker("sqlite-split"),
+        ...worker("postgres-mapped"),
+        ...worker("sqlite-mapped"),
+      ],
       ["ts-reproducers"],
     ],
     [
