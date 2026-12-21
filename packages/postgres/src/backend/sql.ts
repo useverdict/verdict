@@ -148,6 +148,39 @@ export class PostgresRenderer {
       this.fitsInlineBudget(plan.root);
   }
 
+  /** Render validation from the original relational plan, whose columns and definitions may
+   * have been pruned from the execution plan. Keep bind and CTE identities unique in the statement. */
+  renderSourceValidation(
+    source: RelationalPlan,
+    render: (renderer: PostgresRenderer) => string | null,
+  ): string | null {
+    if (source === this.plan) return render(this);
+    const validation = new PostgresRenderer(
+      source,
+      this.sources,
+      this.contextFacts,
+      this.composition,
+      this.contextDeclarations,
+      {
+        defensiveCollation: this.defensiveCollation,
+        contextUuidTags: [...this.contextUuidTags],
+        staticInputs: this.staticInputs,
+        staticPolicyLiterals: this.staticPolicyLiterals,
+      },
+    );
+    validation.sequence = this.sequence;
+    validation.parameters.push(...this.parameters);
+    for (const [key, index] of this.parameterIndexes) validation.parameterIndexes.set(key, index);
+    const result = render(validation);
+    if (result !== null) {
+      this.sequence = validation.sequence;
+      this.ctes.push(...validation.ctes);
+      this.parameters.push(...validation.parameters.slice(this.parameters.length));
+      for (const [key, index] of validation.parameterIndexes) this.parameterIndexes.set(key, index);
+    }
+    return result;
+  }
+
   /** Returns a local SQL alias that cannot shadow any qualified outer correlation alias. */
   safeAlias(base: string): string {
     if (!this.outerQualifiers.has(base)) return base;
