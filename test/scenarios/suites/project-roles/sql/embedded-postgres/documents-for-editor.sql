@@ -30,26 +30,7 @@ FROM
           AND "role" IS NOT NULL
       ) AS arm
     WHERE
-      arm."role" = 'viewer'::text
-    UNION ALL
-    SELECT
-      arm."actor_id" AS c0,
-      arm."project_id" AS c1
-    FROM
-      (
-        SELECT DISTINCT
-          "actor_id",
-          "project_id",
-          "role"
-        FROM
-          "public"."project_roles"
-        WHERE
-          "actor_id" IS NOT NULL
-          AND "project_id" IS NOT NULL
-          AND "role" IS NOT NULL
-      ) AS arm
-    WHERE
-      arm."role" = 'editor'::text
+      arm."role" IN ('viewer'::text, 'editor'::text)
   ) AS g1
 WHERE
   g1.c0 = $1::text

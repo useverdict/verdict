@@ -552,7 +552,7 @@ export function mapReachabilityChildren<T extends ReachabilityCheck>(
   };
 }
 
-function mapOperatorChildren(op: Operator, map: (input: Operator) => Operator): Operator {
+export function mapOperatorChildren(op: Operator, map: (input: Operator) => Operator): Operator {
   if (op.kind === "reachability-check") return mapReachabilityChildren(op, map);
   if (op.kind === "join") return { ...op, left: map(op.left), right: map(op.right) };
   if (op.kind === "union") return { ...op, inputs: op.inputs.map(map) };

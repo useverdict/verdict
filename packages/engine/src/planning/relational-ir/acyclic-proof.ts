@@ -111,7 +111,7 @@ export function composeAcyclicProof(plan: RelationalPlan): RelationalPlan {
             kind: "select",
             input: child,
             predicate:
-              predicate.kind === "type"
+              predicate.kind === "type" || predicate.kind === "literal-set"
                 ? { ...predicate, value: expression(predicate.value) }
                 : {
                     ...predicate,

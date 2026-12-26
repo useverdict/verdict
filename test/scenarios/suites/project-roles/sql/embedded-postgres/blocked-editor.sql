@@ -14,18 +14,7 @@ SELECT
           arm."actor_id" IS NOT NULL
           AND arm."project_id" IS NOT NULL
           AND arm."role" IS NOT NULL
-          AND arm."role" = 'viewer'::text
-        UNION ALL
-        SELECT
-          arm."actor_id" AS c0,
-          arm."project_id" AS c1
-        FROM
-          "public"."project_roles" AS arm
-        WHERE
-          arm."actor_id" IS NOT NULL
-          AND arm."project_id" IS NOT NULL
-          AND arm."role" IS NOT NULL
-          AND arm."role" = 'editor'::text
+          AND arm."role" IN ('viewer'::text, 'editor'::text)
       ) AS g1
     WHERE
       g0."document_id" IS NOT NULL

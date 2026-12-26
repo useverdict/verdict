@@ -182,7 +182,7 @@ export function factorProofBodies(
           case "reference":
             return [...base, op.definition, op.specialization, demand(op.demand)];
           case "select":
-            if (op.predicate.kind === "compare") {
+            if (op.predicate.kind === "compare" || op.predicate.kind === "literal-set") {
               supported = false;
               return null;
             }

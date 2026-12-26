@@ -36,7 +36,7 @@ import { pruneDeadProjections } from "./projection-pruning.js";
 import { renderBoundMembership } from "./bound-membership.js";
 import { renderArm, ruleProvenanceStep } from "./provenance.js";
 import type { ProvenanceStep } from "./provenance.js";
-import type { Operator, RelationalPlan } from "@useverdict/engine/internal";
+import type { Operator } from "@useverdict/engine/internal";
 import { finalizeExists } from "./composition-ctes.js";
 import { pruneEmptyRelations } from "./empty-relations.js";
 import { renderMappedForwarding } from "./mapped-forwarding.js";
@@ -219,13 +219,13 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
             plan.fixedpoints.length === 0
               ? renderBoundMembership(plan.root, renderer, {
                   sqlComments: capabilities.sqlComments,
-                  provenanceFor: (op) => operatorProvenance(op, plan),
+                  provenanceFor: (op) => operatorProvenance(op, renderer),
                 })
               : undefined;
           const rawRoot = distributed ?? renderer.renderMembership(plan.root);
           const root =
             distributed === undefined && capabilities.sqlComments
-              ? renderArm({ sql: rawRoot, provenance: operatorProvenance(plan.root, plan) })
+              ? renderArm({ sql: rawRoot, provenance: operatorProvenance(plan.root, renderer) })
               : rawRoot;
           const predicate = distributed ?? `EXISTS (${root})`;
           const nonnull = composition.actorColumn
@@ -233,16 +233,24 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
             : isStatic
               ? `${composition.column} IS NOT NULL`
               : '"verdict_outer_column"."value" IS NOT NULL';
+          const bindOuter = !composition.actorColumn && !isStatic;
+          const outer = `LATERAL (SELECT ${composition.column} AS "value") AS "verdict_outer_column"`;
+          const singleProbe =
+            distributed === undefined && renderer.disjunctions.hasFilters && !renderer.ctes.length;
+          const from = bindOuter ? `${outer} CROSS JOIN LATERAL` : "";
+          const statement = singleProbe
+            ? `SELECT 1 FROM ${from} (${root}) AS ${renderer.safeAlias("verdict_probe")} WHERE ${nonnull}`
+            : `SELECT 1 WHERE ${nonnull} AND ${predicate}`;
           ({ sql, parameters } = finalizeExists(
-            `SELECT 1 WHERE ${nonnull} AND ${predicate}`,
+            statement,
             renderer.ctes,
             renderer.parameters,
             isStatic,
           ));
-          if (!composition.actorColumn && !isStatic) {
+          if (bindOuter && !singleProbe) {
             // Bind the caller's column in the outer SELECT. A scalar CTE lookup can be
             // cached as an InitPlan even when the surrounding expression is correlated.
-            sql = `EXISTS (SELECT 1 FROM LATERAL (SELECT ${composition.column} AS "value") AS "verdict_outer_column" WHERE ${sql})`;
+            sql = `EXISTS (SELECT 1 FROM ${outer} WHERE ${sql})`;
           }
         }
       } else {
@@ -251,10 +259,14 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         if (plan.root.kind === "empty")
           sql = `SELECT NULL::${sqlTypeName(cast)} AS "value" WHERE FALSE`;
         else {
-          const root =
+          const rawRoot =
             composition.kind === "exists"
               ? renderer.renderMembership(plan.root)
               : renderer.render(plan.root);
+          const root =
+            capabilities.sqlComments && renderer.disjunctions.annotated
+              ? renderArm({ sql: rawRoot, provenance: operatorProvenance(plan.root, renderer) })
+              : rawRoot;
           const term = renderer.bind(plan.root, "result").values().next().value!;
           if (cast === "uuid" && term.native?.type !== "uuid") {
             const value = uuidFromText({ sql: `(${textValue(term)})`, type: "text" });
@@ -389,7 +401,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       !proofMembership
         ? renderBoundMembership(selectedRoot, renderer, {
             sqlComments: capabilities.sqlComments,
-            provenanceFor: (op) => operatorProvenance(op, plan),
+            provenanceFor: (op) => operatorProvenance(op, renderer),
           })
         : undefined;
     const root =
@@ -417,7 +429,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         sql = capabilities.staticCheckExpression ? "FALSE" : "SELECT FALSE AS result";
       } else {
         const annotated = capabilities.sqlComments
-          ? renderArm({ sql: root, provenance: operatorProvenance(selectedRoot, plan) })
+          ? renderArm({ sql: root, provenance: operatorProvenance(selectedRoot, renderer) })
           : root;
         sql = capabilities.staticCheckExpression
           ? `EXISTS (${annotated})`
@@ -445,7 +457,11 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
               return [`${term.tag} AS t${i}_tag`, `${textValue(term)} AS t${i}_value`];
             })
             .join(", ") || "1 AS unit";
-        sql = `SELECT ${select} FROM (${root}) AS result`;
+        const annotated =
+          capabilities.sqlComments && renderer.disjunctions.annotated
+            ? renderArm({ sql: root!, provenance: operatorProvenance(selectedRoot, renderer) })
+            : root;
+        sql = `SELECT ${select} FROM (${annotated}) AS result`;
       }
       output = {
         result: semantic.result,
@@ -581,21 +597,42 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
 };
 
 /** Collect distinct rule provenance steps associated with an operator subtree. */
-function operatorProvenance(op: Operator, plan: RelationalPlan): readonly ProvenanceStep[] {
+function operatorProvenance(op: Operator, renderer: PostgresRenderer): readonly ProvenanceStep[] {
+  const { plan } = renderer;
   const ruleProvenance = plan.semantic.ruleProvenance;
   if (!ruleProvenance?.length) return [];
   const byNode = new Map<string, number>();
   for (const entry of plan.semantic.provenance) {
     if (entry.ruleIndex !== null) byNode.set(entry.node, entry.ruleIndex);
   }
-  const seen = new Set<number>();
-  const steps: ProvenanceStep[] = [];
+  const steps = new Map<number, ProvenanceStep>();
+  const filters = new Map<number, Set<string>>();
   const visit = (node: Operator): void => {
     for (const origin of node.origins) {
       const ruleIndex = byNode.get(origin);
-      if (ruleIndex !== undefined && !seen.has(ruleIndex)) {
-        seen.add(ruleIndex);
-        steps.push(...ruleProvenanceStep(ruleProvenance[ruleIndex]));
+      if (ruleIndex !== undefined && node.kind === "select") {
+        const filter = node.predicate;
+        const annotation =
+          filter.kind === "literal-set" && filter.variable
+            ? `[${filter.variable}: ${filter.literals
+                .map((l) => {
+                  const term = plan.semantic.literals.find((t) => t.id === l.literal)!.value;
+                  if (term.kind === "identity") return JSON.stringify(term.id);
+                  return typeof term.value === "bigint"
+                    ? String(term.value)
+                    : JSON.stringify(term.value);
+                })
+                .join(" | ")}]`
+            : undefined;
+        if (annotation) {
+          const notes = filters.get(ruleIndex) ?? new Set<string>();
+          notes.add(annotation);
+          filters.set(ruleIndex, notes);
+        }
+      }
+      if (ruleIndex !== undefined && !steps.has(ruleIndex)) {
+        const [step] = ruleProvenanceStep(ruleProvenance[ruleIndex]);
+        if (step) steps.set(ruleIndex, step);
       }
     }
     switch (node.kind) {
@@ -622,7 +659,12 @@ function operatorProvenance(op: Operator, plan: RelationalPlan): readonly Proven
     }
   };
   visit(op);
-  return steps;
+  return [...steps].map(([index, step]) => {
+    const notes = filters.get(index);
+    if (!notes) return step;
+    const suffix = " " + [...notes].join(" ");
+    return { ...step, summary: step.summary + suffix, call: step.call + suffix };
+  });
 }
 
 /** Classify physical capability boundaries without turning them into denials. */

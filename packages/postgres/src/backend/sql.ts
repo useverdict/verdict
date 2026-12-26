@@ -23,6 +23,7 @@ import { groundTag, mappedSources, matchesContextFact } from "./fact-sources.js"
 import type { ContextFact } from "./fact-sources.js";
 
 import {
+  literalSet,
   equality,
   mergeStorage,
   nativeComparison,
@@ -47,6 +48,7 @@ type RecursiveRow = {
 
 /** PostgreSQL physical lowering for the initial relational operator subset. */
 export class PostgresRenderer {
+  readonly disjunctions: ReturnType<typeof foldedHelpers>;
   readonly ctes: string[] = [];
   readonly proofSourceFilters = new Map<PostgresFactSource, readonly string[]>();
   private readonly definitions: Map<string, RelationalPlan["definitions"][number]>;
@@ -99,6 +101,7 @@ export class PostgresRenderer {
       readonly staticPolicyLiterals?: Readonly<Record<number, GroundTerm>>;
     },
   ) {
+    this.disjunctions = foldedHelpers(plan);
     this.defensiveCollation = Boolean(options?.defensiveCollation);
     this.contextUuidTags = new Set(options?.contextUuidTags ?? []);
     this.staticInputs = options?.staticInputs;
@@ -305,9 +308,9 @@ export class PostgresRenderer {
             layout,
           );
         }
-        if (this.inlineMembership) {
+        if (this.inlineMembership || this.disjunctions.inline.has(op.definition)) {
           const input = this.definitions.get(op.definition)!.input;
-          const sql = this.renderMembership(input);
+          const sql = this.render(input, new Map(), undefined, membership);
           this.layouts.set(op, this.layout(input));
           return sql;
         }
@@ -357,7 +360,8 @@ export class PostgresRenderer {
         );
       }
       case "union": {
-        if (!op.inputs.length)
+        const inputs = op.inputs;
+        if (!inputs.length)
           return select(
             op.columns.map(emptyTerm),
             "",
@@ -365,10 +369,10 @@ export class PostgresRenderer {
             op.columns.map(() => undefined),
           );
         const chunks: { sql: string; layout: readonly Storage[] }[] = [];
-        for (let i = 0; i < op.inputs.length; ) {
+        for (let i = 0; i < inputs.length; ) {
           let end = i;
-          while (end < op.inputs.length) {
-            const input = op.inputs[end];
+          while (end < inputs.length) {
+            const input = inputs[end];
             if (
               input.kind !== "project" ||
               input.input.kind !== "unit" ||
@@ -377,9 +381,9 @@ export class PostgresRenderer {
               break;
             end++;
           }
-          const group = { ...op, inputs: op.inputs.slice(i, end) };
+          const group = { ...op, inputs: inputs.slice(i, end) };
           const values = end - i > 1 ? this.literalValues(group, captures, membership) : undefined;
-          const input = values === undefined ? op.inputs[i] : group;
+          const input = values === undefined ? inputs[i] : group;
           const sql = values ?? this.render(input, captures, recursive, membership);
           chunks.push({ sql, layout: this.layout(input) });
           i = values === undefined ? i + 1 : end;
@@ -550,10 +554,19 @@ export class PostgresRenderer {
   /** Applies logical type equality and native scalar ordering without cross-type coercion. */
   predicate(predicate: RelationalPredicate, terms: Terms): string {
     const left = this.expression(
-      predicate.kind === "type" ? predicate.value : predicate.left,
+      predicate.kind === "type" || predicate.kind === "literal-set"
+        ? predicate.value
+        : predicate.left,
       terms,
     );
     if (predicate.kind === "type") return `${left.tag} = ${literal(typeTag(predicate.type))}`;
+    if (predicate.kind === "literal-set") {
+      return literalSet(
+        left,
+        predicate.literals.map((l) => this.expression(l, terms)),
+        this.defensiveCollation,
+      );
+    }
     const right = this.expression(predicate.right, terms);
     if (predicate.kind === "equal" || predicate.operator === "eq")
       return equality(left, right, false, this.defensiveCollation);
@@ -1324,4 +1337,66 @@ function logicalTypeToken(type: GroundType): string {
 }
 function logicalTypeExpression(tag: string): string {
   return `(CASE WHEN ${tag} = 'integer' THEN '["constant","int"]' WHEN ${tag} = 'boolean' THEN '["constant","bool"]' WHEN ${tag} = 'string' THEN '["constant","str"]' WHEN ${tag} LIKE 'identity:%' THEN '["identity",' || to_json(substring(${tag}::text from 10))::text || ']' END)::text`;
+}
+
+function foldedHelpers(plan: RelationalPlan) {
+  const inline = new Set<string>();
+  const uses = new Map<string, number>();
+  const dependencies = new Map<string, Set<string>>();
+  const folded = new Set<string>();
+  let annotated = false;
+  let owner = "";
+  function walk(op: Operator) {
+    switch (op.kind) {
+      case "reference":
+        dependencies.get(owner)?.add(op.definition);
+        uses.set(op.definition, (uses.get(op.definition) ?? 0) + 1);
+        break;
+      case "union":
+        op.inputs.forEach(walk);
+        break;
+      case "select":
+        if (op.predicate.kind === "literal-set") {
+          folded.add(owner);
+          if (op.predicate.variable) annotated = true;
+        }
+        walk(op.input);
+        break;
+      case "project":
+      case "exists":
+        walk(op.input);
+        break;
+      case "anti":
+        walk(op.input);
+        walk(op.inner);
+        break;
+      case "join":
+        walk(op.left);
+        walk(op.right);
+        break;
+    }
+  }
+  walk(plan.root);
+  for (const def of plan.definitions) {
+    if (def.region !== null) continue;
+    owner = def.id;
+    dependencies.set(owner, new Set());
+    walk(def.input);
+  }
+  // Inline only single-use definitions on paths to or from a folded rule.
+  const parents = new Map<string, string[]>();
+  for (const [id, children] of dependencies) {
+    for (const child of children) {
+      const list = parents.get(child) ?? [];
+      list.push(id);
+      parents.set(child, list);
+    }
+  }
+  const related = new Set(folded);
+  for (const id of related) for (const parent of parents.get(id) ?? []) related.add(parent);
+  for (const id of folded) for (const child of dependencies.get(id) ?? []) folded.add(child);
+  if (!plan.fixedpoints.length) {
+    for (const id of [...related, ...folded]) if (uses.get(id) === 1) inline.add(id);
+  }
+  return { inline, annotated, hasFilters: folded.size > 0 };
 }

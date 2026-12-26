@@ -77,7 +77,7 @@ export function renderMappedJoins(
     if (!entry) return undefined;
     const encoded = encodeTermValue(entry.value);
     return {
-      sql: `${literal(encoded)}::text`,
+      sql: encoded.includes("\\") ? tagLiteral(encoded) : `${literal(encoded)}::text`,
       tag: groundTag(entry.value),
       constantText: encoded,
     };
@@ -212,6 +212,7 @@ function matchArguments(
   programValue: (term: Term) => Value | undefined,
   mayBind: boolean,
   defensiveCollation = false,
+  literals?: LiteralMatch[],
 ): string[] | undefined {
   if (input.values.length !== terms.length) return undefined;
   const tests = [...input.tests];
@@ -223,7 +224,11 @@ function matchArguments(
     }
     const other = arg.kind === "variable" ? bindings.get(arg.variable) : programValue(arg);
     if (!other || value.tag !== other.tag) return undefined;
-    tests.push(nativeEquality(value, other, defensiveCollation));
+    const [left, right] = nativeOperands(value, other, defensiveCollation);
+    if (arg.kind === "policy-literal" && literals) {
+      literals.push({ position: index, test: tests.length, tag: other.tag, left, right });
+    }
+    tests.push(`${left} = ${right}`);
   }
   return tests;
 }
@@ -241,7 +246,7 @@ function scanAlternatives(
   defensiveCollation = false,
 ): Input | undefined {
   const columns = definition.formals.map((_, index) => `c${index}`);
-  const branches: string[] = [];
+  const branches: MappedArm[] = [];
   let layout: readonly Value[] | undefined;
   for (const clause of definition.clauses) {
     const goal = goals.get(clause.goal);
@@ -272,6 +277,7 @@ function scanAlternatives(
       const scan = scanMapping(mappings[0], "arm", membership, defensiveCollation);
       if (!scan) return undefined;
       const bindings = new Map<string, Value>();
+      const literals: LiteralMatch[] = [];
       const conditions = matchArguments(
         call.arguments,
         scan,
@@ -279,6 +285,7 @@ function scanAlternatives(
         programValue,
         true,
         defensiveCollation,
+        literals,
       );
       if (!conditions) return undefined;
       const output = clause.head.map((arg) =>
@@ -295,12 +302,17 @@ function scanAlternatives(
         return undefined;
       layout ??= output;
       const projections = output.map(({ sql }, i) => `${sql} AS ${columns[i]}`);
-      branches.push(`SELECT ${projections.join(", ")} FROM ${scan.sql}${where(conditions)}`);
+      branches.push({
+        definition: call.reference.definition,
+        sql: `SELECT ${projections.join(", ")} FROM ${scan.sql}`,
+        conditions,
+        literals,
+      });
     }
   }
   if (!layout?.length) return undefined;
   return {
-    sql: `(${branches.join(" UNION ALL ")}) AS ${alias}`,
+    sql: `(${renderAlternatives(branches, membership).join(" UNION ALL ")}) AS ${alias}`,
     tests: [],
     values: layout.map(({ tag, physical }, i) => ({
       tag,
@@ -308,6 +320,53 @@ function scanAlternatives(
       physical,
     })),
   };
+}
+
+type LiteralMatch = {
+  position: number;
+  test: number;
+  tag: string;
+  left: string;
+  right: string;
+};
+type MappedArm = {
+  definition: string;
+  sql: string;
+  conditions: string[];
+  literals: LiteralMatch[];
+};
+
+// Match the full scan and projection, leaving exactly one argument open.
+function renderAlternatives(arms: readonly MappedArm[], membership: boolean) {
+  const groups = new Map<string, { arm: MappedArm; match: LiteralMatch }[]>();
+  for (const arm of arms) {
+    for (const match of arm.literals) {
+      const key = JSON.stringify([
+        arm.definition,
+        arm.sql,
+        match.position,
+        match.tag,
+        match.left,
+        arm.conditions.map((condition, index) => (index === match.test ? null : condition)),
+      ]);
+      const group = groups.get(key) ?? [];
+      group.push({ arm, match });
+      groups.set(key, group);
+    }
+  }
+  const removed = new Set<MappedArm>();
+  const folded = new Set<MappedArm>();
+  for (const group of groups.values()) {
+    if (group.length < 2 || group.some(({ arm }) => folded.has(arm))) continue;
+    const values = new Set(group.map(({ match }) => match.right));
+    if (!membership && values.size !== group.length) continue;
+    const { arm, match } = group[0];
+    if (values.size > 1)
+      arm.conditions[match.test] = `${match.left} IN (${[...values].join(", ")})`;
+    for (const member of group) folded.add(member.arm);
+    for (const member of group.slice(1)) removed.add(member.arm);
+  }
+  return arms.filter((arm) => !removed.has(arm)).map((arm) => arm.sql + where(arm.conditions));
 }
 
 function where(conditions: readonly string[]): string {
@@ -382,49 +441,53 @@ function scanContext(
 }
 
 /** Compare native mapped values when a text parameter can be converted without changing identity. */
-function nativeEquality(left: Value, right: Value, defensiveCollation = false): string {
+function nativeOperands(
+  left: Value,
+  right: Value,
+  defensiveCollation: boolean,
+): readonly [string, string] {
   if (isTimestampStorage(left.physical) && isTimestampStorage(right.physical)) {
-    if (left.physical === right.physical) return `${left.sql} = ${right.sql}`;
-    return `${epochBigintExpr(left.sql, left.physical)} = ${epochBigintExpr(right.sql, right.physical)}`;
+    if (left.physical === right.physical) return [left.sql, right.sql];
+    return [epochBigintExpr(left.sql, left.physical), epochBigintExpr(right.sql, right.physical)];
   }
   if (isTimestampStorage(left.physical) && !right.physical) {
-    return `${left.sql} = ${timestampBound(right.sql, left.physical, false)}`;
+    return [left.sql, timestampBound(right.sql, left.physical, false)];
   }
   if (isTimestampStorage(right.physical) && !left.physical) {
-    return `${timestampBound(left.sql, right.physical, false)} = ${right.sql}`;
+    return [timestampBound(left.sql, right.physical, false), right.sql];
   }
   if (
     isTimestampStorage(left.physical) &&
     (right.physical === "bigint" || right.physical === "integer")
   ) {
-    return `${left.sql} = ${timestampBound(right.sql, left.physical, false)}`;
+    return [left.sql, timestampBound(right.sql, left.physical, false)];
   }
   if (
     isTimestampStorage(right.physical) &&
     (left.physical === "bigint" || left.physical === "integer")
   ) {
-    return `${timestampBound(left.sql, right.physical, false)} = ${right.sql}`;
+    return [timestampBound(left.sql, right.physical, false), right.sql];
   }
   if (left.physical && !right.physical) {
     switch (left.physical) {
       case "uuid":
         if (right.constantText !== undefined) {
           return isCanonicalUuid(right.constantText)
-            ? `${left.sql} = '${right.constantText}'::uuid`
-            : `${left.sql} = NULL::uuid`;
+            ? [left.sql, `'${right.constantText}'::uuid`]
+            : [left.sql, "NULL::uuid"];
         }
-        if (right.parameter) return `${left.sql} = ${right.parameter}::uuid`;
-        return `${left.sql} = ${uuidFromText({ sql: right.sql, type: "text" })}`;
+        if (right.parameter) return [left.sql, `${right.parameter}::uuid`];
+        return [left.sql, uuidFromText({ sql: right.sql, type: "text" })];
       case "bigint":
       case "integer":
-        return `${left.sql} = ${right.sql}::bigint`;
+        return [left.sql, `${right.sql}::bigint`];
       case "boolean":
-        return `${left.sql} = ${right.sql}::boolean`;
+        return [left.sql, `${right.sql}::boolean`];
     }
   }
   if (left.physical === right.physical && left.physical && left.physical !== "text")
-    return `${left.sql} = ${right.sql}`;
-  return `${joinText(left, defensiveCollation)} = ${joinText(right, defensiveCollation)}`;
+    return [left.sql, right.sql];
+  return [joinText(left, defensiveCollation), joinText(right, defensiveCollation)];
 }
 
 /** Verdict string and identity equality uses binary collation when defensiveCollation is enabled. */

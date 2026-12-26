@@ -516,6 +516,16 @@ export function renderSqlitePhysical(
       const code = String(typeCode(p.type));
       return implied(p.value, "typeCode", code) ? null : remember([`${t.typeCode} = ${code}`]);
     }
+    if (p.kind === "literal-set") {
+      const column = expression(p.value, terms);
+      const values = p.literals.map((literal) => expression(literal, terms));
+      const code = values[0].typeCode;
+      const parts =
+        column.typeCode === code || implied(p.value, "typeCode", code)
+          ? []
+          : [`${column.typeCode} = ${code}`];
+      return remember([...parts, `${column.val} IN (${values.map((v) => v.val).join(", ")})`]);
+    }
     const l = expression(p.left, terms),
       r = expression(p.right, terms);
     if (p.kind === "equal" || p.operator === "eq" || p.operator === "neq") {
@@ -916,7 +926,7 @@ export function renderSqlitePhysical(
     if (op.semantics !== "bag") return false;
     if (op.kind === "project") return op.values.every((v) => simpleExpression(v.value));
     if (op.kind === "select")
-      return op.predicate.kind === "type"
+      return op.predicate.kind === "type" || op.predicate.kind === "literal-set"
         ? simpleExpression(op.predicate.value)
         : op.predicate.kind === "equal" &&
             simpleExpression(op.predicate.left) &&
@@ -935,7 +945,7 @@ export function renderSqlitePhysical(
         )
       );
     if (op.kind === "select")
-      return op.predicate.kind === "type"
+      return op.predicate.kind === "type" || op.predicate.kind === "literal-set"
         ? simpleExpression(op.predicate.value)
         : op.predicate.kind === "equal" &&
             simpleExpression(op.predicate.left) &&
