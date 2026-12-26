@@ -3,10 +3,10 @@ import { constant } from "../../types.js";
 import { generatePolicy, generateScenarios } from "../../../../../test/test-fixtures/seed.js";
 import { compileRules } from "../../../../../test/test-fixtures/src/compiler/compile-rules.js";
 import type { Condition, Identity, Query, Rule, Variable } from "../../types.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import type { StoreCapabilities } from "../contracts.js";
 import { relationGoals } from "./compile-program.js";
 import { verifyForLowering } from "./specialize.js";
-import { createRelationalLowering } from "../experiments/relational.js";
+import { createRelationalLowering } from "../relational-lowering.js";
 import { compileProgram, deriveSemanticCacheIdentity, specialize, verify } from "./index.js";
 import type { PlanOutcome, SemanticPlan } from "./types.js";
 

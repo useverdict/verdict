@@ -6,9 +6,9 @@ import { compileRules } from "../../../../../test/test-fixtures/src/compiler/com
 import { DatabaseSync } from "node:sqlite";
 import { compileProgram, specialize } from "../goal-ir/index.js";
 import { deriveSemanticCacheIdentity } from "../goal-ir/index.js";
-import { createExperimentalRuntime } from "../experiments/execute.js";
-import { createRelationalLowering } from "../experiments/relational.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import { createExperimentalRuntime } from "../execution/execute.js";
+import { createRelationalLowering } from "../relational-lowering.js";
+import type { StoreCapabilities } from "../contracts.js";
 import { lowerRelational, findCommonLiteralBodies } from "./lower.js";
 import { renderSqlite } from "./sqlite.js";
 import { verifyRelational } from "./verify.js";
@@ -927,10 +927,10 @@ function assertEvaluation(
   rules: readonly Rule[] | readonly import("../goal-ir/types.js").Immutable<Rule>[],
   facts: readonly Fact[] | readonly import("../goal-ir/types.js").Immutable<Fact>[],
   queries: readonly Query[] | readonly import("../goal-ir/types.js").Immutable<Query>[],
-  cacheMode: import("../experiments/contracts.js").CacheMode,
-  anchored?: import("../experiments/contracts.js").ExpectedAnswer,
+  cacheMode: import("../contracts.js").CacheMode,
+  anchored?: import("../contracts.js").ExpectedAnswer,
   result: "bindings" | "check" | "proof" = "check",
-  inspect?: (evidence: import("../experiments/contracts.js").TraceEvidence) => void,
+  inspect?: (evidence: import("../contracts.js").TraceEvidence) => void,
 ) {
   const db = new DatabaseSync(":memory:");
   const predicates = [

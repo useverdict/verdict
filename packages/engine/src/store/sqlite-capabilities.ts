@@ -1,4 +1,4 @@
-import type { StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities } from "../planning/contracts.js";
 import type { SQLiteAdapter } from "./adapter.js";
 import type { SqlAdapterAsync } from "./adapter-async.js";
 

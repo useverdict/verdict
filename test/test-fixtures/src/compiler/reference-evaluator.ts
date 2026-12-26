@@ -12,7 +12,7 @@ import type {
   EvaluateReference,
   ReferenceOutcome,
   TraceEvidence,
-} from "../../../../packages/engine/src/planning/experiments/contracts.js";
+} from "../../../../packages/engine/src/planning/contracts.js";
 
 type Row = {
   bindings: Bindings;

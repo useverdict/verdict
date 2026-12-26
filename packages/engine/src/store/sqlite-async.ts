@@ -32,7 +32,7 @@ import { selectSqliteConnectionAsync } from "./adapter-async.js";
 import type { SqlAdapterAsync } from "./adapter-async.js";
 import type { ConnectionSelection } from "./connection.js";
 import { readSqliteCapabilitiesAsync } from "./sqlite-capabilities.js";
-import type { StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities } from "../planning/contracts.js";
 
 export class SqliteFactStoreAsync<Adapter extends SqlAdapterAsync = SqlAdapterAsync> {
   private closureSuspended = false;

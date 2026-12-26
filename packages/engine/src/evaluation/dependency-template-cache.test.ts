@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compileProgram } from "../planning/goal-ir/compile-program.js";
-import type { StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities } from "../planning/contracts.js";
 import type { Condition, Query, Rule } from "../types.js";
 import { constant } from "../types.js";
 import { DependencyTemplateCache } from "./dependency-template-cache.js";

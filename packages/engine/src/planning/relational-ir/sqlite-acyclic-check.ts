@@ -1,5 +1,5 @@
 import { isRuntimePredicate } from "../../runtime-context.js";
-import type { StoreCapabilities, TermColumns } from "../experiments/contracts.js";
+import type { StoreCapabilities, TermColumns } from "../contracts.js";
 import type { GroundType, SemanticPlan, SemanticTerm } from "../goal-ir/types.js";
 import { sqlitePredicateKey } from "./sqlite-mapped-context.js";
 

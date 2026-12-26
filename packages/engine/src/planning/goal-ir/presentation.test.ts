@@ -4,7 +4,7 @@ import type { Condition, Query, Rule, Variable } from "../../types.js";
 import { compileProgram } from "./compile-program.js";
 import { specialize } from "./specialize.js";
 import { verify } from "./verify.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import type { StoreCapabilities } from "../contracts.js";
 import type { SemanticPlan } from "./types.js";
 
 type Mutable<T> = T extends object ? { -readonly [K in keyof T]: Mutable<T[K]> } : T;

@@ -2,7 +2,7 @@ import type { Fact } from "../../types.js";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { compileProgram, specialize } from "../goal-ir/index.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import type { StoreCapabilities } from "../contracts.js";
 import { lowerRelational } from "./lower.js";
 import { renderSqlite } from "./sqlite.js";
 import type { Column, Operator } from "./types.js";

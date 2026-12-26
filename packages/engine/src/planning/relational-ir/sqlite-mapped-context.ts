@@ -1,5 +1,5 @@
 import { isCapturedMappedSqliteLayout } from "../../store/sqlite-capabilities.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import type { StoreCapabilities } from "../contracts.js";
 import type { GroundTerm } from "../../types.js";
 import type { Immutable } from "../goal-ir/types.js";
 

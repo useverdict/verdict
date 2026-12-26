@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { compileProgram, specialize } from "../goal-ir/index.js";
-import type { StoreCapabilities } from "../experiments/contracts.js";
+import type { StoreCapabilities } from "../contracts.js";
 import type { GroundTerm } from "../../types.js";
 import { createEvaluationTermCodec } from "../../store/identity-codec.js";
 import { lowerRelational } from "./lower.js";

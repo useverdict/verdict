@@ -4,7 +4,7 @@ import type {
   SqlCacheIdentity,
   SqlBackendTypes,
   SqliteBackendTypes,
-} from "./contracts.js";
+} from "../contracts.js";
 import type { SemanticPlan } from "../goal-ir/types.js";
 import type { SemanticPlanPreparation, SqlLoweringStage, SqlLowered } from "./execute.js";
 

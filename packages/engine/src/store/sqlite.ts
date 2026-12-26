@@ -35,7 +35,7 @@ import { selectSqliteConnection } from "./adapter.js";
 import type { SQLiteAdapter } from "./adapter.js";
 import type { ConnectionSelection } from "./connection.js";
 import { readSqliteCapabilities } from "./sqlite-capabilities.js";
-import type { StoreCapabilities } from "../planning/experiments/contracts.js";
+import type { StoreCapabilities } from "../planning/contracts.js";
 
 export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
   private closureSuspended = false;

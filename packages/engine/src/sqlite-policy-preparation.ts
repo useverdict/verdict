@@ -3,7 +3,7 @@ import type { RuntimeOptions } from "./evaluation/program-types.js";
 import type { PolicyPreparation } from "./query-preparation.js";
 import { createPolicyPreparation } from "./query-preparation.js";
 import { deriveSemanticCacheIdentity } from "./planning/goal-ir/index.js";
-import { createRelationalLowering } from "./planning/experiments/relational.js";
+import { createRelationalLowering } from "./planning/relational-lowering.js";
 import { withMappedContextRequest } from "./planning/relational-ir/sqlite-mapped-context.js";
 
 /**
