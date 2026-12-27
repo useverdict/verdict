@@ -1,0 +1,18 @@
+role(User:alice, "admin", Project:alpha);
+role(User:alice, "admin", Project:alpha);
+role(User:alice, "editor", Project:alpha);
+role(User:alice, "editor", Project:beta);
+role(User:alice, "viewer", Project:gamma);
+rank(User:alice, "1", Project:delta);
+rank(User:alice, 1, Project:epsilon);
+rank(User:alice, "2", Project:gamma);
+rank(User:alice, 2, Project:gamma);
+belongs_to(Document:first, Project:alpha);
+belongs_to(Document:second, Project:beta);
+belongs_to(Document:third, Project:gamma);
+blocked(Document:second);
+assignment(Project:alpha, "admin", "active");
+assignment(Project:beta, "editor", "pending");
+assignment(Project:gamma, "admin", "pending");
+role(User:alice, "editor's", Project:alpha);
+role(User:alice, "ADMIN", Project:gamma);

@@ -1,3 +1,4 @@
+import { foldLiteralDisjunctions } from "./literal-disjunctions.js";
 import { candidateDomains } from "./candidate-domains.js";
 import { selectReachability, mapReachabilityChildren } from "./reachability.js";
 import { composeAcyclicProof } from "./acyclic-proof.js";
@@ -63,21 +64,27 @@ export function lowerAnalyzedRelational(
   analysis: RelationalRewriteAnalysis,
   enumeration: EnumerationMode = "typed-set",
   authorizationReachability: AuthorizationReachabilityStrategy = "baseline",
+  retainProofRoutes = false,
 ): RelationalPlan {
   const { semantic } = analysis;
   const baseline = constructBaseline(analysis, enumeration);
+  if (retainProofRoutes) return composeAcyclicProof(baseline);
   if (
     (semantic.result.kind !== "check" && semantic.result.kind !== "proof") ||
     authorizationReachability === "baseline" ||
     enumeration === "public-bag"
   )
-    return compilerStage("lowering.acyclic-proof", () => composeAcyclicProof(baseline));
+    return compilerStage("lowering.acyclic-proof", () =>
+      foldLiteralDisjunctions(composeAcyclicProof(baseline)),
+    );
   const selected = selectReachability(
     baseline,
     (source) => constructBaseline(createRelationalRewriteAnalysis(source), "typed-set"),
     authorizationReachability,
   );
-  return compilerStage("lowering.acyclic-proof", () => composeAcyclicProof(selected));
+  return compilerStage("lowering.acyclic-proof", () =>
+    foldLiteralDisjunctions(composeAcyclicProof(selected)),
+  );
 
   function constructBaseline(
     source: RelationalRewriteAnalysis,
@@ -201,7 +208,9 @@ export function lowerRelationalBaseline(
   enumeration: EnumerationMode = "typed-set",
   factoring?: RelationalFactoring,
 ): RelationalPlan {
-  return constructRelational(createRelationalRewriteAnalysis(semantic), enumeration, factoring);
+  return foldLiteralDisjunctions(
+    constructRelational(createRelationalRewriteAnalysis(semantic), enumeration, factoring),
+  );
 }
 
 /**
@@ -218,9 +227,15 @@ function constructRelational(
 ): RelationalPlan {
   const { semantic } = analysis;
   if (semantic.proofSource) {
-    const membership = lowerRelational(
-      { ...semantic, proofSource: undefined, result: { kind: "check" } },
+    const membership = lowerAnalyzedRelational(
+      createRelationalRewriteAnalysis({
+        ...semantic,
+        proofSource: undefined,
+        result: { kind: "check" },
+      }),
       enumeration,
+      "baseline",
+      true,
     );
     const source = lowerRelational(semantic.proofSource, enumeration);
     return assembleProofRelational(semantic, membership, source);

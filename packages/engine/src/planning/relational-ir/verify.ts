@@ -1,3 +1,4 @@
+import { groundType } from "../goal-ir/compile-program.js";
 import { createMaintainedClosureAnalysis } from "../goal-ir/maintained-closure.js";
 import {
   operatorChildren,
@@ -63,6 +64,14 @@ export function verifyRelational(plan: RelationalPlan): readonly Diagnostic[] {
       );
   }
   const operators = new Map<string, Operator>();
+  const literals = new Map(plan.semantic.literals.map((l) => [l.id, l.value]));
+  const goals = new Map(plan.semantic.goals.map((g) => [g.id, g]));
+  const validOrigins = new Set([
+    ...goals.keys(),
+    ...plan.semantic.definitions.flatMap((d) => [d.id, ...d.clauses.map((c) => c.id)]),
+  ]);
+  const demands = new Map(plan.demands.map((d) => [d.id, d]));
+
   function visit(op: Operator, captures: readonly string[] = []): void {
     operators.set(op.id, op);
     const check = (expression: Expression, available: readonly string[]) => {
@@ -202,6 +211,54 @@ export function verifyRelational(plan: RelationalPlan): readonly Diagnostic[] {
         break;
       case "select":
         visit(op.input, captures);
+        if (op.predicate.kind === "literal-set") {
+          const { value, literals: members } = op.predicate;
+          check(value, schema(op.input));
+          const values = members.map((m) =>
+            m.kind === "policy-literal" ? literals.get(m.literal) : undefined,
+          );
+          const sources = new Set<string>();
+          for (const origin of op.origins) {
+            const goal = goals.get(origin);
+            if (goal?.kind !== "relation") continue;
+            const demand = goal.reference.demand && demands.get(goal.reference.demand);
+            goal.arguments.forEach((arg, position) => {
+              if (arg.kind !== "policy-literal") return;
+              if (
+                goal.reference.demand &&
+                (!demand ||
+                  demand.definition !== goal.reference.definition ||
+                  !demand.inputs.some(
+                    (i) =>
+                      i.position === position &&
+                      i.source.kind === "policy-literal" &&
+                      i.source.literal === arg.literal,
+                  ))
+              )
+                return;
+              sources.add(arg.literal);
+            });
+          }
+          if (
+            value.kind !== "column" ||
+            members.length < 2 ||
+            values.some((v) => !v) ||
+            new Set(values.map((v) => stringifyValues(v))).size !== members.length ||
+            new Set(values.map((v) => v && stringifyValues(groundType(v)))).size !== 1 ||
+            members.some((m) => !sources.has(m.literal)) ||
+            op.origins.some(
+              (id) => !validOrigins.has(id) || !plan.semanticToOperators[id]?.includes(op.id),
+            ) ||
+            plan.semantic.result.kind === "proof" ||
+            plan.proofSource
+          )
+            report(
+              "literal-set-contract",
+              op,
+              "A literal set requires a bound column and distinct, equally typed policy literals with their original calls and demands.",
+            );
+          break;
+        }
         for (const e of op.predicate.kind === "type"
           ? [op.predicate.value]
           : [op.predicate.left, op.predicate.right])

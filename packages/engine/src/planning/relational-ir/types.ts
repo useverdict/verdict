@@ -16,6 +16,12 @@ export type Expression =
   | { readonly kind: "ground-type"; readonly type: GroundType }
   | Exclude<SemanticTerm, { kind: "variable" }>;
 export type Predicate =
+  | {
+      readonly kind: "literal-set";
+      readonly value: Expression;
+      readonly literals: readonly Extract<Expression, { kind: "policy-literal" }>[];
+      readonly variable?: string;
+    }
   | { readonly kind: "equal"; readonly left: Expression; readonly right: Expression }
   | { readonly kind: "type"; readonly value: Expression; readonly type: GroundType }
   | {

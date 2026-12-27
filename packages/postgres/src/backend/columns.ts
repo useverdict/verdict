@@ -110,9 +110,19 @@ export function nativeComparison(
   operator: string,
   defensiveCollation = false,
 ): string | undefined {
+  const operands = comparisonOperands(left, right, operator, defensiveCollation);
+  return operands && operands.join(` ${operator} `);
+}
+
+function comparisonOperands(
+  left: TermSql,
+  right: TermSql,
+  operator: string,
+  defensiveCollation: boolean,
+): readonly [string, string] | undefined {
   if (!left.native || !right.native) return undefined;
   const ts = timestampOperands(left, right, operator !== "=");
-  if (ts) return `${ts[0]} ${operator} ${ts[1]}`;
+  if (ts) return ts;
   const l = left.native,
     r = right.native;
   if (l.type === r.type || (integerNumeric(l.type) && integerNumeric(r.type))) {
@@ -121,26 +131,26 @@ export function nativeComparison(
       l.type === "text" &&
       (operator !== "=" || defensiveCollation) &&
       !(l.inheritsC && r.inheritsC);
-    return `${l.sql}${needsC ? ' COLLATE "C"' : ""} ${operator} ${r.sql}`;
+    return [`${l.sql}${needsC ? ' COLLATE "C"' : ""}`, r.sql];
   }
   if (operator === "=") {
     if (l.type === "uuid" && r.type === "text") {
       if (right.constantText !== undefined) {
         return CANONICAL_UUID_RE.test(right.constantText)
-          ? `${l.sql} = '${right.constantText}'::uuid`
-          : `${l.sql} = NULL::uuid`;
+          ? [l.sql, `'${right.constantText}'::uuid`]
+          : [l.sql, "NULL::uuid"];
       }
-      if (right.parameter) return `${l.sql} = ${right.parameter}::uuid`;
-      return `${l.sql} = (${uuidFromText(r)})`;
+      if (right.parameter) return [l.sql, `${right.parameter}::uuid`];
+      return [l.sql, `(${uuidFromText(r)})`];
     }
     if (r.type === "uuid" && l.type === "text") {
       if (left.constantText !== undefined) {
         return CANONICAL_UUID_RE.test(left.constantText)
-          ? `${r.sql} = '${left.constantText}'::uuid`
-          : `${r.sql} = NULL::uuid`;
+          ? [r.sql, `'${left.constantText}'::uuid`]
+          : [r.sql, "NULL::uuid"];
       }
-      if (left.parameter) return `${r.sql} = ${left.parameter}::uuid`;
-      return `${r.sql} = (${uuidFromText(l)})`;
+      if (left.parameter) return [r.sql, `${left.parameter}::uuid`];
+      return [r.sql, `(${uuidFromText(l)})`];
     }
   }
 }
@@ -172,4 +182,16 @@ function numeric(type: Storage): boolean {
 /** PostgreSQL accepts uppercase and abbreviated UUIDs, which are distinct Verdict IDs. */
 export function uuidFromText(text: NativeSql): string {
   return `CASE WHEN ${text.sql}${text.inheritsC ? "" : ' COLLATE "C"'} ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN ${text.sql}::uuid END`;
+}
+
+export function literalSet(
+  left: TermSql,
+  values: readonly TermSql[],
+  defensiveCollation: boolean,
+): string {
+  const operands = values.map((value) => comparisonOperands(left, value, "=", defensiveCollation));
+  const lhs = operands[0]?.[0];
+  const native = lhs && operands.every((pair) => pair?.[0] === lhs);
+  const rhs = native ? operands.map((pair) => pair![1]) : values.map((value) => value.value);
+  return `${left.tag} = ${values[0].tag} AND ${native ? lhs : left.value} IN (${rhs.join(", ")})`;
 }

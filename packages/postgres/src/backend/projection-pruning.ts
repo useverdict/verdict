@@ -54,7 +54,8 @@ export function pruneDeadProjections(plan: RelationalPlan): RelationalPlan {
         }
         case "select": {
           const innerReq = new Set<string>(req);
-          if (node.predicate.kind === "type") markExprCols(node.predicate.value, innerReq);
+          if (node.predicate.kind === "type" || node.predicate.kind === "literal-set")
+            markExprCols(node.predicate.value, innerReq);
           else {
             markExprCols(node.predicate.left, innerReq);
             markExprCols(node.predicate.right, innerReq);
@@ -246,7 +247,8 @@ function collectFreeExprCols(op: Operator, out: Set<string>): void {
       collectFreeExprCols(op.input, out);
       break;
     case "select":
-      if (op.predicate.kind === "type") visitExpr(op.predicate.value);
+      if (op.predicate.kind === "type" || op.predicate.kind === "literal-set")
+        visitExpr(op.predicate.value);
       else {
         visitExpr(op.predicate.left);
         visitExpr(op.predicate.right);

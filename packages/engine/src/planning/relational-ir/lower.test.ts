@@ -1669,19 +1669,12 @@ it("factors sibling Boolean relation probes with one differing literal", () => {
   );
   for (const origin of references[0].origins)
     expect(relational.semanticToOperators[origin]).toContain(references[0].id);
-  const literalDomain = collectOperators(readClause.input).find(
-    (operator) =>
-      operator.kind === "union" &&
-      operator.semantics === "set" &&
-      operator.inputs.length === 2 &&
-      operator.inputs.every(
-        (input) =>
-          input.kind === "project" &&
-          input.values.length === 1 &&
-          input.values[0].value.kind === "policy-literal",
-      ),
+  const literalFilter = collectOperators(readClause.input).find(
+    (op) => op.kind === "select" && op.predicate.kind === "literal-set",
   );
-  expect(literalDomain).toBeDefined();
+  expect(literalFilter).toMatchObject({
+    predicate: { literals: [{ kind: "policy-literal" }, { kind: "policy-literal" }] },
+  });
 
   const candidate = createRelationalLowering("B0", { verifyPlan: true });
   expect(candidate.deriveSqlCacheIdentity(specialized.plan, capabilities)).toMatchObject({

@@ -503,3 +503,72 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
     }
   },
 );
+
+it("folds inline role alternatives across authorization and enumeration", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const { testPostgresAdapter } = await import("../../postgres/src/testing/adapter.js");
+  const db = new PGlite();
+  const source = `@database("postgres")
+@table("roles", user_id: "text", role: "text", org: "text") declare has_role(User, string, Organization);
+@table("documents", id: "text", org: "text") declare doc_in_org(Document, Organization);
+allow(u: User, "edit", d: Document) if has_role(u, role, org) and (role = "admin" or role = "editor's") and doc_in_org(d, org);`;
+  const statements: string[] = [];
+  const client = createClient({
+    profile: "authorization",
+    program: source,
+    backend: createPostgresBackend({
+      sources: createFactSources(parseAndCompileProgram(source), "postgres"),
+      defensiveCollation: true,
+      sqlComments: true,
+      adapter: testPostgresAdapter({
+        query: (sql, values) => {
+          if (sql.includes("roles")) statements.push(sql);
+          return db.query<Record<string, unknown>>(sql, values);
+        },
+      }),
+    }),
+  });
+  const user = identity("User", "a");
+  const doc = (id: string) => identity("Document", id);
+  try {
+    await db.exec(`
+      CREATE TABLE roles (user_id text, role text, org text);
+      CREATE TABLE documents (id text, org text);
+      INSERT INTO roles VALUES ('a','admin','x'),('a','editor''s','y'),('a','ADMIN','z');
+      INSERT INTO documents VALUES ('1','x'),('2','y'),('3','z');
+    `);
+    expect(await client.authorize(user, "edit", doc("1"))).toBe(true);
+    expect(await client.authorize(user, "edit", doc("3"))).toBe(false);
+    expect(await client.filter(user, "edit", [doc("1"), doc("2"), doc("3")])).toEqual([
+      doc("1"),
+      doc("2"),
+    ]);
+    expect(await client.enumerate(user, "edit", wildcard("Document"))).toEqual(
+      new Set([doc("1"), doc("2")]),
+    );
+    const probe = client.sql.isAuthorized(user, "edit", column("d.id", "Document"), {
+      correlated: true,
+    });
+    const ids = client.sql.authorizedIds(user, "edit", wildcard("Document"));
+    for (const [sql, params] of [
+      [`SELECT id FROM documents d WHERE ${probe.sql}`, probe.parameters],
+      [ids.sql, ids.parameters],
+    ] as const) {
+      const result = await db.query(sql, [...params]);
+      expect(result.rows).toHaveLength(2);
+    }
+    expect(statements).toHaveLength(4);
+    for (const sql of [...statements, probe.sql, ids.sql]) {
+      expect(sql).toMatch(/ IN \('admin'::text, 'editor''s'::text\)/);
+      expect(sql).toContain('COLLATE "C"');
+      expect(sql.match(/"roles"/g)).toHaveLength(1);
+      expect(sql.match(/"documents"/g)).toHaveLength(1);
+      expect(sql).not.toMatch(/UNION ALL|OR EXISTS/);
+      if (!sql.includes("unnest(")) expect(sql).not.toContain("WITH");
+    }
+    expect(probe.sql).toContain(`[role: "admin" | "editor's"]`);
+    expect(ids.sql).toContain(`[role: "admin" | "editor's"]`);
+  } finally {
+    await db.close();
+  }
+});

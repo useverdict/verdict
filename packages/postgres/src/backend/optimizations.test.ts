@@ -1,3 +1,5 @@
+import { pruneEmptyRelations } from "./empty-relations.js";
+import { parseAndCompileProgram, createFactSources } from "@useverdict/language";
 import { expect, it } from "vitest";
 import { compileProgram, specialize, lowerRelational } from "@useverdict/engine/internal";
 import type { Query, Rule } from "@useverdict/engine";
@@ -111,4 +113,36 @@ it("keeps literal identity qualifier and ID boundaries distinct when inlining li
   expect(sql).toContain("'Team:a'");
   expect(sql).toContain("'identity:User:Team'");
   expect(sql).toContain("'a'");
+});
+
+it.each([
+  ['item(d, "a") or item(d, "b")', 1, 0],
+  ['item(d, "a") or item(d, "a") or item(d, "b")', 0, 0],
+  ['item(d, "a") or item(d, 1)', 0, 1],
+  ['item(d, "a") or other(d, "b")', 0, 1],
+  ['(item(d, "a") and n > 1) or (item(d, "b") and n > 2)', 0, 1],
+  ['item(d, "a") or item(d, "b") or item(d, "c")', 1, 0],
+] as const)("preserves binding alternatives for %s", (body, sets, unions) => {
+  const compiled = parseAndCompileProgram(
+    `@database("postgres")
+     @table("score", id: "text", value: "integer") declare score(Document, int);
+     @table("item", id: "text", value: "text") declare item(Document, string);
+     @table("item_int", id: "text", value: "integer") declare item(Document, int);
+     @table("other", id: "text", value: "text") declare other(Document, string);
+     visible(d: Document) if score(d, n: int) and (${body});`,
+  );
+  const plan = lowerRelational(
+    semantic([...compiled.clauses], p("visible", v("d")), "bindings"),
+    "public-bag",
+  );
+  const sources = createFactSources(compiled, "postgres").filter((s) => s.table !== "item_int");
+  const pruned = pruneEmptyRelations(plan, sources);
+  const renderer = new PostgresRenderer(pruned, sources);
+  const sql = renderer.render(pruned.root);
+  const statement = [...renderer.ctes, sql].join(" ");
+
+  expect(statement.match(/ IN \(/g) ?? []).toHaveLength(sets);
+  expect(statement.match(/ UNION ALL /g) ?? []).toHaveLength(unions);
+  if (body.includes('item(d, "a") or item(d, "a")'))
+    expect(statement.match(/'a'::text/g)).toHaveLength(2);
 });
