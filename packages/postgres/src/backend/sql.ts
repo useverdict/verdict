@@ -50,6 +50,7 @@ type RecursiveRow = {
 export class PostgresRenderer {
   readonly disjunctions: ReturnType<typeof foldedHelpers>;
   readonly ctes: string[] = [];
+  readonly recursiveCtes = new Set<string>();
   readonly proofSourceFilters = new Map<PostgresFactSource, readonly string[]>();
   private readonly definitions: Map<string, RelationalPlan["definitions"][number]>;
   private readonly semantics: Map<string, SemanticPlan["definitions"][number]>;
@@ -174,6 +175,7 @@ export class PostgresRenderer {
     if (result !== null) {
       this.sequence = validation.sequence;
       this.ctes.push(...validation.ctes);
+      for (const name of validation.recursiveCtes) this.recursiveCtes.add(name);
       this.parameters.push(...validation.parameters.slice(this.parameters.length));
       for (const [key, index] of validation.parameterIndexes) this.parameterIndexes.set(key, index);
     }
@@ -970,6 +972,11 @@ export class PostgresRenderer {
         continue;
       }
       const definition = this.definitions.get(member.definition)!;
+      if (this.semantics.get(member.definition)?.typeRestriction?.literals) {
+        // The complete input applies the view's literal restriction to stored and derived rows.
+        for (const input of recursiveArms(definition.input)) addArm(member.definition, input);
+        continue;
+      }
       arms.push({
         member: member.definition,
         step: false,
@@ -991,16 +998,18 @@ export class PostgresRenderer {
         }
         if (!member.stepClauses.includes(clause.id))
           throw new PostgresBackendError("invalid-plan", "Unclassified fixedpoint clause.");
-        for (const arm of recursiveArms(clause.input)) {
-          const count = countReferences(arm, members);
-          if (count > 1)
-            throw new PostgresBackendError(
-              "nonlinear-recursion",
-              "A recursive SELECT requires more than one working relation reference.",
-            );
-          arms.push({ member: member.definition, input: arm, step: count > 0 });
-        }
+        for (const input of recursiveArms(clause.input)) addArm(member.definition, input);
       }
+    }
+
+    function addArm(member: string, input: Operator): void {
+      const count = countReferences(input, members);
+      if (count > 1)
+        throw new PostgresBackendError(
+          "nonlinear-recursion",
+          "A recursive SELECT requires more than one working relation reference.",
+        );
+      arms.push({ member, input, step: count > 0 });
     }
 
     const seedSql = transitivity ? this.render(transitivity.seed) : undefined;
@@ -1040,6 +1049,7 @@ export class PostgresRenderer {
     const step = steps.length
       ? ` UNION SELECT ${nextAlias}.* FROM ${name} AS ${wAlias} CROSS JOIN LATERAL (${steps.map((s) => `(${s})`).join(" UNION ALL ")}) AS ${nextAlias}`
       : "";
+    if (steps.length) this.recursiveCtes.add(name);
     this.ctes.push(`${name} AS ((${seed})${step})`);
     for (const member of region.members) {
       const definition = this.definitions.get(member.definition)!;

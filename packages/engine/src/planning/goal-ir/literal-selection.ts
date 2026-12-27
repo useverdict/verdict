@@ -53,9 +53,7 @@ export function refineTypedSourceLiterals(plan: SemanticPlan): SemanticPlan {
   visit(plan.root);
   for (const definition of selected.definitions)
     for (const clause of definition.clauses) visit(clause.goal);
-  const definitions = new Map(
-    selected.definitions.map((d) => [d.id, new Set(d.clauses.map((c) => c.id))]),
-  );
+  const presentations = new Map(plan.presentation?.definitions.map((d) => [d.definition, d]));
   return {
     ...plan,
     definitions: selected.definitions,
@@ -66,12 +64,14 @@ export function refineTypedSourceLiterals(plan: SemanticPlan): SemanticPlan {
     presentation: plan.presentation && {
       ...plan.presentation,
       nodes: plan.presentation.nodes.filter((n) => retained.has(n.goal)),
-      definitions: plan.presentation.definitions
-        .filter((d) => definitions.has(d.definition))
-        .map((d) => ({
-          ...d,
-          clauses: d.clauses.filter((c) => definitions.get(d.definition)!.has(c.clause)),
-        })),
+      definitions: selected.definitions.map((d) => {
+        const presentation = presentations.get(d.id)!;
+        const retained = new Set(d.clauses.map((c) => c.id));
+        return {
+          ...presentation,
+          clauses: presentation.clauses.filter((c) => retained.has(c.clause)),
+        };
+      }),
       synthesized: plan.presentation.synthesized.filter((s) => retained.has(s.goal)),
     },
   };

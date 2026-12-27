@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   "relation_0" AS (
     SELECT
       "r0"."t1_type_code" AS "t0_typeCode",

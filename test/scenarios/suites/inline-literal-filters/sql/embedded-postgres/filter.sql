@@ -4,7 +4,7 @@ SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY
 SAVEPOINT verdict_filter_chunk
 -- Parameters: []
 
-WITH RECURSIVE
+WITH
   pg_def_5 AS (
     SELECT DISTINCT
       'identity:Document'::text AS t0_tag,

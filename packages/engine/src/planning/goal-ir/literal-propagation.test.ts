@@ -351,11 +351,8 @@ describe("bound literal propagation", () => {
     };
     const source = specializeSource(policy, input);
     if (source.kind !== "ok") throw Error(source.reason);
-    expect(
-      source.plan.definitions
-        .find((d) => d.predicate.name === "permission")!
-        .clauses.map((c) => c.id),
-    ).toEqual(["clause:0", "clause:1"]);
+    expect(source.plan.regions).toEqual([]);
+    expect(ruleIndexes(source.plan)).toEqual([0, 1]);
     expect(verify(source.plan)).toEqual([]);
   });
 
@@ -438,16 +435,18 @@ describe("bound literal propagation", () => {
       expect(selected("unknown-one").specializationKey).not.toBe(
         selected("read").specializationKey,
       );
-      expect(
-        selected("read")
-          .definitions.find((d) => d.predicate.name === "permission")!
-          .clauses.map((c) => c.id),
-      ).toEqual(["clause:2", "clause:3", "clause:5"]);
+      expect(ruleIndexes(selected("read"))).toEqual([0, 1, 2, 3, 5]);
     } finally {
       adapter.close();
     }
   });
 });
+
+function ruleIndexes(plan: SemanticPlan): number[] {
+  return [...new Set(plan.provenance.flatMap((origin) => origin.ruleIndex ?? []))].sort(
+    (a, b) => a - b,
+  );
+}
 
 it("preserves bounded binding bags, deny decisions, and stored alternatives across rebinding", () => {
   const candidate = "__verdict_filter_candidate";

@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   pg_def_24 AS (
     SELECT
       'identity:Organization'::text AS t0_tag,

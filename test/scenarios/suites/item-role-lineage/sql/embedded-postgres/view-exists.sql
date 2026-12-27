@@ -1,5 +1,5 @@
 "i"."id" IN (
-  WITH RECURSIVE
+  WITH
     pg_def_26 AS (
       SELECT
         p27.t0_tag AS t0_tag,

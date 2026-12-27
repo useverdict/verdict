@@ -31,7 +31,7 @@ export interface ProofSqlHelpers {
 export function renderProof(
   trace: SuccessfulTrace,
   helpers: ProofSqlHelpers,
-): { sql: string; ctes: string[]; expressions: Expression[][] } {
+): { sql: string; ctes: string[]; recursiveCte?: string; expressions: Expression[][] } {
   const expressions = trace.batches.map(proofRouteExpressions);
   const tupleNodes = new Set(trace.batches.map((batch) => batch.claims[0]?.node));
   const children = (batch: Batch): SupportReference[] =>
@@ -176,6 +176,7 @@ export function renderProof(
   return {
     sql: `SELECT "steps"::text AS "proof_steps", 0 AS "proof_incomplete" FROM "${resultFrom}" WHERE jsonb_array_length("pending") = 0 LIMIT 1`,
     ctes,
+    ...(recovery.length ? { recursiveCte: resultFrom } : {}),
     expressions,
   };
 }

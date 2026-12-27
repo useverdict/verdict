@@ -1,10 +1,15 @@
 import { PGlite } from "@electric-sql/pglite";
+import type { Query } from "@useverdict/engine";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
 import { createPostgresBackend, createPostgresSqlCompiler } from "@useverdict/postgres";
 import { column, createClient, identity } from "@useverdict/verdict";
 import { expect, test } from "vitest";
+import {
+  evaluateReference,
+  normalizeBindings,
+} from "../test-fixtures/src/compiler/reference-evaluator.js";
 
-import { observingPostgresAdapter } from "./postgres-fixture.js";
+import { observingPostgresAdapter, openPostgresDatabase } from "./postgres-fixture.js";
 import type { Statement } from "./sql-target.js";
 
 type ExplainNode = {
@@ -223,3 +228,64 @@ test("postgres plan uses indexed semi-join membership for sql.isAuthorized", asy
     await db.close();
   }
 }, 30_000);
+
+test.each([false, true])(
+  "postgres evaluates literal delegation with recursive folder inheritance set to %s",
+  async (recursive) => {
+    const policy = parseAndCompileProgram(`
+      @database("postgres")
+      @table("grants", actor: "text", folder: "text")
+      declare folder_grant(User, Folder);
+      @table("parents", child: "text", parent: "text")
+      declare parent(Folder, Folder);
+
+      permission(u: User, "admin", f: Folder) if folder_grant(u, f);
+      permission(u: User, "read", f: Folder) if can_read(u, f);
+      can_read(u: User, f: Folder) if permission(u, "admin", f);
+      ${recursive ? 'permission(u: User, "read", f: Folder) if parent(f, p) and permission(u, "read", p);' : ""}
+    `);
+    const actor = identity("User", "alice");
+    const root = identity("Folder", "root");
+    const child = identity("Folder", "child");
+    const facts = [
+      { name: "folder_grant", terms: [actor, root] },
+      { name: "parent", terms: [child, root] },
+      { name: "parent", terms: [root, child] },
+    ];
+    const query: Query = {
+      name: "permission",
+      terms: [
+        actor,
+        { kind: "variable", name: "action" },
+        { kind: "variable", name: "folder", qualifier: "Folder" },
+      ],
+    };
+    const sources = createFactSources(policy, "postgres");
+    const db = await openPostgresDatabase(sources, facts);
+    try {
+      const statements: Statement[] = [];
+      const backend = createPostgresBackend({
+        sources,
+        adapter: observingPostgresAdapter(db, statements),
+      });
+      const actual = await backend.evaluator.createProgram({ rules: policy.clauses }).query(query);
+      const reference = evaluateReference({
+        rules: policy.clauses,
+        facts,
+        query,
+        result: "bindings",
+        limits: { maxIterations: 100, maxTuples: 5000 },
+      });
+      expect(reference.kind).toBe("success");
+      if (reference.kind !== "success" || reference.answer.kind !== "bindings")
+        throw new Error("Expected reference bindings");
+      expect(normalizeBindings(actual)).toEqual(normalizeBindings(reference.answer.bindings));
+      expect(actual).toHaveLength(reference.answer.bindings.length);
+      expect(statements).toHaveLength(1);
+      expect(/\bWITH RECURSIVE\b/i.test(statements[0].sql)).toBe(recursive);
+    } finally {
+      await db.close();
+    }
+  },
+  30_000,
+);

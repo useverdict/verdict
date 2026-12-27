@@ -116,6 +116,7 @@ export function prepareMappedProofDomain(
   const admitted = '"__verdict_pg_proof_admitted"';
   const parent = column(edges.terms[1].column);
   const child = column(edges.terms[0].column);
+  renderer.recursiveCtes.add(nodes);
   renderer.ctes.push(
     `${nodes}(node) AS (${seed} UNION SELECT ${parent} FROM ${nodes} AS w JOIN ${sourceRelation(edges)} AS s ON ${child} = w.node WHERE ${parent} IS NOT NULL)`,
     `${admitted} AS (SELECT 1 FROM ${nodes} AS w WHERE ${grants

@@ -125,6 +125,7 @@ export function renderPostgresReachability(
     ].join(" AND ")}`;
   });
 
+  if (steps.length) renderer.recursiveCtes.add(walk);
   renderer.ctes.push(
     `${walk} AS ((${seed})${steps.length ? ` UNION SELECT next.* FROM ${walk} AS ${walkAlias} CROSS JOIN LATERAL (${steps.map((step) => `(${step})`).join(" UNION ALL ")}) AS next` : ""})`,
   );

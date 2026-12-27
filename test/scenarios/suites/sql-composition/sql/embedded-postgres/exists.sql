@@ -365,7 +365,7 @@ EXISTS (
         ) AS "verdict_outer_column"
       WHERE
         EXISTS (
-          WITH RECURSIVE
+          WITH
             pg_def_1 AS (
               SELECT
                 p2.t0_tag AS t0_tag,

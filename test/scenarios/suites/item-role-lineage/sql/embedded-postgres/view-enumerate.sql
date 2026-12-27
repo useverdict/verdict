@@ -2,7 +2,7 @@ SELECT DISTINCT
   *
 FROM
   (
-    WITH RECURSIVE
+    WITH
       pg_def_17 AS (
         SELECT
           p18.t0_tag AS t0_tag,

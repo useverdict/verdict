@@ -4,6 +4,7 @@ import { detectSCCs } from "../../evaluation/dependency-graph.js";
 import { definitionPresentation, groundType, relationGoals } from "./compile-program.js";
 import { comparisonMayRejectIdentity } from "./input-validation.js";
 import { refineTypedSourceLiterals } from "./literal-selection.js";
+import { findProgramImplicationRoutes } from "./program-implications.js";
 import type {
   Clause,
   FixedpointRegion,
@@ -29,6 +30,34 @@ type View = {
 
 /** Each invocation selects one complete view, including its original stored-fact alternative. */
 export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
+  const plan = buildArgumentViews(source);
+  if (plan === source || source.result.kind === "bindings") return plan;
+  const recursiveLiteralSources = new Set(
+    plan.definitions.flatMap(({ region, typeRestriction }) =>
+      region !== null && typeRestriction?.literals ? [typeRestriction.sourceDefinition] : [],
+    ),
+  );
+  if (!recursiveLiteralSources.size) return plan;
+
+  // Finite implication lowering reconstructs stored terminals from the coarse source.
+  // Preserve that route for cyclic forwarding components it already handles.
+  const implications = findProgramImplicationRoutes(source);
+  const implicationRegions = new Set(
+    source.regions.flatMap((region) =>
+      region.members.some(({ definition }) => recursiveLiteralSources.has(definition)) &&
+      region.members.every(({ definition }) => implications.has(definition))
+        ? [region.id]
+        : [],
+    ),
+  );
+  return implicationRegions.size ? buildArgumentViews(source, implicationRegions) : plan;
+}
+
+/** Clone the reachable invocation shapes and rebuild their fixedpoint membership. */
+function buildArgumentViews(
+  source: SemanticPlan,
+  implicationRegions?: ReadonlySet<string>,
+): SemanticPlan {
   if (!source.presentation || source.typeSpecialization || source.recursionAnalysis) return source;
   const sourceDefinitions = new Map(source.definitions.map((d) => [d.id, d]));
   const sourceGoals = new Map(source.goals.map((g) => [g.id, g]));
@@ -41,10 +70,31 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
     source.literals.map((literal) => [literalValues.get(literal.id)!, literal.id]),
   );
   // Ordering diagnostics must still observe operands on the unrestricted path.
-  // Recursive definitions keep an unsplit literal demand so SCC structure stays intact.
   const literalViews = !source.goals.some(
     (goal) => goal.kind === "compare" && comparisonMayRejectIdentity(source, goal),
   );
+  // An internal literal call can change the demand around a recursive component.
+  // Variable-only components can share their type views across all literal callers.
+  const literalRegions = new Set<string>();
+  if (literalViews)
+    for (const definition of source.definitions) {
+      if (
+        definition.region === null ||
+        literalRegions.has(definition.region) ||
+        implicationRegions?.has(definition.region)
+      )
+        continue;
+      if (
+        definition.clauses.some((clause) =>
+          relationGoals(sourceGoals, clause.goal).some(
+            (call) =>
+              sourceDefinitions.get(call.reference.definition)?.region === definition.region &&
+              call.arguments.some((term) => term.kind === "policy-literal"),
+          ),
+        )
+      )
+        literalRegions.add(definition.region);
+    }
   const slots = new Map(source.parameters.map((s) => [s.id, s.type]));
   const provenance = new Map(source.provenance.map((p) => [p.node, p]));
   const presentations = new Map(source.presentation.definitions.map((d) => [d.definition, d]));
@@ -79,15 +129,20 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
   const view = (
     definition: string,
     arguments_: readonly TermType[],
-    demand: readonly (string | null)[],
+    literals: readonly (string | null)[],
   ): View | undefined => {
     const original = sourceDefinitions.get(definition);
     if (!original) {
       exhausted = true;
       return undefined;
     }
-    const effectiveDemand = original.region !== null ? demand.map(() => null) : demand;
-    const key = stringifyValues([definition, arguments_, effectiveDemand]);
+    const demand =
+      original.region !== null && !literalRegions.has(original.region)
+        ? literals.map(() => null)
+        : literals;
+    // Cache the complete invocation before cloning its calls. Recursive callers with
+    // the same types and literals share a view. Unknown positions stay unrestricted.
+    const key = stringifyValues([definition, arguments_, demand]);
     const old = views.get(key);
     if (old) return old;
     if (views.size >= MAX_VIEWS) {
@@ -102,7 +157,7 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
     const result: View = {
       source: original,
       arguments: arguments_,
-      literals: effectiveDemand,
+      literals: demand,
       definition: {
         ...original,
         id,
@@ -113,9 +168,7 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
         typeRestriction: {
           sourceDefinition: definition,
           arguments: arguments_,
-          ...(effectiveDemand.some((literal) => literal !== null)
-            ? { literals: effectiveDemand }
-            : {}),
+          ...(demand.some((literal) => literal !== null) ? { literals: demand } : {}),
         },
       },
     };
@@ -366,6 +419,8 @@ export function specializeArgumentTypes(source: SemanticPlan): SemanticPlan {
     recipe: "relation-call-v1",
   });
   const definitions = queue.map((v) => v.definition);
+  // Fixedpoint membership follows the specialized calls, including literal slices
+  // that still form a cycle after incompatible clauses have been removed.
   const regions = assignRegions(definitions, goals, source.specializationKey);
   return refineTypedSourceLiterals({
     ...source,
@@ -397,7 +452,7 @@ function assignRegions(
       return [
         { definition: goal.reference.definition, polarity: negative ? "negative" : "positive" },
       ];
-    if (goal.kind === "not") return signedCalls(goal.goal, !negative);
+    if (goal.kind === "not") return signedCalls(goal.goal, true);
     if (goal.kind === "and") return goal.goals.flatMap((child) => signedCalls(child, negative));
     if (goal.kind === "or")
       return goal.branches.flatMap((branch) => signedCalls(branch.goal, negative));

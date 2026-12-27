@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   pg_def_7 AS (
     SELECT DISTINCT
       'identity:Document'::text AS t0_tag,

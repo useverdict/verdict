@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   pg_def_5 AS (
     SELECT
       fused_6.t0_tag AS t0_tag,

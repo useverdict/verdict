@@ -1,0 +1,13 @@
+household_member(Household:home, User:alice);
+household_member(Household:home, User:bob);
+household_member(Household:other, User:carol);
+meeting(Meeting:planning, Household:home);
+meeting(Meeting:retro, Household:home);
+meeting(Meeting:standup, Household:other);
+task(Task:agenda, Meeting:planning);
+task(Task:minutes, Meeting:retro);
+task(Task:checklist, Meeting:standup);
+folder_admin(User:alice, Folder:team);
+folder_grant(User:bob, Folder:root);
+parent(Folder:child, Folder:root);
+parent(Folder:grandchild, Folder:child);

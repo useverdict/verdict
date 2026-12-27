@@ -57,7 +57,7 @@ const ownedPolicies = new WeakSet<ProgramPlan>();
  * Finalized plans are shared by caches and must not be mutated; transformations
  * construct replacements while preserving the input plan.
  */
-export const SEMANTIC_PRODUCER_VERSION = "semantic-ir-v25-branch-scope-guards";
+export const SEMANTIC_PRODUCER_VERSION = "semantic-ir-v26-recursive-literal-views";
 
 export const compileProgram: CompileProgram = (input) =>
   compilerStage("policy.capture", () => captureProgram(input));

@@ -1,5 +1,5 @@
 "i"."id" IN (
-  WITH RECURSIVE
+  WITH
     pg_def_23 AS (
       SELECT
         'identity:Organization'::text AS t0_tag,

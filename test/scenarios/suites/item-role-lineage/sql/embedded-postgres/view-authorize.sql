@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   pg_def_30 AS (
     SELECT
       p31.t0_tag AS t0_tag,

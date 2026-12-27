@@ -79,7 +79,7 @@ const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v20-correlated-columns",
+  renderer: "postgres-native-columns-v21-recursive-cte-prefix",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
@@ -206,10 +206,12 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         staticPolicyLiterals: capabilities.staticPolicyLiterals,
       },
     );
+    const ctePrefix = () =>
+      renderer.ctes.length
+        ? `WITH${renderer.recursiveCtes.size ? " RECURSIVE" : ""} ${renderer.ctes.join(", ")} `
+        : "";
     if (composition) {
       const output = { result: semantic.result, bindings: [] };
-      const ctePrefix = () =>
-        renderer.ctes.length ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ` : "";
       let sql: string;
       let parameters = renderer.parameters as readonly (typeof renderer.parameters)[number][];
       if (composition.kind === "exists" && composition.strategy !== "semi-join") {
@@ -244,6 +246,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
           ({ sql, parameters } = finalizeExists(
             statement,
             renderer.ctes,
+            renderer.recursiveCtes,
             renderer.parameters,
             isStatic,
           ));
@@ -503,6 +506,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         stored: (definition, terms, available) => renderer.stored(definition, terms, available),
       });
       renderer.ctes.push(...rendered.ctes);
+      if (rendered.recursiveCte) renderer.recursiveCtes.add(rendered.recursiveCte);
       // Membership is authoritative even if route transport cannot be decoded.
       sql = `SELECT proof.proof_steps FROM (SELECT 1 WHERE EXISTS (${root})) AS matched LEFT JOIN LATERAL (${rendered.sql}) AS proof ON TRUE`;
       decode = createProofEvidenceDecode<PostgresBackendTypes>(trace, decodeTerm);
@@ -540,10 +544,8 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       }
       const staticSql =
         capabilities.staticCheckExpression && renderer.ctes.length
-          ? `EXISTS (WITH RECURSIVE ${renderer.ctes.join(", ")} SELECT 1 WHERE ${sql})`
-          : renderer.ctes.length
-            ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ${sql}`
-            : sql;
+          ? `EXISTS (${ctePrefix()}SELECT 1 WHERE ${sql})`
+          : ctePrefix() + sql;
       return {
         kind: "ok",
         executable: {
@@ -558,7 +560,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         },
       };
     }
-    const rawSql = renderer.ctes.length ? `WITH RECURSIVE ${renderer.ctes.join(", ")} ${sql}` : sql;
+    const rawSql = ctePrefix() + sql;
     const rawParams = direct?.parameters ?? path?.parameters ?? renderer.parameters;
     const compacted = compactUnusedParameters(rawSql, rawParams);
     const finalized = bindUuidParameters(compacted.sql, compacted.parameters);

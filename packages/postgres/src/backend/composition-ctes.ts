@@ -7,6 +7,7 @@ import type { ParameterReference } from "@useverdict/engine/internal";
 export function finalizeExists(
   root: string,
   ctes: readonly string[],
+  recursiveCtes: ReadonlySet<string>,
   parameters: readonly ParameterReference<"text" | "uuid">[],
   preserveParameters = false,
 ): { sql: string; parameters: readonly ParameterReference<"text" | "uuid">[] } {
@@ -25,14 +26,15 @@ export function finalizeExists(
       const token = match[0];
       if (!preserveParameters && token.startsWith("$")) binds.add(Number(token.slice(1)));
       const definition = definitions.get(token);
-      if (definition && !used.has(definition)) {
-        used.add(definition);
+      if (definition && !used.has(token)) {
+        used.add(token);
         pending.push(definition);
       }
     }
   }
-  const live = ctes.filter((cte) => used.has(cte));
-  const prefix = live.length ? "WITH RECURSIVE " + live.join(", ") + " " : "";
+  const live = [...definitions].flatMap(([name, cte]) => (used.has(name) ? [cte] : []));
+  const recursive = [...used].some((name) => recursiveCtes.has(name));
+  const prefix = live.length ? `WITH${recursive ? " RECURSIVE" : ""} ${live.join(", ")} ` : "";
   if (preserveParameters) {
     return {
       sql: "EXISTS (" + prefix + root + ")",

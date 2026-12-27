@@ -2,7 +2,7 @@ SELECT DISTINCT
   *
 FROM
   (
-    WITH RECURSIVE
+    WITH
       pg_def_16 AS (
         SELECT DISTINCT
           'identity:Organization'::text AS t0_tag,

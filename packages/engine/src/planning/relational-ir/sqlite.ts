@@ -1949,7 +1949,12 @@ export function renderSqlitePhysical(
     renderedNodes = cteNodes.filter((node) => used.has(node.name));
     renderedEdges = cteEdges.filter((edge) => used.has(edge.from) && used.has(edge.to));
   }
-  let raw = `${renderedCtes.length ? `WITH RECURSIVE ${renderedCtes.join(",\n")}\n` : ""}${result}`;
+  const withKeyword = renderedNodes.some(
+    (node) => node.owner.kind === "fixedpoint" || node.owner.kind === "reachability",
+  )
+    ? "WITH RECURSIVE"
+    : "WITH";
+  let raw = `${renderedCtes.length ? `${withKeyword} ${renderedCtes.join(",\n")}\n` : ""}${result}`;
   if (composition?.kind === "enumerate") {
     const cast = composition.physicalType === "text" ? "TEXT" : "INTEGER";
     raw =
@@ -1971,7 +1976,7 @@ export function renderSqlitePhysical(
     raw =
       renderedRoot.kind === "empty"
         ? "FALSE"
-        : `EXISTS (WITH RECURSIVE ${ctes.join(", ")} SELECT 1 WHERE typeof(${column}) = '${storageType}'${actorCheck} AND EXISTS (${result}))`;
+        : `EXISTS (${withKeyword} ${ctes.join(", ")} SELECT 1 WHERE typeof(${column}) = '${storageType}'${actorCheck} AND EXISTS (${result}))`;
   }
   const parameters: ParameterReference[] = [];
   const parameterIndexes = new Map<string, number>();

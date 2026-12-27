@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { constant } from "../../types.js";
 import type { BoundQuery, Condition, Fact, Query, Rule, Variable } from "../../types.js";
 import { compileProgram, deriveSemanticCacheIdentity, specialize, verify } from "./index.js";
@@ -204,7 +204,93 @@ const chainFacts = [
 ];
 const limits = { maxIterations: 100, maxTuples: 5000 };
 
+const userVar = v("user", "User"),
+  folderVar = v("folder", "Folder"),
+  parentVar = v("parent", "Folder"),
+  actionVar = v("action");
+const read = constant("read"),
+  admin = constant("admin"),
+  audit = constant("audit");
+const rootFolder = identity("Folder", "root");
+const adminGrant: Rule = {
+  head: { name: "permission", terms: [userVar, admin, folderVar] },
+  body: atom("folder_grant", userVar, folderVar),
+};
+const readDelegation: Rule = {
+  head: { name: "permission", terms: [userVar, read, folderVar] },
+  body: atom("permission", userVar, admin, folderVar),
+};
+
 it.each([
+  {
+    name: "direct same-entity action delegation",
+    rules: [adminGrant, readDelegation],
+    facts: [fact("folder_grant", actor, folder), fact("permission", actor, read, folder)],
+    query: permissionQuery("Folder"),
+    fixedpointCount: 0,
+  },
+  {
+    name: "same-entity action delegation through a helper",
+    rules: [
+      adminGrant,
+      { ...readDelegation, body: atom("can_read", userVar, folderVar) },
+      {
+        head: { name: "can_read", terms: [userVar, folderVar] },
+        body: readDelegation.body,
+      },
+    ],
+    facts: [fact("permission", actor, admin, folder)],
+    query: permissionQuery("Folder"),
+    fixedpointCount: 0,
+  },
+  {
+    name: "cyclic read inheritance with acyclic admin delegation and stratified negation",
+    rules: [
+      adminGrant,
+      readDelegation,
+      {
+        ...readDelegation,
+        body: and(
+          atom("parent", folderVar, parentVar),
+          { kind: "not" as const, condition: atom("blocked", folderVar) },
+          atom("permission", userVar, read, parentVar),
+        ),
+      },
+    ],
+    facts: [
+      fact("parent", folder, rootFolder),
+      fact("parent", rootFolder, folder),
+      fact("parent", identity("Folder", "blocked"), rootFolder),
+      fact("blocked", identity("Folder", "blocked")),
+      fact("folder_grant", actor, rootFolder),
+    ],
+    query: { name: "permission", terms: [actor, v("action"), v("folder", "Folder")] },
+    fixedpointCount: 1,
+    recursiveAction: "read",
+    proof: false,
+  },
+  {
+    name: "variable recursion through a stored action absent from the policy",
+    rules: [
+      adminGrant,
+      readDelegation,
+      {
+        ...readDelegation,
+        body: and(
+          atom("inherit", folderVar, actionVar, parentVar),
+          atom("permission", userVar, actionVar, parentVar),
+        ),
+      },
+    ],
+    facts: [
+      fact("inherit", folder, read, rootFolder),
+      fact("inherit", rootFolder, read, folder),
+      fact("inherit", rootFolder, audit, identity("Folder", "stored")),
+      fact("permission", actor, audit, identity("Folder", "stored")),
+    ],
+    query: permissionQuery("Folder"),
+    fixedpointCount: 1,
+  },
   {
     name: "typed inheritance with both action bindings",
     rules: chainRules,
@@ -295,7 +381,7 @@ it.each([
   },
 ])(
   "matches original-rule answers and successful evidence for $name",
-  ({ rules, facts, query, proof: checkProof = true }) => {
+  ({ rules, facts, query, proof: checkProof = true, fixedpointCount, recursiveAction }) => {
     const adapter = new NodeSqliteAdapter();
     try {
       const store = new SqliteFactStore(adapter);
@@ -310,6 +396,20 @@ it.each([
         adapter,
       });
       const policy = compileProgram({ rules, programId: "typed-runtime" });
+      const querySql = vi.spyOn(adapter, "query");
+      if (fixedpointCount !== undefined) {
+        const plan = source(rules, query);
+        expect(plan.regions).toHaveLength(fixedpointCount);
+        if (recursiveAction) {
+          const members = plan.regions.flatMap((region) => region.members);
+          expect(members).toHaveLength(1);
+          const definition = plan.definitions.find(({ id }) => id === members[0].definition);
+          const action = definition?.typeRestriction?.literals?.[1];
+          expect(plan.literals.find((literal) => literal.id === action)?.value).toEqual(
+            constant(recursiveAction),
+          );
+        }
+      }
       const reference = evaluateReference({ rules, facts, query, result: "bindings", limits });
       expect(reference.kind).toBe("success");
       if (reference.kind !== "success" || reference.answer.kind !== "bindings")
@@ -321,6 +421,14 @@ it.each([
       expect(normalizeBindings(actual.answer.bindings)).toEqual(
         normalizeBindings(reference.answer.bindings),
       );
+      if (fixedpointCount !== undefined) {
+        expect(actual.answer.bindings).toHaveLength(reference.answer.bindings.length);
+        const executedSql = querySql.mock.calls.map(([sql]) => sql);
+        expect(executedSql.length).toBeGreaterThan(0);
+        expect(executedSql.some((sql) => /\bWITH RECURSIVE\b/i.test(sql))).toBe(
+          fixedpointCount > 0,
+        );
+      }
       if (!checkProof) return;
       expect(actual.answer.bindings.length).toBeGreaterThan(0);
       for (const bindings of actual.answer.bindings) {
@@ -406,18 +514,38 @@ it("separates cached invocation types, rebinds identities and observes changed p
   }
 });
 
-it("falls back to complete coarse source when invocation shape growth exceeds its budget", () => {
-  const rules = Array.from({ length: 257 }, (_, i) => inheritance(`Type${i}`, `Type${i + 1}`));
-  const plan = source(rules, permissionQuery("Type0"));
-  expect(plan.typeSpecialization).toBeUndefined();
-  expect(plan.regions).toHaveLength(1);
-  expect(
-    plan.definitions.find((definition) => definition.predicate.name === "permission")?.clauses,
-  ).toHaveLength(rules.length);
-  expect(
-    new Set(plan.provenance.map((origin) => origin.ruleIndex).filter((index) => index !== null)),
-  ).toEqual(new Set(rules.map((_, index) => index)));
-}, 60_000);
+it.each([
+  {
+    name: "argument types",
+    rules: Array.from({ length: 257 }, (_, i) => inheritance(`Type${i}`, `Type${i + 1}`)),
+    query: permissionQuery("Type0"),
+  },
+  {
+    name: "literal actions",
+    rules: Array.from(
+      { length: 257 },
+      (_, i): Rule => ({
+        head: { name: "permission", terms: [userVar, constant(`action${i}`), folderVar] },
+        body: atom("permission", userVar, constant(`action${i + 1}`), folderVar),
+      }),
+    ),
+    query: permissionQuery("Folder"),
+  },
+])(
+  "falls back to complete coarse source when $name exceed the view budget",
+  ({ rules, query }) => {
+    const plan = source(rules, query);
+    expect(plan.typeSpecialization).toBeUndefined();
+    expect(plan.regions).toHaveLength(1);
+    expect(
+      plan.definitions.find((definition) => definition.predicate.name === "permission")?.clauses,
+    ).toHaveLength(rules.length);
+    expect(
+      new Set(plan.provenance.map((origin) => origin.ruleIndex).filter((index) => index !== null)),
+    ).toEqual(new Set(rules.map((_, index) => index)));
+  },
+  60_000,
+);
 
 it("preserves public binding alternatives and source evidence through captured proof and request fact changes", () => {
   const adapter = new NodeSqliteAdapter();

@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   "relation_2" AS MATERIALIZED (
     SELECT
       "r2"."t0_typeCode" AS "t0_typeCode",

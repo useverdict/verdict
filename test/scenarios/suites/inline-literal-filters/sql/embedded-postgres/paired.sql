@@ -1,4 +1,4 @@
-WITH RECURSIVE
+WITH
   pg_def_5 AS (
     SELECT DISTINCT
       'identity:Project'::text AS t0_tag,
