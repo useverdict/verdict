@@ -483,3 +483,53 @@ it("respects defensiveCollation in mapped-forwarding and mapped-joins and avoids
   ).statements;
   expect(eitherStmt.sql).not.toContain("pg_def_0 AS");
 });
+
+it("retains referenced commented CTEs and prunes unused ones in correlated exists", async () => {
+  const { finalizeExists } = await import("./composition-ctes.js");
+  const result = finalizeExists(
+    "SELECT 1 FROM live WHERE live.id = outer_row.id",
+    [
+      "-- Shared predicate: document/1\nlive AS (SELECT 1 AS id)",
+      "-- Shared predicate: unused/1\ndead AS (SELECT 2 AS id)",
+    ],
+    [],
+  );
+  expect(result.sql).toContain("live AS");
+  expect(result.sql).not.toContain("dead AS");
+  const rows = await db.query(`SELECT ${result.sql} AS allowed FROM (SELECT 1 AS id) outer_row`);
+  expect(rows.rows).toEqual([{ allowed: true }]);
+});
+
+it("attributes hoisted recursive predicates only when SQL comments are enabled", async () => {
+  await db.exec(
+    `CREATE TABLE comment_grants (actor text, node text); CREATE TABLE comment_edges (child text, parent text); INSERT INTO comment_grants VALUES ('alice', 'root'); INSERT INTO comment_edges VALUES ('child', 'root');`,
+  );
+  const program = parseAndCompileProgram(`
+    @database("postgres")
+    @table("comment_grants", actor: "text", node: "text") declare grant(User, Document);
+    @table("comment_edges", child: "text", parent: "text") declare edge(Document, Document);
+    reachable(a, n) if grant(a, n);
+    reachable(a, n) if edge(n, parent) and reachable(a, parent);
+    allow(a, n) if reachable(a, n);
+  `);
+  const sources = createFactSources(program, "postgres");
+  const query = {
+    name: "allow",
+    terms: [
+      { kind: "identity" as const, type: "User", id: "alice" },
+      { kind: "variable" as const, qualifier: "Document", name: "value" },
+    ],
+  };
+  for (const sqlComments of [false, true]) {
+    const statement = createPostgresCompiler(
+      { rules: program.clauses },
+      { sources, sqlComments },
+    ).compile(query, { result: "bindings" }).statements[0];
+    if (sqlComments) {
+      expect(statement.sql).toContain("-- Recursive predicate: reachable/2");
+      expect(statement.sql).toContain("-- Shared predicate:");
+    } else expect(statement.sql).not.toMatch(/-- (Shared|Recursive) predicate:/);
+    const result = await db.query(statement.sql, statement.parameters);
+    expect(result.rows.length).toBeGreaterThan(0);
+  }
+});

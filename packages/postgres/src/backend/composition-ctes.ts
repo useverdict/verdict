@@ -14,7 +14,7 @@ export function finalizeExists(
     /'(?:''|[^'])*'|"(?:""|[^"])*"|--[^\n]*|\/\*[\s\S]*?\*\/|\$\d+|[a-z_][a-z_0-9$]*/gi;
   const definitions = new Map<string, string>();
   for (const cte of ctes) {
-    const name = /^([a-z_]\w*|"verdict_outer_column") AS \(/.exec(cte)?.[1];
+    const name = /^(?:\s*--[^\n]*\n)*\s*([a-z_]\w*|"verdict_outer_column") AS \(/.exec(cte)?.[1];
     if (name) definitions.set(name, cte);
   }
   const used = new Set<string>();

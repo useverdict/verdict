@@ -15,6 +15,7 @@ import type {
 import { isRuntimePredicate, RUNTIME_PREDICATE_PREFIX } from "@useverdict/engine/internal";
 import type { ContextDeclaration, GroundTerm } from "@useverdict/engine";
 import type { ParameterReference } from "@useverdict/engine/internal";
+import { annotateSql } from "./provenance.js";
 import { renderPostgresReachability } from "./reachability.js";
 import { normalizeInteger, parseInt64 } from "@useverdict/values";
 import { sourceRelation, identifier, literal, PostgresBackendError, typeTag } from "./config.js";
@@ -64,6 +65,7 @@ export class PostgresRenderer {
   private readonly parameterIndexes = new Map<string, number>();
   private sequence = 0;
   private readonly inlineMembership: boolean;
+  private readonly sqlComments: boolean;
   readonly defensiveCollation: boolean;
   readonly contextUuidTags: ReadonlySet<string>;
   private readonly outerQualifiers: ReadonlySet<string>;
@@ -86,6 +88,7 @@ export class PostgresRenderer {
     readonly composition?: SqlCompositionShape,
     readonly contextDeclarations: readonly ContextDeclaration[] = [],
     options?: {
+      readonly sqlComments?: boolean;
       readonly defensiveCollation?: boolean;
       readonly contextUuidTags?: readonly string[];
       readonly staticInputs?: Readonly<
@@ -102,6 +105,7 @@ export class PostgresRenderer {
     },
   ) {
     this.disjunctions = foldedHelpers(plan);
+    this.sqlComments = Boolean(options?.sqlComments);
     this.defensiveCollation = Boolean(options?.defensiveCollation);
     this.contextUuidTags = new Set(options?.contextUuidTags ?? []);
     this.staticInputs = options?.staticInputs;
@@ -161,6 +165,7 @@ export class PostgresRenderer {
       this.composition,
       this.contextDeclarations,
       {
+        sqlComments: this.sqlComments,
         defensiveCollation: this.defensiveCollation,
         contextUuidTags: [...this.contextUuidTags],
         staticInputs: this.staticInputs,
@@ -942,7 +947,13 @@ export class PostgresRenderer {
     const name = `pg_def_${this.sequence++}`;
     const sql = this.render(definition.input, new Map(), undefined, membership);
     this.definitionLayouts.set(id, this.layout(definition.input));
-    this.ctes.push(`${name} AS (${sql})`);
+    const predicate = this.semantics.get(id)?.predicate;
+    const cte = `${name} AS (${sql})`;
+    this.ctes.push(
+      this.sqlComments && predicate
+        ? `\n${annotateSql(cte, `Shared predicate: ${predicate.name}/${predicate.arity}`)}`
+        : cte,
+    );
     names.set(id, name);
     this.building.delete(id);
     return name;
@@ -1040,7 +1051,12 @@ export class PostgresRenderer {
     const step = steps.length
       ? ` UNION SELECT ${nextAlias}.* FROM ${name} AS ${wAlias} CROSS JOIN LATERAL (${steps.map((s) => `(${s})`).join(" UNION ALL ")}) AS ${nextAlias}`
       : "";
-    this.ctes.push(`${name} AS ((${seed})${step})`);
+    const fixpoint = `${name} AS ((${seed})${step})`;
+    const notes = region.members.map((member) => {
+      const predicate = this.semantics.get(member.definition)?.predicate;
+      return predicate && `Recursive predicate: ${predicate.name}/${predicate.arity}`;
+    });
+    this.ctes.push(this.sqlComments ? `\n${annotateSql(fixpoint, ...notes)}` : fixpoint);
     for (const member of region.members) {
       const definition = this.definitions.get(member.definition)!;
       const layout = working.layout.slice(0, definition.columns.length);

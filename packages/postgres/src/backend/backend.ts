@@ -200,6 +200,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
       composition,
       capabilities.contextDeclarations,
       {
+        sqlComments: capabilities.sqlComments,
         defensiveCollation: capabilities.defensiveCollation,
         contextUuidTags: capabilities.contextUuidTags,
         staticInputs: capabilities.staticInputs,
