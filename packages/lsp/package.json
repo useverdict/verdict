@@ -58,7 +58,7 @@
     "test": "vitest run --maxWorkers=2",
     "test:watch": "vitest",
     "check:package": "node ../../scripts/check-package.mjs",
-    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module esnext --moduleResolution bundler --esModuleInterop src/server.ts"
+    "typecheck": "tsc --noEmit --strict --skipLibCheck --lib esnext,dom --target es2022 --module esnext --moduleResolution bundler --esModuleInterop --resolveJsonModule src/server.ts"
   },
   "dependencies": {
     "@useverdict/language": "workspace:*",
