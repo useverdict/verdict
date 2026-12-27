@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 const require = createRequire(new URL("../packages/lsp/package.json", import.meta.url));
 const {
   createMessageConnection,
+  MessageType,
   StreamMessageReader,
   StreamMessageWriter,
 } = require("vscode-languageserver/node.js");
@@ -48,14 +49,25 @@ async function checkLsp() {
   const diagnostics = new Promise((resolve) => {
     connection.onNotification("textDocument/publishDiagnostics", resolve);
   });
+  const startupLog = new Promise((resolve) => {
+    connection.onNotification("window/logMessage", resolve);
+  });
   let shutdownComplete = false;
   const exchange = async () => {
-    await connection.sendRequest("initialize", {
+    const initResult = await connection.sendRequest("initialize", {
       processId: null,
       rootUri: null,
       capabilities: {},
     });
+    assert.equal(initResult.serverInfo?.name, "verdict-lsp");
+    assert.ok(
+      typeof initResult.serverInfo?.version === "string" &&
+        initResult.serverInfo.version.length > 0,
+    );
     await connection.sendNotification("initialized", {});
+    const log = await startupLog;
+    assert.equal(log.type, MessageType.Info);
+    assert.ok(log.message.includes("verdict-lsp"));
     await connection.sendNotification("textDocument/didOpen", {
       textDocument: { uri, languageId: "verdict", version: 1, text: unformatted },
     });

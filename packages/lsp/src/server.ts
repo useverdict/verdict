@@ -6,6 +6,7 @@
  * can spawn this process directly.
  */
 
+import { version } from "../package.json";
 import {
   createConnection,
   ProposedFeatures,
@@ -20,6 +21,11 @@ export { resolveDefaultParserPaths, type ParserPaths };
 import { DocumentState } from "./document-state.js";
 import { formatDocument } from "./formatting.js";
 
+/** Name reported to language clients. */
+export const LSP_SERVER_NAME = "verdict-lsp";
+/** Package version reported to language clients. */
+export const LSP_SERVER_VERSION: string = version;
+
 /**
  * Options for starting the LSP server.
  */
@@ -28,6 +34,14 @@ export interface ServerOptions {
   parserPaths: ParserPaths;
   /** Use standard input/output instead of selecting transport from process arguments. */
   stdio?: boolean;
+  /** Input stream, used with output when both are provided. */
+  input?: NodeJS.ReadableStream;
+  /** Output stream, used with input when both are provided. */
+  output?: NodeJS.WritableStream;
+  /** Startup origin; defaults to VERDICT_LSP_ORIGIN or direct. */
+  origin?: string;
+  /** Entry path; defaults to the process argument or executable path. */
+  entryPath?: string;
 }
 
 /**
@@ -40,9 +54,12 @@ export interface ServerOptions {
  * @param options - Configuration including WASM file paths for the parser.
  */
 export function startServer(options: ServerOptions): void {
-  const connection = options.stdio
-    ? createConnection(ProposedFeatures.all, process.stdin, process.stdout)
-    : createConnection(ProposedFeatures.all);
+  const connection =
+    options.input && options.output
+      ? createConnection(ProposedFeatures.all, options.input, options.output)
+      : options.stdio
+        ? createConnection(ProposedFeatures.all, process.stdin, process.stdout)
+        : createConnection(ProposedFeatures.all);
   const documents = new TextDocuments(TextDocument);
 
   /** Per-document parse trees, keyed by document URI. */
@@ -53,11 +70,23 @@ export function startServer(options: ServerOptions): void {
 
   connection.onInitialize((): InitializeResult => {
     return {
+      serverInfo: { name: LSP_SERVER_NAME, version: LSP_SERVER_VERSION },
       capabilities: {
         textDocumentSync: TextDocumentSyncKind.Incremental,
         documentFormattingProvider: true,
       },
     };
+  });
+
+  connection.onInitialized(() => {
+    const origin = options.origin ?? (process.env.VERDICT_LSP_ORIGIN?.trim() || "direct");
+    const entryPath = options.entryPath ?? process.argv[1] ?? process.execPath;
+    const runtime = process.versions.bun
+      ? `bun ${process.versions.bun}`
+      : `node ${process.version}`;
+    connection.console.info(
+      `${LSP_SERVER_NAME} ${LSP_SERVER_VERSION} (origin=${origin}, bin=${entryPath}, runtime=${runtime})`,
+    );
   });
 
   /**
