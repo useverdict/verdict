@@ -23,15 +23,17 @@ it("isolates SQL cache identities for independently selected budget rewrites", (
       capabilities,
     );
     if (specialized.kind !== "ok") throw Error(specialized.reason);
-    const identities = [true, false].flatMap((policyLiteralParameterReuse) =>
-      [true, false].map((unaryFusion) => {
-        const lowering = createRelationalLowering("B0", {
-          sqlite: { policyLiteralParameterReuse, unaryFusion },
-        });
-        return JSON.stringify(lowering.deriveSqlCacheIdentity(specialized.plan, capabilities));
-      }),
+    const identities = [true, false].flatMap((inlinePolicyLiterals) =>
+      [true, false].flatMap((policyLiteralParameterReuse) =>
+        [true, false].map((unaryFusion) => {
+          const lowering = createRelationalLowering("B0", {
+            sqlite: { inlinePolicyLiterals, policyLiteralParameterReuse, unaryFusion },
+          });
+          return JSON.stringify(lowering.deriveSqlCacheIdentity(specialized.plan, capabilities));
+        }),
+      ),
     );
-    expect(new Set(identities).size).toBe(4);
+    expect(new Set(identities).size).toBe(8);
   } finally {
     adapter.close();
   }

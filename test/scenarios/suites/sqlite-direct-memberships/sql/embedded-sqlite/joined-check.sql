@@ -91,10 +91,10 @@ WHERE
           "r10"."t0_typeCode" IS 17
           AND "r10"."t0_val" IS ?5
           AND "r12"."t1_typeCode" IS 1
-          AND "r12"."t1_val" IS ?6
+          AND "r12"."t1_val" IS 'read'
           AND "r10"."t1_typeCode" IS "r12"."t0_typeCode"
           AND "r10"."t1_val" IS "r12"."t0_val"
       ) AS "r9"
   )
--- Parameters: [16,"ops",1,"read","alice","read"]
--- Parameter origins: [{"kind":"context-term","factIndex":0,"argumentPosition":0,"encodedComponent":"typeCode"},{"kind":"context-term","factIndex":0,"argumentPosition":0,"encodedComponent":"val"},{"kind":"context-term","factIndex":0,"argumentPosition":1,"encodedComponent":"typeCode"},{"kind":"context-term","factIndex":0,"argumentPosition":1,"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:0","value":{"kind":"constant","value":"read"}},"encodedComponent":"val"}]
+-- Parameters: [16,"ops",1,"read","alice"]
+-- Parameter origins: [{"kind":"context-term","factIndex":0,"argumentPosition":0,"encodedComponent":"typeCode"},{"kind":"context-term","factIndex":0,"argumentPosition":0,"encodedComponent":"val"},{"kind":"context-term","factIndex":0,"argumentPosition":1,"encodedComponent":"typeCode"},{"kind":"context-term","factIndex":0,"argumentPosition":1,"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

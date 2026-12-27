@@ -7,7 +7,7 @@ import { SqliteFactStore } from "../../store/sqlite.js";
 import { SqliteSplitFactStore } from "../../store/sqlite-split.js";
 import { NodeSqliteAdapter } from "../../store/node-adapter.js";
 import { compileProgram, specialize, deriveSemanticCacheIdentity } from "../goal-ir/index.js";
-import { lower, deriveSqlCacheIdentity } from "../relational-lowering.js";
+import { lower, deriveSqlCacheIdentity, createRelationalLowering } from "../relational-lowering.js";
 import * as execution from "./execute.js";
 import type { Fact, Rule } from "../../types.js";
 
@@ -134,7 +134,8 @@ it("adapter restrictions reject an oversized executable before query execution",
   expect(capabilities.limits.maxParameters).toBe(1);
   expect(capabilities.limits.maxSqlBytes).toBe(100_000);
   const query = vi.spyOn(adapter, "query");
-  const runtime = execution.createSqlRuntime({ ...dependencies, adapter });
+  const parameterized = createRelationalLowering("B0", { sqlite: { inlinePolicyLiterals: false } });
+  const runtime = execution.createSqlRuntime({ ...dependencies, ...parameterized, adapter });
   expect(runtime.evaluate({ ...input(constant("a")), capabilities })).toMatchObject({
     kind: "unsupported",
     code: "parameter-limit",

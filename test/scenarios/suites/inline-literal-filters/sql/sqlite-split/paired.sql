@@ -19,8 +19,8 @@ FROM
         FROM
           (
             VALUES
-              (1, ?1, 1, ?2),
-              (1, ?3, 1, ?4)
+              (1, 'admin', 1, 'active'),
+              (1, 'editor', 1, 'pending')
           ) AS "r6"
       ) AS "r5",
       "fact_assignment_3" AS "r7"
@@ -31,5 +31,4 @@ FROM
       AND "r5"."t1_val" IS "r7"."t3_val"
       AND 1
   ) AS "r4"
--- Parameters: ["admin","active","editor","pending"]
--- Parameter origins: [{"kind":"policy-literal","policyLiteral":{"id":"literal:5","value":{"kind":"constant","value":"admin"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:6","value":{"kind":"constant","value":"active"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:7","value":{"kind":"constant","value":"editor"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:8","value":{"kind":"constant","value":"pending"}},"encodedComponent":"val"}]
+-- Parameters: []

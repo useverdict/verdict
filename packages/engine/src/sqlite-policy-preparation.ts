@@ -21,6 +21,7 @@ export function createSqlitePolicyPreparation(
     {
       deriveSemanticCacheIdentity,
       ...createRelationalLowering("B0", {
+        sqlite: { inlinePolicyLiterals: options?.inlinePolicyLiterals },
         enumeration: "public-bag",
         authorizationReachability: "resource-first-v1",
         ...(options?.maintainedClosure ? { maintainedClosure: options.maintainedClosure } : {}),

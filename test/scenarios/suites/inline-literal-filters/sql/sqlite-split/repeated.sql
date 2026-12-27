@@ -27,15 +27,15 @@ FROM
             FROM
               (
                 VALUES
-                  (1, ?1),
-                  (1, ?1),
-                  (1, ?2)
+                  (1, 'admin'),
+                  (1, 'admin'),
+                  (1, 'editor')
               ) AS "r16"
           ) AS "r15",
           "fact_role_3" AS "r17"
         WHERE
           "r17"."t1_type_code" IS 18
-          AND "r17"."t1_val" IS ?3
+          AND "r17"."t1_val" IS ?1
           AND "r15"."t0_typeCode" IS "r17"."t2_type_code"
           AND "r15"."t0_val" IS "r17"."t2_val"
           AND 1
@@ -44,5 +44,5 @@ FROM
       "r13"."t2_type_code" IS "r14"."t1_typeCode"
       AND "r13"."t2_val" IS "r14"."t1_val"
   ) AS "r12"
--- Parameters: ["admin","editor","alice"]
--- Parameter origins: [{"kind":"policy-literal","policyLiteral":{"id":"literal:11","value":{"kind":"constant","value":"admin"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:13","value":{"kind":"constant","value":"editor"}},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]
+-- Parameters: ["alice"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

@@ -185,7 +185,8 @@ test("SQLite checks and enumerates the shared role filter", async () => {
       ]);
     const { statements, runtimeMatch } = await captureCompiledSql(sqlite, query, { result });
     expect(runtimeMatch).toBe(true);
-    expect(statements[0].sql).toMatch(/ IN \([^)]*\?/);
+    expect(statements[0].sql).toContain(" IN ('admin', 'editor')");
+    expect(statements[0].parameters).toHaveLength(result === "check" ? 2 : 1);
     expect(statements[0].sql).not.toContain("UNION ALL");
     await snapshot(name, statements, sqlite);
   }

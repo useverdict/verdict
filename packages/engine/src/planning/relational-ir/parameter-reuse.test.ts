@@ -14,7 +14,7 @@ const capabilities: StoreCapabilities = {
     allocationVersion: 1,
     nextCode: 18,
     entries: [
-      { type: "User", code: 16 },
+      { type: "Project", code: 16 },
       { type: "Team", code: 17 },
     ],
   },
@@ -102,7 +102,7 @@ it("reuses immutable policy components within a tight parameter budget without l
     constant(1n),
     constant(true),
     constant("1"),
-    { kind: "identity" as const, type: "User", id: "1" },
+    { kind: "identity" as const, type: "Project", id: "1" },
     { kind: "identity" as const, type: "Team", id: "1" },
   ];
   const repeated = [...values, ...values];
@@ -110,6 +110,8 @@ it("reuses immutable policy components within a tight parameter budget without l
     plan(repeated),
     { ...capabilities, limits: { ...capabilities.limits, maxParameters: 10 } },
     codec,
+    undefined,
+    { inlinePolicyLiterals: false },
   );
   expect(rendered.parameters).toHaveLength(5);
   expect(execute(rendered)).toEqual(
@@ -136,6 +138,8 @@ it("retains query slot origins when equal policy values are pooled", () => {
     plan([constant("same"), constant("same")], expressions),
     capabilities,
     codec,
+    undefined,
+    { inlinePolicyLiterals: false },
   );
   expect(rendered.parameters.filter((reference) => reference.kind === "query-slot")).toHaveLength(
     2,
@@ -152,6 +156,7 @@ it("retains query slot origins when equal policy values are pooled", () => {
 it("can disable policy literal reuse to retain origin parameter allocation", () => {
   const source = plan([constant("same"), constant("same")]);
   const rendered = renderSqlite(source, capabilities, codec, undefined, {
+    inlinePolicyLiterals: false,
     policyLiteralParameterReuse: false,
   });
   expect(rendered.parameters).toHaveLength(2);
@@ -162,7 +167,55 @@ it("can disable policy literal reuse to retain origin parameter allocation", () 
       { ...capabilities, limits: { ...capabilities.limits, maxParameters: 1 } },
       codec,
       undefined,
-      { policyLiteralParameterReuse: false },
+      { inlinePolicyLiterals: false, policyLiteralParameterReuse: false },
     ),
   ).toThrow("SQLite parameter limit");
+});
+
+it("inlines encoded values and preserves typed rows in both SQLite modes", () => {
+  const values = [
+    constant("it's \\ 東京 __relational_parameter_0__"),
+    constant(-9223372036854775808n),
+    constant(9223372036854775807n),
+    constant(true),
+    constant(false),
+    { kind: "identity" as const, type: "Project", id: "team's" },
+    { kind: "identity" as const, type: "Team", id: "team's" },
+  ];
+  const source = plan(values);
+  const inline = renderSqlite(source, capabilities, codec);
+  const bound = renderSqlite(source, capabilities, codec, undefined, {
+    inlinePolicyLiterals: false,
+  });
+  expect(inline.parameters).toHaveLength(0);
+  expect(bound.parameters).toHaveLength(values.length);
+  expect(inline.sql).toContain("'it''s \\ 東京 __relational_parameter_0__'");
+  expect(inline.sql).toContain("'team''s'");
+  expect(inline.sql).toContain("-9223372036854775808");
+  expect(inline.sql).toContain("9223372036854775807");
+  expect(execute(inline)).toEqual(execute(bound));
+  expect(execute(inline)).toEqual(
+    values.map((value) => {
+      const encoded = codec.encode(value);
+      return { t0_typeCode: encoded.typeCode, t0_val: encoded.val };
+    }),
+  );
+});
+
+it("binds only NUL-containing text and reuses equal fallback parameters", () => {
+  const value = constant("a\0b");
+  const rendered = renderSqlite(plan([value, constant("safe"), value]), capabilities, codec);
+  expect(rendered.sql).not.toContain("\0");
+  expect(rendered.sql).toContain("'safe'");
+  expect(rendered.parameters).toHaveLength(1);
+  expect(rendered.sql.match(/\?1/g)).toHaveLength(2);
+  const db = new DatabaseSync(":memory:");
+  try {
+    const rows = db
+      .prepare("SELECT hex(t0_val) AS bytes FROM (" + rendered.sql + ")")
+      .all({ "1": "a\0b" });
+    expect(rows.map((row) => row.bytes)).toEqual(["610062", "73616665", "610062"]);
+  } finally {
+    db.close();
+  }
 });

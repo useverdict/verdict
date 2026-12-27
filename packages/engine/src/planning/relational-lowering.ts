@@ -71,6 +71,7 @@ export function createRelationalLowering(
       "flatten-policy-implication-v1",
       "shared-compound-materialization-v1",
       "redundant-predicate-elimination-v1",
+      ...(options.sqlite?.inlinePolicyLiterals !== false ? ["inline-policy-literals-v1"] : []),
       ...(options.sqlite?.policyLiteralParameterReuse !== false
         ? ["policy-literal-parameter-reuse-v1"]
         : []),

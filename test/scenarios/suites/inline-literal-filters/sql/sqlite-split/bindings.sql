@@ -18,10 +18,10 @@ FROM
       "r6"."t1_type_code" IS 18
       AND "r6"."t1_val" IS ?1
       AND "r6"."t2_type_code" = 1
-      AND "r6"."t2_val" IN (?2, ?3)
+      AND "r6"."t2_val" IN ('admin', 'editor')
       AND "r6"."t3_type_code" IS "r7"."t2_type_code"
       AND "r6"."t3_val" IS "r7"."t2_val"
       AND "r7"."t1_type_code" = 16
   ) AS "r5"
--- Parameters: ["alice","admin","editor"]
--- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:0","value":{"kind":"constant","value":"admin"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:1","value":{"kind":"constant","value":"editor"}},"encodedComponent":"val"}]
+-- Parameters: ["alice"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]
