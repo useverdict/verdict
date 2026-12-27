@@ -19,17 +19,17 @@ FROM
         FROM
           (
             VALUES
-              (1, ?1),
-              (3, CAST(?2 AS INTEGER))
+              (1, '1'),
+              (3, 1)
           ) AS "r7"
       ) AS "r6",
       "fact_rank_3" AS "r8"
     WHERE
       "r8"."t1_type_code" IS 18
-      AND "r8"."t1_val" IS ?3
+      AND "r8"."t1_val" IS ?1
       AND "r6"."t0_typeCode" IS "r8"."t2_type_code"
       AND "r6"."t0_val" IS "r8"."t2_val"
       AND 1
   ) AS "r5"
--- Parameters: ["1",1,"alice"]
--- Parameter origins: [{"kind":"policy-literal","policyLiteral":{"id":"literal:9","value":{"kind":"constant","value":"1"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:10","value":{"kind":"constant","value":1}},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]
+-- Parameters: ["alice"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

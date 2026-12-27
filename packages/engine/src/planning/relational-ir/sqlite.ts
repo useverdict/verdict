@@ -487,6 +487,12 @@ export function renderSqlitePhysical(
             ? slots.get(e.slot)!.type
             : groundTypeForLiteral(literals.get(e.literal)!.value);
         if (component === "typeCode") return [component, String(typeCode(type))];
+        if (reference.kind === "policy-literal" && options.inlinePolicyLiterals !== false) {
+          const encoded = codec!.encode(reference.policyLiteral.value);
+          if (encoded.typeCode === 3 || typeof encoded.val === "number")
+            return [component, String(encoded.val)];
+          if (!encoded.val.includes("\0")) return [component, literal(encoded.val)];
+        }
         const token = parameterToken(reference);
         return [
           component,
@@ -2099,7 +2105,6 @@ function groundEquality(p: Extract<Predicate, { kind: "equal" | "compare" }>) {
 function quote(value: string): string {
   return `"${value.replaceAll('"', '""')}"`;
 }
-/** Quotes fixed schema metadata that has no query-parameter provenance. */
 function literal(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }

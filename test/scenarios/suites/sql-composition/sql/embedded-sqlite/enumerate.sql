@@ -139,7 +139,7 @@ FROM
                   "r7"."t0_typeCode" AS "t0_typeCode",
                   "r7"."t0_val" AS "t0_val",
                   1 AS "t1_typeCode",
-                  ?2 AS "t1_val",
+                  'read' AS "t1_val",
                   "r7"."t1_typeCode" AS "t2_typeCode",
                   "r7"."t1_val" AS "t2_val"
                 FROM
@@ -147,8 +147,8 @@ FROM
               ) AS "r6"
             WHERE
               "r6"."t0_typeCode" IS 17
-              AND "r6"."t0_val" IS ?3
-              AND "r6"."t1_val" IS ?4
+              AND "r6"."t0_val" IS ?2
+              AND "r6"."t1_val" IS ?3
           ),
           "relation_5" AS (
             SELECT
@@ -190,17 +190,17 @@ FROM
                           1 AS "unit"
                         WHERE
                           "r11"."t0_typeCode" IS 17
-                          AND "r11"."t0_val" IS ?5
+                          AND "r11"."t0_val" IS 'alice'
                           AND "r11"."t1_typeCode" IS 1
-                          AND "r11"."t1_val" IS ?2
+                          AND "r11"."t1_val" IS 'read'
                           AND "r11"."t2_typeCode" IS 16
-                          AND "r11"."t2_val" IS ?6
+                          AND "r11"."t2_val" IS 'blocked'
                       )
                   ) AS "r10"
               ) AS "r9"
             WHERE
               "r9"."t0_typeCode" IS 17
-              AND "r9"."t0_val" IS ?3
+              AND "r9"."t0_val" IS ?2
           )
         SELECT
           "t0_typeCode",
@@ -217,10 +217,10 @@ FROM
               "relation_5" AS "r13"
             WHERE
               "r13"."t0_typeCode" IS 17
-              AND "r13"."t0_val" IS ?3
+              AND "r13"."t0_val" IS ?2
               AND "r13"."t2_typeCode" = 16
           ) AS "integer_boundary"
       ) AS verdict_values
   ) AS verdict_values
--- Parameters: ["read","alice","read","alice","blocked"]
--- Parameter origins: [{"kind":"policy-literal","policyLiteral":{"id":"literal:0","value":{"kind":"constant","value":"read"}},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:1","value":{"kind":"identity","type":"User","id":"alice"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:3","value":{"kind":"identity","type":"Document","id":"blocked"}},"encodedComponent":"val"}]
+-- Parameters: ["alice","read"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"}]

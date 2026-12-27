@@ -44,17 +44,17 @@ EXISTS (
                     1 AS "unit"
                   WHERE
                     "r2"."t0_typeCode" IS 17
-                    AND "r2"."t0_val" IS ?2
+                    AND "r2"."t0_val" IS 'alice'
                     AND "r2"."t1_typeCode" IS 1
-                    AND "r2"."t1_val" IS ?3
+                    AND "r2"."t1_val" IS 'read'
                     AND "r2"."t2_typeCode" IS 16
-                    AND "r2"."t2_val" IS ?4
+                    AND "r2"."t2_val" IS 'blocked'
                 )
             ) AS "r1"
         ) AS "r0"
       WHERE
         "r0"."t0_typeCode" IS 17
-        AND "r0"."t0_val" IS ?5
+        AND "r0"."t0_val" IS ?2
         AND "r0"."t2_typeCode" IS 16
         AND "r0"."t2_val" IS (
           SELECT
@@ -66,7 +66,7 @@ EXISTS (
     "reachability_0_invocation" AS (
       SELECT
         17 AS "t0_typeCode",
-        ?5 AS "t0_val",
+        ?2 AS "t0_val",
         16 AS "t1_typeCode",
         (
           SELECT
@@ -78,7 +78,7 @@ EXISTS (
     "reachability_0_edge_0" AS (
       SELECT
         17 AS "t0_typeCode",
-        ?5 AS "t0_val",
+        ?2 AS "t0_val",
         16 AS "t1_typeCode",
         (
           SELECT
@@ -107,7 +107,7 @@ EXISTS (
     "reachability_0_terminal_1" AS (
       SELECT
         17 AS "t0_typeCode",
-        ?5 AS "t0_val",
+        ?2 AS "t0_val",
         16 AS "t1_typeCode",
         (
           SELECT
@@ -121,7 +121,7 @@ EXISTS (
         "relation_3" AS "r6"
       WHERE
         17 IS "r6"."t0_typeCode"
-        AND ?5 IS "r6"."t0_val"
+        AND ?2 IS "r6"."t0_val"
     ),
     "reachability_0_walk" AS (
       SELECT
@@ -188,7 +188,7 @@ EXISTS (
             "r4"."t0_typeCode" AS "t0_typeCode",
             "r4"."t0_val" AS "t0_val",
             1 AS "t1_typeCode",
-            ?3 AS "t1_val",
+            'read' AS "t1_val",
             "r4"."t1_typeCode" AS "t2_typeCode",
             "r4"."t1_val" AS "t2_val"
           FROM
@@ -204,8 +204,8 @@ EXISTS (
         ) AS "r3"
       WHERE
         "r3"."t0_typeCode" IS 17
-        AND "r3"."t0_val" IS ?5
-        AND "r3"."t1_val" IS ?6
+        AND "r3"."t0_val" IS ?2
+        AND "r3"."t1_val" IS ?3
         AND "r3"."t2_typeCode" IS 16
         AND "r3"."t2_val" IS (
           SELECT
@@ -294,7 +294,7 @@ EXISTS (
             "relation_0" AS "r11"
           WHERE
             "r11"."t0_typeCode" IS 17
-            AND "r11"."t0_val" IS ?5
+            AND "r11"."t0_val" IS ?2
             AND "r11"."t2_typeCode" IS 16
             AND "r11"."t2_val" IS (
               SELECT
@@ -305,5 +305,5 @@ EXISTS (
         )
     )
 )
--- Parameters: ["alice","read","blocked","alice","read"]
--- Parameter origins: [{"kind":"policy-literal","policyLiteral":{"id":"literal:1","value":{"kind":"identity","type":"User","id":"alice"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:2","value":{"kind":"constant","value":"read"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:3","value":{"kind":"identity","type":"Document","id":"blocked"}},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"}]
+-- Parameters: ["alice","read"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"}]

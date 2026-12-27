@@ -22,7 +22,7 @@ WITH RECURSIVE
       17 AS "t0_typeCode",
       ?1 AS "t0_val",
       1 AS "t1_typeCode",
-      ?4 AS "t1_val",
+      'write' AS "t1_val",
       "r1"."t1_typeCode" AS "t2_typeCode",
       "r1"."t1_val" AS "t2_val"
     FROM
@@ -31,7 +31,7 @@ WITH RECURSIVE
     WHERE
       "r0"."member" = 'magic:["permission",3]:bbb'
       AND "r0"."t1_typeCode" IS 1
-      AND "r0"."t1_val" IS ?5
+      AND "r0"."t1_val" IS 'read'
       AND "r0"."t2_typeCode" IS "r1"."t0_typeCode"
       AND "r0"."t2_val" IS "r1"."t0_val"
     UNION
@@ -40,7 +40,7 @@ WITH RECURSIVE
       17 AS "t0_typeCode",
       ?1 AS "t0_val",
       1 AS "t1_typeCode",
-      ?5 AS "t1_val",
+      'read' AS "t1_val",
       "r3"."t1_typeCode" AS "t2_typeCode",
       "r3"."t1_val" AS "t2_val"
     FROM
@@ -49,7 +49,7 @@ WITH RECURSIVE
     WHERE
       "r2"."member" = 'magic:["permission",3]:bbb'
       AND "r2"."t1_typeCode" IS 1
-      AND "r2"."t1_val" IS ?4
+      AND "r2"."t1_val" IS 'write'
       AND "r2"."t2_typeCode" IS "r3"."t0_typeCode"
       AND "r2"."t2_val" IS "r3"."t0_val"
     UNION
@@ -58,7 +58,7 @@ WITH RECURSIVE
       17 AS "t0_typeCode",
       ?1 AS "t0_val",
       1 AS "t1_typeCode",
-      ?4 AS "t1_val",
+      'write' AS "t1_val",
       "r5"."t1_typeCode" AS "t2_typeCode",
       "r5"."t1_val" AS "t2_val"
     FROM
@@ -67,7 +67,7 @@ WITH RECURSIVE
     WHERE
       "r4"."member" = 'magic:["permission",3]:bbb'
       AND "r4"."t1_typeCode" IS 1
-      AND "r4"."t1_val" IS ?5
+      AND "r4"."t1_val" IS 'read'
       AND "r4"."t2_typeCode" IS "r5"."t0_typeCode"
       AND "r4"."t2_val" IS "r5"."t0_val"
   ),
@@ -104,7 +104,7 @@ WITH RECURSIVE
       "r8"."t0_typeCode" AS "t0_typeCode",
       "r8"."t0_val" AS "t0_val",
       1 AS "t1_typeCode",
-      ?5 AS "t1_val",
+      'read' AS "t1_val",
       "r8"."t2_typeCode" AS "t2_typeCode",
       "r8"."t2_val" AS "t2_val"
     FROM
@@ -112,11 +112,11 @@ WITH RECURSIVE
       "relation_0" AS "r9"
     WHERE
       "r8"."t1_typeCode" IS 1
-      AND "r8"."t1_val" IS ?5
+      AND "r8"."t1_val" IS 'read'
       AND "r8"."t0_typeCode" IS "r9"."t0_typeCode"
       AND "r8"."t0_val" IS "r9"."t0_val"
       AND "r9"."t1_typeCode" IS 1
-      AND "r9"."t1_val" IS ?6
+      AND "r9"."t1_val" IS 'member'
       AND "r8"."t2_typeCode" IS "r9"."t2_typeCode"
       AND "r8"."t2_val" IS "r9"."t2_val"
       AND "r8"."t0_typeCode" = 17
@@ -127,7 +127,7 @@ WITH RECURSIVE
       "r10"."t0_typeCode" AS "t0_typeCode",
       "r10"."t0_val" AS "t0_val",
       1 AS "t1_typeCode",
-      ?4 AS "t1_val",
+      'write' AS "t1_val",
       "r10"."t2_typeCode" AS "t2_typeCode",
       "r10"."t2_val" AS "t2_val"
     FROM
@@ -135,11 +135,11 @@ WITH RECURSIVE
       "relation_0" AS "r11"
     WHERE
       "r10"."t1_typeCode" IS 1
-      AND "r10"."t1_val" IS ?4
+      AND "r10"."t1_val" IS 'write'
       AND "r10"."t0_typeCode" IS "r11"."t0_typeCode"
       AND "r10"."t0_val" IS "r11"."t0_val"
       AND "r11"."t1_typeCode" IS 1
-      AND "r11"."t1_val" IS ?6
+      AND "r11"."t1_val" IS 'member'
       AND "r10"."t2_typeCode" IS "r11"."t2_typeCode"
       AND "r10"."t2_val" IS "r11"."t2_val"
       AND "r10"."t0_typeCode" = 17
@@ -150,7 +150,7 @@ WITH RECURSIVE
       "r12"."t0_typeCode" AS "t0_typeCode",
       "r12"."t0_val" AS "t0_val",
       1 AS "t1_typeCode",
-      ?5 AS "t1_val",
+      'read' AS "t1_val",
       "r12"."t2_typeCode" AS "t2_typeCode",
       "r12"."t2_val" AS "t2_val"
     FROM
@@ -159,14 +159,14 @@ WITH RECURSIVE
       "fixedpoint_1" AS "r14"
     WHERE
       "r12"."t1_typeCode" IS 1
-      AND "r12"."t1_val" IS ?5
+      AND "r12"."t1_val" IS 'read'
       AND "r12"."t2_typeCode" IS "r13"."t0_typeCode"
       AND "r12"."t2_val" IS "r13"."t0_val"
       AND "r14"."member" = 'adorned:["permission",3]:bbb'
       AND "r12"."t0_typeCode" IS "r14"."t0_typeCode"
       AND "r12"."t0_val" IS "r14"."t0_val"
       AND "r14"."t1_typeCode" IS 1
-      AND "r14"."t1_val" IS ?4
+      AND "r14"."t1_val" IS 'write'
       AND "r13"."t1_typeCode" IS "r14"."t2_typeCode"
       AND "r13"."t1_val" IS "r14"."t2_val"
       AND "r12"."t0_typeCode" = 17
@@ -178,7 +178,7 @@ WITH RECURSIVE
       "r15"."t0_typeCode" AS "t0_typeCode",
       "r15"."t0_val" AS "t0_val",
       1 AS "t1_typeCode",
-      ?4 AS "t1_val",
+      'write' AS "t1_val",
       "r15"."t2_typeCode" AS "t2_typeCode",
       "r15"."t2_val" AS "t2_val"
     FROM
@@ -187,14 +187,14 @@ WITH RECURSIVE
       "fixedpoint_1" AS "r17"
     WHERE
       "r15"."t1_typeCode" IS 1
-      AND "r15"."t1_val" IS ?4
+      AND "r15"."t1_val" IS 'write'
       AND "r15"."t2_typeCode" IS "r16"."t0_typeCode"
       AND "r15"."t2_val" IS "r16"."t0_val"
       AND "r17"."member" = 'adorned:["permission",3]:bbb'
       AND "r15"."t0_typeCode" IS "r17"."t0_typeCode"
       AND "r15"."t0_val" IS "r17"."t0_val"
       AND "r17"."t1_typeCode" IS 1
-      AND "r17"."t1_val" IS ?5
+      AND "r17"."t1_val" IS 'read'
       AND "r16"."t1_typeCode" IS "r17"."t2_typeCode"
       AND "r16"."t1_val" IS "r17"."t2_val"
       AND "r15"."t0_typeCode" = 17
@@ -206,7 +206,7 @@ WITH RECURSIVE
       "r18"."t0_typeCode" AS "t0_typeCode",
       "r18"."t0_val" AS "t0_val",
       1 AS "t1_typeCode",
-      ?5 AS "t1_val",
+      'read' AS "t1_val",
       "r18"."t2_typeCode" AS "t2_typeCode",
       "r18"."t2_val" AS "t2_val"
     FROM
@@ -215,14 +215,14 @@ WITH RECURSIVE
       "fixedpoint_1" AS "r20"
     WHERE
       "r18"."t1_typeCode" IS 1
-      AND "r18"."t1_val" IS ?5
+      AND "r18"."t1_val" IS 'read'
       AND "r18"."t2_typeCode" IS "r19"."t0_typeCode"
       AND "r18"."t2_val" IS "r19"."t0_val"
       AND "r20"."member" = 'adorned:["permission",3]:bbb'
       AND "r18"."t0_typeCode" IS "r20"."t0_typeCode"
       AND "r18"."t0_val" IS "r20"."t0_val"
       AND "r20"."t1_typeCode" IS 1
-      AND "r20"."t1_val" IS ?4
+      AND "r20"."t1_val" IS 'write'
       AND "r19"."t1_typeCode" IS "r20"."t2_typeCode"
       AND "r19"."t1_val" IS "r20"."t2_val"
       AND "r18"."t0_typeCode" = 17
@@ -333,5 +333,5 @@ WHERE
       AND "r26"."t2_typeCode" IS 16
       AND "r26"."t2_val" IS ?3
   )
--- Parameters: ["u","read","start","write","read","member"]
--- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:13","value":{"kind":"constant","value":"write"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:12","value":{"kind":"constant","value":"read"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:1","value":{"kind":"constant","value":"member"}},"encodedComponent":"val"}]
+-- Parameters: ["u","read","start"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]

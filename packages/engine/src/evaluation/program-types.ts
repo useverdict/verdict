@@ -78,6 +78,8 @@ export type SqliteProgramEvaluationAsync = {
  * when its plan is too large for the configured cache.
  */
 export type RuntimeOptions = {
+  /** Inlines compile-time policy literals into generated SQLite SQL by default. Set to false to bind them as parameters for tighter SQL byte budgets. */
+  readonly inlinePolicyLiterals?: boolean;
   readonly maintainedClosure?: "persisted-witness-v1";
   readonly dependencies?: DependencyCacheOptions;
   readonly cache?: {

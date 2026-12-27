@@ -53,7 +53,7 @@ WITH RECURSIVE
               "relation_0" AS "r5"
             WHERE
               "r5"."t1_typeCode" IS 1
-              AND "r5"."t1_val" IS ?2
+              AND "r5"."t1_val" IS 'admin'
               AND "r4"."t1_typeCode" IS "r5"."t2_typeCode"
               AND "r4"."t1_val" IS "r5"."t2_val"
               AND 1
@@ -93,7 +93,7 @@ WITH RECURSIVE
                   "relation_0" AS "r8"
                 WHERE
                   "r8"."t1_typeCode" IS 1
-                  AND "r8"."t1_val" IS ?3
+                  AND "r8"."t1_val" IS 'editor'
                   AND "r7"."t1_typeCode" IS "r8"."t2_typeCode"
                   AND "r7"."t1_val" IS "r8"."t2_val"
                   AND NOT EXISTS (
@@ -126,5 +126,5 @@ SELECT
   END AS "t0_val"
 FROM
   "relation_2" AS "r13"
--- Parameters: ["alice","admin","editor"]
--- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:3","value":{"kind":"constant","value":"admin"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:4","value":{"kind":"constant","value":"editor"}},"encodedComponent":"val"}]
+-- Parameters: ["alice"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

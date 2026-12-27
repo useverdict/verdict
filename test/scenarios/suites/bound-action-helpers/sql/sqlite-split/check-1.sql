@@ -24,8 +24,8 @@ WITH RECURSIVE
             FROM
               (
                 VALUES
-                  (3, CAST(?1 AS INTEGER)),
-                  (3, CAST(?1 AS INTEGER))
+                  (3, 1),
+                  (3, 1)
               ) AS "r4"
           ) AS "r3",
           (
@@ -39,12 +39,12 @@ WITH RECURSIVE
           ) AS "r5"
         WHERE
           "r5"."t0_typeCode" IS 3
-          AND "r5"."t0_val" IS CAST(?2 AS INTEGER)
+          AND "r5"."t0_val" IS CAST(?1 AS INTEGER)
           AND "r5"."t1_typeCode" IS 3
-          AND "r5"."t1_val" IS CAST(?3 AS INTEGER)
+          AND "r5"."t1_val" IS CAST(?2 AS INTEGER)
       ) AS "r2"
     WHERE
-      "r2"."t1_val" IS CAST(?4 AS INTEGER)
+      "r2"."t1_val" IS CAST(?3 AS INTEGER)
   )
 SELECT
   1 AS "unit"
@@ -54,8 +54,6 @@ WHERE
       1 AS "unit"
     FROM
       "relation_2" AS "r9"
-    WHERE
-      "r9"."t1_val" IS CAST(?4 AS INTEGER)
   )
--- Parameters: [1,7,8,1]
--- Parameter origins: [{"kind":"policy-literal","policyLiteral":{"id":"literal:0","value":{"kind":"constant","value":1}},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"}]
+-- Parameters: [7,8,1]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"}]

@@ -36,12 +36,12 @@ WHERE
           "r10"."t0_typeCode" IS 18
           AND "r10"."t0_val" IS ?1
           AND "r10"."t1_typeCode" = 1
-          AND "r10"."t1_val" IN (?2, ?3)
+          AND "r10"."t1_val" IN ('admin', 'editor')
           AND "r12"."t0_typeCode" IS 16
-          AND "r12"."t0_val" IS ?4
+          AND "r12"."t0_val" IS ?2
           AND "r10"."t2_typeCode" IS "r12"."t1_typeCode"
           AND "r10"."t2_val" IS "r12"."t1_val"
       ) AS "r9"
   )
--- Parameters: ["alice","admin","editor","first"]
--- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:0","value":{"kind":"constant","value":"admin"}},"encodedComponent":"val"},{"kind":"policy-literal","policyLiteral":{"id":"literal:1","value":{"kind":"constant","value":"editor"}},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]
+-- Parameters: ["alice","first"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]
