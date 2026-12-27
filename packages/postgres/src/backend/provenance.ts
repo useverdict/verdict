@@ -101,7 +101,7 @@ export function renderArms(
   return annotateSteps(branches.join(separator), "Shared: ", shared);
 }
 
-/** Groups conjunctive siblings at the same depth into `a -> (b and c)` breadcrumbs. */
+/** Groups conjunctive siblings at the same depth into `a <- (b and c)` breadcrumbs. */
 function breadcrumb(steps: readonly ProvenanceStep[]): string {
   const calls: string[] = [];
   let i = 0;
@@ -113,7 +113,7 @@ function breadcrumb(steps: readonly ProvenanceStep[]): string {
     if (end > i + 1) {
       let inputs = breadcrumb(steps.slice(i + 1, end));
       if (inputs.includes(" and ")) inputs = `(${inputs})`;
-      call = `${call} -> ${inputs}`;
+      call = `${call} <- ${inputs}`;
     }
     calls.push(call);
     i = end;
