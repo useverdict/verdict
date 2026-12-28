@@ -205,3 +205,19 @@ it("offers a scalar type correction alongside unrelated syntax errors", () => {
     expect.objectContaining({ message: expect.stringContaining("Syntax error") }),
   ]);
 });
+
+describe("invariant syntax", () => {
+  it("accepts global and local assumptions and conditional assertions", () => {
+    expect(
+      diagnosticsFor(
+        'assume a = b if pair(a, b); invariant "scope" { assume a = b; assert not allow(u: User, _, $now) if member(u); }',
+      ),
+    ).toEqual([]);
+  });
+
+  it("reports reserved identity types within invariants", () => {
+    expect(diagnosticsFor('invariant "invalid" { assert p(String:a); }')).toEqual([
+      expect.objectContaining({ code: "reserved-type-name" }),
+    ]);
+  });
+});

@@ -101,6 +101,10 @@
       "required": true,
       "types": [
         {
+          "type": "body",
+          "named": true
+        },
+        {
           "type": "predicate",
           "named": true
         },
@@ -110,6 +114,32 @@
         },
         {
           "type": "set_comparison",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "assume_statement",
+    "named": true,
+    "fields": {
+      "constraint": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "body",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "body",
           "named": true
         }
       ]
@@ -444,6 +474,29 @@
     }
   },
   {
+    "type": "invariant_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "assertion_statement",
+          "named": true
+        },
+        {
+          "type": "assume_statement",
+          "named": true
+        },
+        {
+          "type": "string",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
     "type": "not_expr",
     "named": true,
     "fields": {},
@@ -568,6 +621,10 @@
           "named": true
         },
         {
+          "type": "assume_statement",
+          "named": true
+        },
+        {
           "type": "clause",
           "named": true
         },
@@ -585,6 +642,10 @@
         },
         {
           "type": "fact_declaration",
+          "named": true
+        },
+        {
+          "type": "invariant_block",
           "named": true
         },
         {
@@ -1077,6 +1138,10 @@
     "named": false
   },
   {
+    "type": "assume",
+    "named": false
+  },
+  {
     "type": "comment",
     "named": true,
     "extra": true
@@ -1120,6 +1185,10 @@
   {
     "type": "integer",
     "named": true
+  },
+  {
+    "type": "invariant",
+    "named": false
   },
   {
     "type": "label",
