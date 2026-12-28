@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildConformanceReport,
+  summarizeBaseline,
   formatWorkflowAnnotation,
   renderJobSummary,
   parseConformanceReport,
@@ -372,4 +373,67 @@ it("accepts 7-fixture and 1-fixture smoke reproducer artifacts while rejecting m
   expect((await readArtifact(makeApi(zipSmokeReport(seven)), 1))?.suites[0].requested).toBe(7);
   expect((await readArtifact(makeApi(zipSmokeReport(one)), 1))?.suites[0].requested).toBe(1);
   expect(await readArtifact(makeApi(zipSmokeReport(two)), 1)).toBeNull();
+});
+
+it("distinguishes repaired replays from lost coverage and new baseline entries", () => {
+  const previous = report(0, "");
+  const suite = previous.suites[0];
+  const target = suite.targets[0];
+  suite.requested = suite.completed = target.requested = target.completed = 30;
+  target.passed = 28;
+  target.skipped = 2;
+  const withEntries = (count: number) =>
+    parseConformanceReport({
+      ...previous,
+      totalBaselineEntries: count,
+      baselineChecks: [{ category: "cte", targets: ["target"], entries: count }],
+      suites: [{ ...suite, targets: [{ ...target, baselineEntries: count }] }],
+    });
+  const before = withEntries(72555);
+  before.suites[0].replayedSeeds = 10;
+  const after = report(0, "");
+  after.suites[0].replayedSeeds = 0;
+  expect(renderConformanceComment(after, before)).toContain(
+    "All passing (-72,555 baseline entries)",
+  );
+  expect(renderConformanceComment(withEntries(10), before)).toContain(
+    "Improved (-72,545 baseline entries, 10 remaining)",
+  );
+  expect(renderConformanceComment(before, withEntries(10))).toContain(
+    "Regressed (+72,545 baseline entries)",
+  );
+  expect(compareConformanceReports(after, report(0, "")).status).toBe("all-passing");
+  expect(compareConformanceReports(after, previous).status).toBe("regressed");
+  expect(renderConformanceComment(after, before)).toContain("Known-failure baseline breakdown");
+  expect(renderJobSummary(before)).toContain("30/30 | 72555");
+  before.suites[0].replayedSeeds = 9;
+  expect(compareConformanceReports(after, before).status).toBe("regressed");
+  expect(() => parseConformanceReport({ ...before, totalBaselineEntries: 1 })).toThrow();
+});
+
+it("attributes checks to the matching suite and target, including AOT", () => {
+  const { suites } = smokeReport(7);
+  const summary = summarizeBaseline(suites, [
+    { suite: "level1", target: "sqlite-split", check_id: "req/cte" },
+    { suite: "level2", target: "postgres-aot-shared", check_id: "error/EVALUATION_ERROR" },
+    { suite: "scenarios-pg", target: "postgres-aot-shared", check_id: "req/cte" },
+  ]);
+  expect(summary.baselineChecks.map((c) => [c.category, c.entries])).toEqual([
+    ["cte", 2],
+    ["error/EVALUATION_ERROR", 1],
+  ]);
+  expect(suites.filter((s) => s.targets.some((t) => t.baselineEntries)).map((s) => s.id)).toEqual([
+    "level1-sqlite",
+    "level2-pg-aot",
+    "scenarios-pg-aot",
+  ]);
+});
+
+it("accepts separate target replay counts and rejects incomplete evaluations", () => {
+  const raw = report(0, "");
+  const target = raw.suites[0].targets[0];
+  target.requested = target.completed = target.passed = 25;
+  expect(shouldFailConformance(parseConformanceReport(raw))).toBe(false);
+  target.completed = target.passed = 24;
+  expect(shouldFailConformance(parseConformanceReport(raw))).toBe(true);
 });

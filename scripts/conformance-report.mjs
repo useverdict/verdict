@@ -26,6 +26,7 @@ export function parseConformanceReport(raw) {
   for (const s of value.suites) {
     if (
       number(s?.requested) < 1 ||
+      (s.replayedSeeds !== undefined && number(s.replayedSeeds) >= s.requested) ||
       number(s?.completed) > s.requested ||
       (s?.exitCode !== undefined && !Number.isSafeInteger(s.exitCode)) ||
       !Array.isArray(s?.targets) ||
@@ -33,11 +34,14 @@ export function parseConformanceReport(raw) {
     )
       throw new Error("Invalid conformance report");
     for (const t of s.targets) {
+      if (value.totalBaselineEntries !== undefined && t?.baselineEntries === undefined)
+        throw new Error("Invalid conformance report");
       if (
         typeof t?.target !== "string" ||
         !t.target.trim() ||
-        number(t.requested) !== s.requested ||
-        number(t.completed) !== s.completed ||
+        number(t.requested) < 1 ||
+        number(t.completed) > t.requested ||
+        (t.requested === s.requested && t.completed !== s.completed) ||
         number(t.passed) + number(t.failed) + number(t.skipped) > t.requested
       )
         throw new Error("Invalid conformance report");
@@ -58,6 +62,7 @@ export function parseConformanceReport(raw) {
     id: String(s?.id ?? ""),
     label: String(s?.label ?? ""),
     requested: number(s?.requested),
+    ...(s.replayedSeeds === undefined ? {} : { replayedSeeds: number(s.replayedSeeds) }),
     completed: number(s?.completed),
     elapsedMs: Number.isFinite(s?.elapsedMs) && s.elapsedMs >= 0 ? s.elapsedMs : 0,
     fatal: Boolean(s?.fatal),
@@ -77,6 +82,7 @@ export function parseConformanceReport(raw) {
       passed: number(t?.passed),
       failed: number(t?.failed),
       skipped: number(t?.skipped),
+      baselineEntries: number(t.baselineEntries === undefined ? 0 : t.baselineEntries),
       signatures: Object.fromEntries(
         Object.entries(
           t?.signatures && typeof t.signatures === "object" ? t.signatures : {},
@@ -85,6 +91,46 @@ export function parseConformanceReport(raw) {
     })),
   }));
   const targets = suites.flatMap((s) => s.targets);
+  if (new Set(targets.map((t) => JSON.stringify([t.suiteId, t.target]))).size !== targets.length)
+    throw new Error("Invalid conformance report");
+  const totalBaselineEntries = targets.reduce((n, t) => n + t.baselineEntries, 0);
+  const categories = new Set();
+  const invalid = () => {
+    throw new Error("Invalid conformance report");
+  };
+  const legacy =
+    value.baselineChecks === undefined &&
+    value.totalBaselineEntries === undefined &&
+    !totalBaselineEntries;
+
+  if (
+    !legacy &&
+    (!Array.isArray(value.baselineChecks) ||
+      number(value.totalBaselineEntries) !== totalBaselineEntries)
+  )
+    invalid();
+  const baselineChecks = (legacy ? [] : value.baselineChecks).map((check) => {
+    if (
+      typeof check?.category !== "string" ||
+      !check.category.trim() ||
+      categories.has(check.category) ||
+      !Array.isArray(check.targets) ||
+      !check.targets.length ||
+      !number(check.entries) ||
+      new Set(check.targets).size !== check.targets.length ||
+      check.targets.some((name) => !targets.some((t) => t.target === name && t.baselineEntries > 0))
+    )
+      invalid();
+    categories.add(check.category);
+    return { category: check.category, targets: check.targets, entries: check.entries };
+  });
+  if (
+    baselineChecks.reduce((n, c) => n + c.entries, 0) !== totalBaselineEntries ||
+    targets.some(
+      (t) => t.baselineEntries && !baselineChecks.some((c) => c.targets.includes(t.target)),
+    )
+  )
+    invalid();
   const signatures = Object.create(null);
   for (const t of targets)
     for (const [key, count] of Object.entries(t.signatures)) {
@@ -115,12 +161,61 @@ export function parseConformanceReport(raw) {
       ),
     suites,
     targets,
+    totalBaselineEntries,
+    baselineChecks,
+    ...(legacy ? { legacyBaseline: true } : {}),
     totalPassed: targets.reduce((n, t) => n + t.passed, 0),
     totalFailed: targets.reduce((n, t) => n + t.failed, 0),
     totalSkipped: targets.reduce((n, t) => n + t.skipped, 0),
     signatures,
   };
 }
+/** Attribute each check to its campaign and target, including separate AOT campaigns. */
+export function summarizeBaseline(suites, entries) {
+  const rows = new Map();
+  const replays = new Map();
+  for (const suite of suites) {
+    for (const row of suite.targets) {
+      row.baselineEntries = 0;
+      const id = suite.id.replace(/-aot$/, "");
+      for (const name of new Set([id, id.split("-")[0]])) {
+        rows.set(JSON.stringify([name, row.target]), row);
+      }
+    }
+  }
+  const checks = new Map();
+  for (const entry of entries) {
+    const row = rows.get(JSON.stringify([entry.suite, entry.target]));
+    if (!row) throw new Error("Unknown baseline target: " + entry.suite + "/" + entry.target);
+    row.baselineEntries++;
+    if (entry.seed_or_scenario && row.suiteId.startsWith("level")) {
+      const seeds = replays.get(row.suiteId) ?? new Set();
+      seeds.add(entry.seed_or_scenario);
+      replays.set(row.suiteId, seeds);
+    }
+    const parts = entry.check_id.split("/");
+    const last = parts.at(-1);
+    const category = parts.at(-2) === "error" ? "error/" + last : last;
+    if (!checks.has(category)) checks.set(category, { category, targets: new Set(), entries: 0 });
+    const check = checks.get(category);
+    check.targets.add(row.target);
+    check.entries++;
+  }
+  for (const suite of suites) {
+    if (suite.seedBudget === undefined) continue;
+    const seeds = replays.get(suite.id) ?? new Set();
+    suite.replayedSeeds = [...seeds].filter(
+      (seed) => Number(seed.split("-").at(-1)) >= suite.seedBudget,
+    ).length;
+  }
+  return {
+    totalBaselineEntries: entries.length,
+    baselineChecks: [...checks.values()]
+      .map((c) => ({ ...c, targets: [...c.targets].sort() }))
+      .sort((a, b) => b.entries - a.entries || a.category.localeCompare(b.category)),
+  };
+}
+
 /** Construct a normalized report. */
 export function buildConformanceReport({
   mode,
@@ -128,6 +223,8 @@ export function buildConformanceReport({
   prNumber = null,
   elapsedMs,
   suites,
+  totalBaselineEntries = 0,
+  baselineChecks = [],
 }) {
   return parseConformanceReport({
     schemaVersion: 1,
@@ -135,8 +232,13 @@ export function buildConformanceReport({
     headSha,
     prNumber,
     elapsedMs,
+    totalBaselineEntries,
+    baselineChecks,
     fatal: false,
-    suites,
+    suites: suites.map((s) => ({
+      ...s,
+      targets: s.targets.map((t) => ({ baselineEntries: 0, ...t })),
+    })),
   });
 }
 /** Determine whether a report must fail CI. */
@@ -147,19 +249,47 @@ export function shouldFailConformance(report) {
     report.suites.some((s) => s.exitCode !== 0 || s.fatal || s.completed < s.requested)
   );
 }
+/** A campaign replays the union of its targets’ baseline seeds. */
+function repairedReplay(delta, current, baseline) {
+  const { current: c, baseline: b } = delta;
+  if (
+    !c ||
+    !b ||
+    current.mode !== "smoke" ||
+    baseline.mode !== "smoke" ||
+    c.requested >= b.requested ||
+    c.completed !== c.requested ||
+    delta.failedDelta > 0 ||
+    delta.baselineEntriesDelta === null ||
+    delta.baselineEntriesDelta > 0 ||
+    c.requested - c.passed > b.requested - b.passed
+  )
+    return false;
+  const replayCount = (report) => report.suites.find((s) => s.id === c.suiteId)?.replayedSeeds;
+  const previous = replayCount(baseline);
+  const next = replayCount(current);
+  if (previous !== undefined && next !== undefined)
+    return previous - next === b.requested - c.requested && previous > next;
+  const count = (report) =>
+    report.targets
+      .filter((t) => t.suiteId === c.suiteId)
+      .reduce((sum, t) => sum + t.baselineEntries, 0);
+  return count(baseline) - count(current) >= b.requested - c.requested;
+}
+
 /** Compare targets and failure signatures against a baseline. */
 export function compareConformanceReports(current, baseline) {
-  const names = [
-    ...new Set([
-      ...current.targets.map((t) => t.target),
-      ...(baseline?.targets ?? []).map((t) => t.target),
-    ]),
-  ];
-  const targetDeltas = names.map((target) => {
-    const c = current.targets.find((t) => t.target === target) ?? null;
-    const b = baseline?.targets.find((t) => t.target === target) ?? null;
-    return {
-      target,
+  const hasCounts = baseline && !baseline.legacyBaseline && !current.legacyBaseline;
+  const key = (t) => JSON.stringify([t.suiteId, t.target]);
+  const names = [...new Set([...current.targets.map(key), ...(baseline?.targets ?? []).map(key)])];
+  const targetDeltas = names.map((id) => {
+    const c = current.targets.find((t) => key(t) === id) ?? null;
+    const b = baseline?.targets.find((t) => key(t) === id) ?? null;
+    const delta = {
+      target: (c ?? b).target,
+      baselineEntriesDelta: hasCounts
+        ? (c?.baselineEntries ?? 0) - (b?.baselineEntries ?? 0)
+        : null,
       suiteLabel: c?.suiteLabel ?? b?.suiteLabel,
       current: c,
       baseline: b,
@@ -167,6 +297,7 @@ export function compareConformanceReports(current, baseline) {
       failedDelta: baseline ? (c?.failed ?? 0) - (b?.failed ?? 0) : null,
       skippedDelta: baseline ? (c?.skipped ?? 0) - (b?.skipped ?? 0) : null,
     };
+    return { ...delta, repairedReplay: baseline && repairedReplay(delta, current, baseline) };
   });
   const keys = new Set([
     ...Object.keys(current.signatures),
@@ -225,15 +356,19 @@ export function compareConformanceReports(current, baseline) {
         targetDeltas.reduce((n, t) => n + Math.max(0, -(t.failedDelta ?? 0)), 0),
       )
     : 0;
+  const baselineEntriesDelta = hasCounts
+    ? current.totalBaselineEntries - baseline.totalBaselineEntries
+    : null;
   const regressed =
     baseline &&
-    (regressedFailureCount > 0 ||
+    (baselineEntriesDelta > 0 ||
+      regressedFailureCount > 0 ||
       targetDeltas.some(
         (t) =>
-          t.passedDelta < 0 ||
+          (t.passedDelta < 0 && !t.repairedReplay) ||
           !t.current ||
           t.current.completed < t.current.requested ||
-          (t.baseline && t.current.completed < t.baseline.completed),
+          (t.baseline && t.current.completed < t.baseline.completed && !t.repairedReplay),
       ) ||
       current.fatal ||
       current.suites.some((s) => s.completed < s.requested || s.exitCode !== 0 || s.fatal) ||
@@ -241,18 +376,27 @@ export function compareConformanceReports(current, baseline) {
       (!shouldFailConformance(baseline) && shouldFailConformance(current)));
   const status = regressed
     ? "regressed"
-    : !shouldFailConformance(current)
-      ? "all-passing"
-      : baseline &&
-          (current.totalFailed < baseline.totalFailed ||
-            resolvedFailureCount > 0 ||
-            (baseline.fatal && !current.fatal) ||
-            current.totalPassed > baseline.totalPassed)
-        ? "improved"
-        : baseline
-          ? "unchanged-failing"
-          : "failing-no-baseline";
-  return { targetDeltas, signatureDeltas, regressedFailureCount, resolvedFailureCount, status };
+    : baselineEntriesDelta < 0 && current.totalBaselineEntries && !shouldFailConformance(current)
+      ? "improved"
+      : !shouldFailConformance(current)
+        ? "all-passing"
+        : baseline &&
+            (current.totalFailed < baseline.totalFailed ||
+              resolvedFailureCount > 0 ||
+              (baseline.fatal && !current.fatal) ||
+              current.totalPassed > baseline.totalPassed)
+          ? "improved"
+          : baseline
+            ? "unchanged-failing"
+            : "failing-no-baseline";
+  return {
+    baselineEntriesDelta,
+    targetDeltas,
+    signatureDeltas,
+    regressedFailureCount,
+    resolvedFailureCount,
+    status,
+  };
 }
 /** Render bounded Markdown from normalized scores and diagnostic text. */
 export function renderConformanceComment(current, baseline = null, context = {}) {
@@ -266,30 +410,39 @@ export function renderConformanceComment(current, baseline = null, context = {})
     .replaceAll("\u2014", "-")
     .replace(/\s/g, " ");
   const failDiff = current.totalFailed - (baseline?.totalFailed ?? 0);
-  const title = {
-    regressed:
-      d.regressedFailureCount > 0 && d.resolvedFailureCount > 0
-        ? `Regressed (+${d.regressedFailureCount} regressed, -${d.resolvedFailureCount} resolved)`
-        : d.regressedFailureCount > 0
-          ? `Regressed (+${d.regressedFailureCount} failures)`
-          : baseline && current.totalPassed < baseline.totalPassed
-            ? `Regressed (${current.totalPassed - baseline.totalPassed} passed)`
-            : "Regressed (incomplete or fatal suite)",
-    improved:
-      failDiff < 0
-        ? `Improved (${failDiff} failures)`
-        : baseline && current.totalPassed > baseline.totalPassed
-          ? `Improved (+${current.totalPassed - baseline.totalPassed} passed, ${current.totalFailed} failing)`
-          : `Improved (${current.totalFailed} failures)`,
-    "all-passing":
-      baseline && baseline.totalFailed > 0
-        ? `All passing (-${baseline.totalFailed} failures)`
-        : baseline && current.totalPassed > baseline.totalPassed
-          ? `All passing (+${current.totalPassed - baseline.totalPassed} passed)`
-          : "All passing",
-    "unchanged-failing": `Unchanged (${current.totalFailed} failures)`,
-    "failing-no-baseline": `Failing (${current.totalFailed} failures)`,
-  }[d.status];
+  const change = d.baselineEntriesDelta;
+  const entries = Math.abs(change).toLocaleString("en-US");
+  const title =
+    change > 0
+      ? `Regressed (+${entries} baseline entries)`
+      : change < 0 && d.status === "all-passing"
+        ? `All passing (-${entries} baseline entries)`
+        : change < 0 && d.status === "improved" && !current.totalFailed
+          ? `Improved (-${entries} baseline entries, ${current.totalBaselineEntries.toLocaleString("en-US")} remaining)`
+          : {
+              regressed:
+                d.regressedFailureCount > 0 && d.resolvedFailureCount > 0
+                  ? `Regressed (+${d.regressedFailureCount} regressed, -${d.resolvedFailureCount} resolved)`
+                  : d.regressedFailureCount > 0
+                    ? `Regressed (+${d.regressedFailureCount} failures)`
+                    : baseline && current.totalPassed < baseline.totalPassed
+                      ? `Regressed (${current.totalPassed - baseline.totalPassed} passed)`
+                      : "Regressed (incomplete or fatal suite)",
+              improved:
+                failDiff < 0
+                  ? `Improved (${failDiff} failures)`
+                  : baseline && current.totalPassed > baseline.totalPassed
+                    ? `Improved (+${current.totalPassed - baseline.totalPassed} passed, ${current.totalFailed} failing)`
+                    : `Improved (${current.totalFailed} failures)`,
+              "all-passing":
+                baseline && baseline.totalFailed > 0
+                  ? `All passing (-${baseline.totalFailed} failures)`
+                  : baseline && current.totalPassed > baseline.totalPassed
+                    ? `All passing (+${current.totalPassed - baseline.totalPassed} passed)`
+                    : "All passing",
+              "unchanged-failing": `Unchanged (${current.totalFailed} failures)`,
+              "failing-no-baseline": `Failing (${current.totalFailed} failures)`,
+            }[d.status];
   const short = (sha) => (/^[a-f0-9]{7,40}$/i.test(sha ?? "") ? sha.slice(0, 7) : "unknown");
   const runLink = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/.test(
     context.runUrl ?? "",
@@ -305,10 +458,11 @@ export function renderConformanceComment(current, baseline = null, context = {})
   };
   const signed = (n) => (n > 0 ? `+${n}` : String(n));
   out +=
-    "\n| Target | Suite | Passed | Failed | Skipped | Delta |\n| --- | --- | ---: | ---: | ---: | --- |\n";
+    "\n| Target | Suite | Evaluated | Baseline | Passed | Failed | Skipped | Delta |\n| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |\n";
   for (const t of d.targetDeltas) {
     const changes = [
-      ["passed", t.passedDelta],
+      ["baseline", t.baselineEntriesDelta],
+      ["passed", t.repairedReplay ? 0 : t.passedDelta],
       ["failed", t.failedDelta],
       ["skipped", t.skippedDelta],
     ]
@@ -316,9 +470,10 @@ export function renderConformanceComment(current, baseline = null, context = {})
       .map(([label, n]) => `${signed(n)} ${label}`);
     const delta = !baseline ? "n/a" : changes.length ? `**${changes.join(", ")}**` : "unchanged";
     append(
-      `| ${escapeCell(t.target)} | ${escapeCell(t.suiteLabel)} | ${t.current?.passed ?? 0} | ${t.current?.failed ?? 0} | ${t.current?.skipped ?? 0} | ${delta} |\n`,
+      `| ${escapeCell(t.target)} | ${escapeCell(t.suiteLabel)} | ${t.current ? t.current.completed + "/" + t.current.requested : "—"} | ${t.current?.baselineEntries ?? 0} | ${t.current?.passed ?? 0} | ${t.current?.failed ?? 0} | ${t.current?.skipped ?? 0} | ${delta} |\n`,
     );
   }
+  baselineBreakdown(append, current, baseline);
   if (d.signatureDeltas.length) {
     append(
       "\n| Failure signature | Target(s) | Baseline | This PR | Change |\n| --- | --- | ---: | ---: | --- |\n",
@@ -393,14 +548,15 @@ export function renderJobSummary(report, context = {}) {
     : "All passing";
   const sha = context.headSha ?? report.headSha;
   const shortSha = /^[a-f0-9]{7,40}$/i.test(sha ?? "") ? ` \`${escapeCell(sha.slice(0, 7))}\`` : "";
-  let out = `### Conformance Summary (${escapeCell(report.mode)}): ${status}\n\nEvaluated${shortSha} in \`${elapsed}s\` (\`${report.totalPassed}\` passed, \`${report.totalFailed}\` failed, \`${report.totalSkipped}\` skipped).\n\n| Target | Suite | Completed | Passed | Failed | Skipped |\n| --- | --- | ---: | ---: | ---: | ---: |\n`;
+  let out = `### Conformance Summary (${escapeCell(report.mode)}): ${status}\n\nEvaluated${shortSha} in \`${elapsed}s\` (\`${report.totalPassed}\` passed, \`${report.totalFailed}\` failed, \`${report.totalSkipped}\` skipped).\n\n| Target | Suite | Evaluated | Baseline | Passed | Failed | Skipped |\n| --- | --- | ---: | ---: | ---: | ---: | ---: |\n`;
   const append = (line) => {
     if (out.length + line.length < 40000) out += line;
   };
   for (const t of report.targets)
     append(
-      `| ${escapeCell(t.target)} | ${escapeCell(t.suiteLabel)} | ${t.completed}/${t.requested} | ${t.passed} | ${t.failed} | ${t.skipped} |\n`,
+      `| ${escapeCell(t.target)} | ${escapeCell(t.suiteLabel)} | ${t.completed}/${t.requested} | ${t.baselineEntries} | ${t.passed} | ${t.failed} | ${t.skipped} |\n`,
     );
+  baselineBreakdown(append, report);
   const signatures = Object.entries(report.signatures).sort(
     ([a, x], [b, y]) => y.count - x.count || a.localeCompare(b),
   );
@@ -436,6 +592,27 @@ export function renderJobSummary(report, context = {}) {
       : diagnostics) +
     closing
   );
+}
+
+/** Include resolved categories and bound untrusted Markdown like the failure table. */
+function baselineBreakdown(append, current, baseline) {
+  if (baseline?.legacyBaseline) baseline = null;
+  const before = new Map(baseline?.baselineChecks.map((c) => [c.category, c]));
+  const after = new Map(current.baselineChecks.map((c) => [c.category, c]));
+  const categories = new Set([...after.keys(), ...before.keys()]);
+  if (!categories.size) return;
+  append(
+    "\n### Known-failure baseline breakdown\n\n| Check category | Target(s) | Baseline | This PR | Change |\n| --- | --- | ---: | ---: | ---: |\n",
+  );
+  for (const category of categories) {
+    const b = before.get(category);
+    const c = after.get(category);
+    const targets = [...new Set([...(c?.targets ?? []), ...(b?.targets ?? [])])];
+    const delta = (c?.entries ?? 0) - (b?.entries ?? 0);
+    append(
+      `| ${escapeCell(category)} | ${targets.map(escapeCell).join(", ")} | ${baseline ? (b?.entries ?? 0) : "n/a"} | ${c?.entries ?? 0} | ${baseline ? (delta > 0 ? "+" : "") + delta : "n/a"} |\n`,
+    );
+  }
 }
 
 /** Encode punctuation so artifact text cannot introduce Markdown or mentions. */
@@ -550,7 +727,7 @@ export async function readArtifact(api, runId) {
             suite.id === id &&
             count(suite.requested) &&
             suite.targets.length === names.length &&
-            suite.targets.every((target) => target.requested === suite.requested) &&
+            suite.targets.every((target) => count(target.requested) && target.suiteId === id) &&
             names.every((name) => suite.targets.some((target) => target.target === name)),
         ),
       )

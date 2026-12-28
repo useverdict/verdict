@@ -5,12 +5,14 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildConformanceReport,
+  summarizeBaseline,
   shouldFailConformance,
   formatWorkflowAnnotation,
   renderJobSummary,
 } from "./conformance-report.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const baseline = JSON.parse(readFileSync(join(repoRoot, "conformance-baseline.json"), "utf8"));
 const mode = process.argv[2] ?? "smoke";
 if (!["smoke", "full"].includes(mode)) throw new Error("Expected smoke or full mode");
 
@@ -130,6 +132,7 @@ function runSuite(id, label, requested, args, names, compileError) {
   const suite = {
     id,
     label,
+    ...(id.startsWith("level") ? { seedBudget: initialCount } : {}),
     requested,
     completed: summary.completed,
     elapsedMs: performance.now() - start,
@@ -267,6 +270,7 @@ function runPass(pass, compileError) {
     prNumber: prNumber(),
     elapsedMs: performance.now() - start,
     suites,
+    ...summarizeBaseline(suites, baseline),
   });
   if (reportDir) {
     mkdirSync(reportDir, { recursive: true });
