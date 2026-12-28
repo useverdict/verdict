@@ -4,7 +4,7 @@ import type { Node as SyntaxNode } from "web-tree-sitter";
  * Format a parsed Verdict program CST into canonical style.
  *
  * Walks the tree-sitter CST and re-emits the source with canonical spacing,
- * trailing operators, semicolons, and blank lines between statements. Comments
+ * trailing operators, and semicolons, preserving blank lines between items. Comments
  * are preserved at their structural positions.
  */
 export function formatTree(tree: { rootNode: SyntaxNode }): string {
@@ -16,13 +16,20 @@ export function formatTree(tree: { rootNode: SyntaxNode }): string {
 }
 
 // ---------------------------------------------------------------------------
-// Program: top-level statements separated by blank lines, with
+// Program: top-level statements with preserved vertical spacing and
 // comments interspersed.
 // ---------------------------------------------------------------------------
 
+function pushBlankLines(lines: string[], lastEndRow: number, startRow: number): void {
+  if (lastEndRow < 0) return;
+  for (let gap = startRow - lastEndRow - 1; gap > 0; gap--) {
+    lines.push("");
+  }
+}
+
 function formatProgram(node: SyntaxNode): string {
   const parts: string[] = [];
-  let lastStatementEndRow = -1;
+  let lastEndRow = -1;
 
   // Track which comment indices have been consumed as inline comments
   const consumedComments = new Set<number>();
@@ -52,11 +59,9 @@ function formatProgram(node: SyntaxNode): string {
       // Skip comments already consumed as inline
       if (consumedComments.has(i)) continue;
 
-      // If this comment follows a statement, add a blank line separator
-      if (parts.length > 0 && lastStatementEndRow >= 0) {
-        parts.push("");
-      }
+      pushBlankLines(parts, lastEndRow, child.startPosition.row);
       parts.push(child.text);
+      lastEndRow = child.endPosition.row;
       continue;
     }
 
@@ -76,21 +81,14 @@ function formatProgram(node: SyntaxNode): string {
       const inlineComment =
         findInlineCommentIndex(node, i) >= 0 ? node.child(findInlineCommentIndex(node, i))! : null;
 
-      // Blank line between statements (but not before first statement, and not after comment)
-      if (parts.length > 0) {
-        // Don't add blank line if previous part was a comment attached to this statement
-        const prev = parts[parts.length - 1];
-        if (!prev.startsWith("//") || prev.includes("\n")) {
-          parts.push("");
-        }
-      }
+      pushBlankLines(parts, lastEndRow, child.startPosition.row);
 
       let statementLine = formatStatement(child);
       if (inlineComment) {
         statementLine += " " + inlineComment.text;
       }
       parts.push(statementLine);
-      lastStatementEndRow = child.endPosition.row;
+      lastEndRow = inlineComment?.endPosition.row ?? child.endPosition.row;
       continue;
     }
   }
@@ -200,6 +198,7 @@ function formatScalarStatement(node: SyntaxNode): string {
  */
 function formatBlock(node: SyntaxNode, header: string): string {
   const lines = [`${header} {`];
+  let lastEndRow = -1;
   for (const child of node.namedChildren.filter(isNode)) {
     if (child.type === "string" || child.type === "label") continue;
     if (child.type === "comment") {
@@ -210,16 +209,21 @@ function formatBlock(node: SyntaxNode, header: string): string {
         previous.endPosition.row === child.startPosition.row
       ) {
         lines[lines.length - 1] += ` ${child.text}`;
+        lastEndRow = child.endPosition.row;
       } else {
+        pushBlankLines(lines, lastEndRow, child.startPosition.row);
         lines.push(`  ${child.text}`);
+        lastEndRow = child.endPosition.row;
       }
       continue;
     }
+    pushBlankLines(lines, lastEndRow, child.startPosition.row);
     lines.push(
       ...formatStatement(child)
         .split("\n")
-        .map((line) => `  ${line}`),
+        .map((line) => (line === "" ? "" : `  ${line}`)),
     );
+    lastEndRow = child.endPosition.row;
   }
   lines.push("}");
   return lines.join("\n");
