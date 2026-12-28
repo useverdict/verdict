@@ -2,6 +2,7 @@ export const COMMENT_MARKER: string;
 export const MAX_COMMENT_LENGTH: number;
 export type Target = {
   target: string;
+  baselineEntries: number;
   suiteId: string;
   suiteLabel: string;
   requested: number;
@@ -13,6 +14,7 @@ export type Target = {
 };
 export type Suite = {
   id: string;
+  replayedSeeds?: number;
   label: string;
   requested: number;
   completed: number;
@@ -22,24 +24,36 @@ export type Suite = {
   diagnostics: string[];
   targets: Target[];
 };
-export type ReportInput = {
+export type Baseline = {
+  totalBaselineEntries: number;
+  baselineChecks: { category: string; targets: string[]; entries: number }[];
+};
+export function summarizeBaseline(
+  suites: ReportInput["suites"],
+  entries: { suite: string; target: string; check_id: string }[],
+): Baseline;
+export type ReportInput = Partial<Baseline> & {
   mode: "smoke" | "full";
   headSha?: string | null;
   prNumber?: number | null;
   elapsedMs: number;
-  suites: Suite[];
+  suites: (Omit<Suite, "targets"> & {
+    targets: (Omit<Target, "baselineEntries"> & { baselineEntries?: number })[];
+  })[];
 };
-export type Report = ReportInput & {
-  schemaVersion: 1;
-  headSha: string | null;
-  prNumber: number | null;
-  fatal: boolean;
-  targets: Target[];
-  totalPassed: number;
-  totalFailed: number;
-  totalSkipped: number;
-  signatures: Record<string, { count: number; targets: string[] }>;
-};
+export type Report = ReportInput &
+  Baseline & {
+    suites: Suite[];
+    schemaVersion: 1;
+    headSha: string | null;
+    prNumber: number | null;
+    fatal: boolean;
+    targets: Target[];
+    totalPassed: number;
+    totalFailed: number;
+    totalSkipped: number;
+    signatures: Record<string, { count: number; targets: string[] }>;
+  };
 export function parseConformanceReport(raw: unknown): Report;
 export function buildConformanceReport(input: ReportInput): Report;
 export function formatWorkflowAnnotation(report: Report): string;
@@ -54,6 +68,7 @@ export function compareConformanceReports(
     suiteLabel?: string;
     current: Target | null;
     baseline: Target | null;
+    baselineEntriesDelta: number | null;
     passedDelta: number | null;
     failedDelta: number | null;
     skippedDelta: number | null;
@@ -66,6 +81,7 @@ export function compareConformanceReports(
     delta: number | null;
     state: "active" | "new" | "resolved" | "regressed" | "improved" | "unchanged";
   }[];
+  baselineEntriesDelta: number | null;
   regressedFailureCount: number;
   resolvedFailureCount: number;
   status: "regressed" | "improved" | "all-passing" | "unchanged-failing" | "failing-no-baseline";
