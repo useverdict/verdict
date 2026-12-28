@@ -136,6 +136,19 @@ export type ClauseNode = {
   span: Span;
 };
 
+export type InvariantStatement = {
+  kind: "assume" | "assert";
+  constraint: BodyNode;
+  body?: BodyNode;
+  span: Span;
+};
+export type InvariantBlockNode = {
+  kind: "invariant-block";
+  name: string;
+  statements: InvariantStatement[];
+  span: Span;
+};
+
 /** A test has ordinary local declarations and imperative statements. */
 export type TestBlockNode = {
   kind: "test-block";
@@ -209,6 +222,8 @@ export type ProgramNode = {
   clauses: ClauseNode[];
   factDeclarations: FactDeclarationNode[];
   tests: TestBlockNode[];
+  invariants?: InvariantBlockNode[];
+  assumptions?: InvariantStatement[];
   queries: ProgramQueryNode[];
   queryBlocks: QueryBlockNode[];
   assertions: ProgramAssertionNode[];

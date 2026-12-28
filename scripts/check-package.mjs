@@ -19,6 +19,7 @@ try {
     "values",
     "engine",
     "language",
+    "verify",
     "sqlite",
     "postgres",
     "verdict",
@@ -133,6 +134,25 @@ try {
  `,
   );
   run(process.execPath, ["smoke.mjs"]);
+  if (current.name === "@useverdict/verify") {
+    // Phase 2: execute a real invariant through the packed tarball with the bundled Z3 solver.
+    writeFileSync(
+      join(temp, "verify.mjs"),
+      `import assert from 'node:assert/strict';
+import { parseProgram } from '@useverdict/language';
+import { verifyProgram, verifySource } from '@useverdict/verify';
+const source =
+  '@profile("general") p(User:alice); invariant "closed" { assert p(User:alice); assert not p(User:bob); }';
+const report = await verifySource(source);
+assert.equal(report.passed, true);
+assert.deepEqual(report.invariants.map((invariant) => invariant.status), ['pass']);
+const parsed = parseProgram(source);
+if (!parsed.ok) throw parsed.error;
+assert.equal((await verifyProgram(parsed.program)).passed, true);
+`,
+    );
+    run(process.execPath, ["verify.mjs"]);
+  }
   if (current.name === "@useverdict/postgres") {
     // Phase 2: install optional runtime ORM peers from the local workspace and verify all exports.
     const optionalPeerDeps = {};

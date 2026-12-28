@@ -14,6 +14,8 @@ import type {
   FactDeclarationType,
   ClauseNode,
   TestBlockNode,
+  InvariantBlockNode,
+  InvariantStatement,
   ProgramAssertionNode,
   ProgramMutationNode,
   QueryBlockNode,
@@ -82,6 +84,8 @@ function parseScope(
   const assertions: ProgramAssertionNode[] = [];
   const mutations: ProgramMutationNode[] = [];
   const tests: TestBlockNode[] = [];
+  const invariants: InvariantBlockNode[] = [];
+  const assumptions: InvariantStatement[] = [];
   let database: DatabaseDialect | undefined;
   let profile: ProgramNode["profile"];
   let profileSpan: Span | undefined;
@@ -206,6 +210,21 @@ function parseScope(
       factDeclarations.push(parseFactDeclaration(cursor));
       continue;
     }
+    if (keyword === "assume" && cursor.peekAt(1)?.kind !== "COLON") {
+      const statement = cursor.tryAssumption();
+      if (statement) {
+        if (scopeKind !== "root")
+          throw new ParseError("Assumptions must be top-level", statement.span.start);
+        assumptions.push(statement);
+        continue;
+      }
+    }
+    if (cursor.peek().text === "invariant" && cursor.peekAt(1)?.kind === "STRING") {
+      if (scopeKind !== "root")
+        throw new ParseError("Invariants must be top-level", cursor.peek().span.start);
+      invariants.push(parseInvariant(cursor));
+      continue;
+    }
     if (cursor.peek().text === "test" && cursor.peekAt(1)?.kind === "STRING") {
       if (scopeKind !== "root")
         throw new ParseError("Nested tests are not supported", cursor.peek().span.start);
@@ -311,6 +330,8 @@ function parseScope(
     assertions,
     mutations,
     tests,
+    ...(assumptions.length ? { assumptions } : {}),
+    ...(invariants.length ? { invariants } : {}),
     comments,
     span: { start, end: cursor.peek().span.start },
   };
@@ -455,6 +476,46 @@ function parseFactDeclarationArgument(cursor: Cursor): FactDeclarationType {
     "Expected a declaration value, type, variable, or wildcard",
     token.span.start,
   );
+}
+
+function parseInvariant(cursor: Cursor): InvariantBlockNode {
+  const start = cursor.advance().span.start;
+  const name = parseStringConstant(cursor).value;
+  cursor.expect("LBRACE");
+  const statements: InvariantBlockNode["statements"] = [];
+  while (cursor.peek().kind !== "RBRACE") {
+    statements.push(parseInvariantStatement(cursor));
+  }
+  const end = cursor.expect("RBRACE").span.end;
+  return { kind: "invariant-block", name, statements, span: { start, end } };
+}
+
+function parseInvariantStatement(cursor: Cursor): InvariantStatement {
+  const keyword = cursor.advance();
+  if (keyword.text !== "assert" && keyword.text !== "assume")
+    throw new ParseError("Expected assert or assume", keyword.span.start);
+  // Assumptions take the full body grammar — `assume p(a) and q(a);` and
+  // `assume a = b if ...;` both parse — matching the tree-sitter `body` field;
+  // assertions stay limited to one predicate or its negation.
+  const constraint = keyword.text === "assume" ? parseBody(cursor) : parseNotExpr(cursor);
+  if (
+    keyword.text === "assert" &&
+    constraint.kind !== "predicate" &&
+    !(constraint.kind === "not" && constraint.operand.kind === "predicate")
+  )
+    throw new ParseError("Expected assertion predicate", constraint.span.start);
+  let body: BodyNode | undefined;
+  if (cursor.peek().kind === "IF") {
+    cursor.advance();
+    body = parseBody(cursor);
+  }
+  const end = cursor.expect("SEMICOLON").span.end;
+  return {
+    kind: keyword.text,
+    constraint,
+    body,
+    span: { start: keyword.span.start, end },
+  };
 }
 
 /**
@@ -969,6 +1030,21 @@ class Cursor {
     private readonly source: string,
     public queryMode = false,
   ) {}
+
+  /** Resolve the contextual keyword without consuming ordinary predicate calls. */
+  tryAssumption(): InvariantStatement | undefined {
+    if (this.peekAt(1)?.kind !== "LPAREN") return parseInvariantStatement(this);
+    const position = this.pos;
+    const anonymous = this.anonymous;
+    try {
+      return parseInvariantStatement(this);
+    } catch (error) {
+      if (!(error instanceof ParseError)) throw error;
+      this.pos = position;
+      this.anonymous = anonymous;
+      return undefined;
+    }
+  }
 
   peek(): Token {
     return this.tokens[this.pos] ?? this.eofToken();

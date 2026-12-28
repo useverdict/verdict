@@ -1,0 +1,140 @@
+==================
+Invariant statements and global assumptions
+==================
+assume org1 = org2 if doc_org(doc: Document, org1: Organization);
+invariant "isolation" {
+  assume (org1 = org2 or not member(org1)) if doc_org(doc, org2: Organization)
+  assert not authorize(user: User, _, doc: Document) if doc_org(doc, org) and not member(user, org);
+  assert active($now);
+}
+invariant "empty" {}
+---
+
+(program
+  (assume_statement
+    (body
+      (comparison
+        (variable
+          (var_name))
+        (comp_op)
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)
+            (type_name))
+          (variable
+            (var_name)
+            (type_name))))))
+  (invariant_block
+    (string)
+    (assume_statement
+      (body
+        (or_expr
+          (comparison
+            (variable
+              (var_name))
+            (comp_op)
+            (variable
+              (var_name)))
+          (not_expr
+            (predicate
+              (pred_name)
+              (arg_list
+                (variable
+                  (var_name)))))))
+      (body
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name))
+            (variable
+              (var_name)
+              (type_name))))))
+    (assertion_statement
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name)
+            (type_name))
+          (anonymous_variable)
+          (variable
+            (var_name)
+            (type_name))))
+      (body
+        (and_expr
+          (predicate
+            (pred_name)
+            (arg_list
+              (variable
+                (var_name))
+              (variable
+                (var_name))))
+          (not_expr
+            (predicate
+              (pred_name)
+              (arg_list
+                (variable
+                  (var_name))
+                (variable
+                  (var_name))))))))
+    (assertion_statement
+      (predicate
+        (pred_name)
+        (arg_list
+          (runtime_constant)))))
+  (invariant_block
+    (string)))
+
+==================
+Contextual invariant and assume names
+==================
+declare invariant(User);
+declare assume(User);
+invariant: assume(invariant) if invariant(assume);
+assume: invariant(assume)?;
+assert assume(invariant);
+---
+
+(program
+  (fact_declaration
+    (pred_name)
+    (declaration_types
+      (declaration_type
+        (type_name))))
+  (fact_declaration
+    (pred_name)
+    (declaration_types
+      (declaration_type
+        (type_name))))
+  (clause
+    (label)
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))
+    (body
+      (predicate
+        (pred_name)
+        (arg_list
+          (variable
+            (var_name))))))
+  (query_statement
+    (label)
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name)))))
+  (assertion_statement
+    (predicate
+      (pred_name)
+      (arg_list
+        (variable
+          (var_name))))))

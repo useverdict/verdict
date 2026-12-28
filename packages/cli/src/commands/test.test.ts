@@ -272,3 +272,47 @@ it("runs inline tests with local scalar definitions and sequential assignments",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+it("reports concrete tests and symbolic invariants together", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verdict-invariant-test-"));
+  const file = join(dir, "policy.vd");
+  const policy = `
+    declare contractor(User);
+    declare internal(Document);
+    declare attached(Document, Milestone);
+    declare review(User, Milestone);
+    allow(u, "read", d) if attached(d,m) and review(u,m);
+  `;
+  writeFileSync(
+    file,
+    policy +
+      `
+    test "fixture" { attached(Document:report, Milestone:launch); review(User:alice, Milestone:launch); assert authorize(User:alice, "read", Document:report); }
+    invariant "pass" { assert not authorize(u: User, action: string, d: Document) if action != "read"; }
+    invariant "fail" { assert not authorize(u: User, _, d: Document) if contractor(u) and internal(d); }
+  `,
+  );
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await command.run!({ args: { file, json: true } } as never);
+    expect(process.exitCode).toBe(1);
+    const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(report).toMatchObject({
+      passed: false,
+      tests: [{ passed: true }],
+      invariants: [{ status: "pass" }, { status: "fail" }],
+    });
+    const regression = report.invariants[1].assertions[0].counterexample.regressionTestSource;
+    const { testSource } = await import("@useverdict/runtime/node");
+    const replay = testSource(policy + regression);
+    expect(replay.tests[0]).toMatchObject({
+      passed: false,
+      assertions: [{ passed: false }],
+      diagnostics: [],
+    });
+    if (testDefinition.result.kind !== "json-schema") throw new Error("Expected JSON schema");
+    expect(new Ajv({ strict: true }).compile(testDefinition.result.schema)(report)).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);
