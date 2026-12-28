@@ -2,6 +2,7 @@ import { generateDefinition } from "./commands/generate.js";
 import { CommandFailure, type CommandDefinition } from "./command-definition.js";
 import { createCommandsDefinition } from "./commands/commands.js";
 import { createDescribeDefinition } from "./commands/describe.js";
+import { docsGetDefinition, docsListDefinition, docsSearchDefinition } from "./commands/docs.js";
 import { createSearchDefinition } from "./commands/search.js";
 import { validateDefinition } from "./commands/validate.js";
 
@@ -9,11 +10,16 @@ import { fmtDefinition } from "./commands/fmt.js";
 import { runDefinition } from "./commands/run.js";
 import { testDefinition } from "./commands/test.js";
 import { lspDefinition } from "./commands/lsp.js";
-const group = (path: string[], summary: string, children: string[][]): CommandDefinition => ({
+const group = (
+  path: string[],
+  summary: string,
+  children: string[][],
+  description = summary,
+): CommandDefinition => ({
   path,
   aliases: [],
   summary,
-  description: summary,
+  description,
   examples: [],
   scope: "local",
   effects: [],
@@ -34,11 +40,25 @@ export const commandDefinitions: CommandDefinition[] = [
   createCommandsDefinition(() => commandRegistry),
   createDescribeDefinition(() => commandRegistry),
   createSearchDefinition(() => commandRegistry),
+  docsListDefinition,
+  docsSearchDefinition,
+  docsGetDefinition,
+  group(
+    ["docs"],
+    "Search and read Verdict documentation",
+    [
+      ["docs", "list"],
+      ["docs", "search"],
+      ["docs", "get"],
+    ],
+    "Search, list, and read canonical Verdict documentation pages as clean Markdown directly from useverdict.dev.",
+  ),
   group([], "Command-line tools for Verdict", [
     ["generate"],
     ["commands"],
     ["describe"],
     ["search"],
+    ["docs"],
     ["fmt"],
     ["validate"],
     ["test"],
