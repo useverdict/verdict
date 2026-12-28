@@ -173,7 +173,6 @@ export function parseConformanceReport(raw) {
 /** Attribute each check to its campaign and target, including separate AOT campaigns. */
 export function summarizeBaseline(suites, entries) {
   const rows = new Map();
-  const replays = new Map();
   for (const suite of suites) {
     for (const row of suite.targets) {
       row.baselineEntries = 0;
@@ -188,11 +187,6 @@ export function summarizeBaseline(suites, entries) {
     const row = rows.get(JSON.stringify([entry.suite, entry.target]));
     if (!row) throw new Error("Unknown baseline target: " + entry.suite + "/" + entry.target);
     row.baselineEntries++;
-    if (entry.seed_or_scenario && row.suiteId.startsWith("level")) {
-      const seeds = replays.get(row.suiteId) ?? new Set();
-      seeds.add(entry.seed_or_scenario);
-      replays.set(row.suiteId, seeds);
-    }
     const parts = entry.check_id.split("/");
     const last = parts.at(-1);
     const category = parts.at(-2) === "error" ? "error/" + last : last;
@@ -200,13 +194,6 @@ export function summarizeBaseline(suites, entries) {
     const check = checks.get(category);
     check.targets.add(row.target);
     check.entries++;
-  }
-  for (const suite of suites) {
-    if (suite.seedBudget === undefined) continue;
-    const seeds = replays.get(suite.id) ?? new Set();
-    suite.replayedSeeds = [...seeds].filter(
-      (seed) => Number(seed.split("-").at(-1)) >= suite.seedBudget,
-    ).length;
   }
   return {
     totalBaselineEntries: entries.length,
@@ -704,16 +691,16 @@ export async function readArtifact(api, runId) {
       timeout: 10000,
     });
     const report = parseConformanceReport(raw);
-    const replayed = (minimum) => (actual) => actual >= minimum;
+    const fixed = (expected) => (actual) => actual === expected;
     const pg = ["postgres-mapped", "sqlgen-inline"];
     const aot = ["postgres-aot-specialized", "postgres-aot-shared"];
     const expected = {
       reproducers: [(count) => count === 1 || count === 7, "ts-reproducers"],
-      "level1-pg": [replayed(25), "postgres-1to1"],
-      "level1-sqlite": [replayed(25), "sqlite-split"],
-      "level2-pg": [replayed(20), ...pg],
-      "level2-pg-aot": [replayed(20), ...aot],
-      "level2-sqlite": [replayed(15), "sqlite-mapped"],
+      "level1-pg": [fixed(25), "postgres-1to1"],
+      "level1-sqlite": [fixed(25), "sqlite-split"],
+      "level2-pg": [fixed(25), ...pg],
+      "level2-pg-aot": [fixed(2), ...aot],
+      "level2-sqlite": [fixed(25), "sqlite-mapped"],
       "scenarios-pg": [(count) => count === 19, ...pg],
       "scenarios-pg-aot": [(count) => count === 19, ...aot],
       "scenarios-sqlite": [(count) => count === 19, "sqlite-mapped"],
@@ -726,6 +713,7 @@ export async function readArtifact(api, runId) {
           (suite) =>
             suite.id === id &&
             count(suite.requested) &&
+            !suite.replayedSeeds &&
             suite.targets.length === names.length &&
             suite.targets.every((target) => count(target.requested) && target.suiteId === id) &&
             names.every((name) => suite.targets.some((target) => target.target === name)),

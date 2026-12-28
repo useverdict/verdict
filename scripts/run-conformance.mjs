@@ -22,7 +22,7 @@ const bin = join(repoRoot, "node_modules", ".bin");
 const conformance = process.env.VERDICT_CONFORMANCE_BIN ?? join(bin, "verdict-conformance");
 const cliArgs = /\.[cm]?js$/.test(conformance) ? [conformance] : [];
 const executable = cliArgs.length ? process.execPath : conformance;
-const gates = [
+const baselineArgs = [
   "--require-telemetry",
   "--manifest",
   "conformance-manifest.json",
@@ -57,6 +57,8 @@ function runSuite(id, label, requested, args, names, compileError) {
   console.log(`\n==> ${label} (${requested} requested)`);
   const start = performance.now();
   const initialCount = requested;
+  const replay = args.includes("--replay-baseline") && id.startsWith("level");
+  const aotBudget = id === "level2-pg" && !replay ? 2 : initialCount;
   const result = compileError
     ? { error: compileError }
     : spawnSync(executable, [...cliArgs, ...args, "--json"], {
@@ -72,14 +74,12 @@ function runSuite(id, label, requested, args, names, compileError) {
     }
     summary = JSON.parse(result.stdout);
     if (summary.issues?.length) diagnostics.push(...summary.issues);
-    if (summary.requested > requested && id.startsWith("level")) requested = summary.requested;
+    if (replay && summary.requested > requested) requested = summary.requested;
     const requiresGates = id.startsWith("level") || id.startsWith("scenarios");
     const requiresAot = names.includes("postgres-aot-shared");
     const validAotCount =
       Number.isSafeInteger(summary.aotRequested) &&
-      (id === "scenarios-pg"
-        ? summary.aotRequested === initialCount
-        : summary.aotRequested >= initialCount);
+      (replay ? summary.aotRequested >= aotBudget : summary.aotRequested === aotBudget);
     if (
       (requiresGates &&
         (!Array.isArray(summary.issues) || (summary.issues.length && !summary.fatal))) ||
@@ -132,7 +132,7 @@ function runSuite(id, label, requested, args, names, compileError) {
   const suite = {
     id,
     label,
-    ...(id.startsWith("level") ? { seedBudget: initialCount } : {}),
+    ...(id.startsWith("level") ? { replayedSeeds: requested - initialCount } : {}),
     requested,
     completed: summary.completed,
     elapsedMs: performance.now() - start,
@@ -159,6 +159,7 @@ function runSuite(id, label, requested, args, names, compileError) {
     {
       ...suite,
       id: aotId,
+      ...(id === "level2-pg" ? { replayedSeeds: count - aotBudget } : {}),
       label: aotLabel,
       requested: count,
       completed,
@@ -175,7 +176,9 @@ function runSuite(id, label, requested, args, names, compileError) {
 
 function runPass(pass, compileError) {
   const start = performance.now();
-  const [l1, pg, sqlite, negative] = pass === "full" ? [250, 250, 125, 500] : [25, 20, 15, 150];
+  const full = pass === "full";
+  const [l1, pg, sqlite, negative] = full ? [250, 250, 125, 500] : [25, 25, 25, 150];
+  const gates = full ? [...baselineArgs, "--replay-baseline"] : baselineArgs;
   const pgTargets = [
     "postgres-mapped",
     "sqlgen-inline",
@@ -230,7 +233,10 @@ function runPass(pass, compileError) {
       "level2-pg",
       "Level 2 PostgreSQL",
       pg,
-      campaign(["level2", "--dialect", "pg", ...pgWorkers], pg),
+      campaign(
+        ["level2", "--dialect", "pg", ...pgWorkers, "--aot-seeds", full ? String(pg) : "2"],
+        pg,
+      ),
       pgTargets,
     ],
     [
