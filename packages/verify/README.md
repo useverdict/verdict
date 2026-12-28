@@ -1,6 +1,6 @@
 # `@useverdict/verify`
 
-Symbolic invariant verification for [Verdict](https://github.com/useverdict/verdict#readme) policies and programs, powered by a bundled Z3 WebAssembly solver.
+Symbolic invariant verification and policy comparison for [Verdict](https://github.com/useverdict/verdict#readme) policies and programs, powered by a bundled Z3 WebAssembly solver.
 
 Inline `test` blocks check your rules against one concrete set of facts at a time. Inline `invariant` blocks check a property across every valid combination of facts and `$runtime` values. When an invariant holds, verification passes; when it can be violated, `@useverdict/verify` returns a minimized counterexample, the rule clauses that caused it, and a ready-to-paste `test` block.
 
@@ -99,6 +99,32 @@ Top-level `assume` statements are rejected by validation (`top-level-assumption`
 
 When two `@table` declarations map the same table, project the filtered column, and have mutually exclusive `@where` filters (such as `status == "active"` and `status == "archived"` on a projected `status` column), the verifier derives their mutual exclusion automatically. For filters on columns that are not projected by `@table`, state the constraint explicitly with `assume`.
 
+### Comparing two policy versions (`diffPrograms`)
+
+Use `diffPrograms(base, head, options?)` (or `diffSources(baseSource, headSource, options?)`) to verify whether a refactor changes behavior without writing any `invariant` blocks:
+
+```ts
+import { diffSources } from "@useverdict/verify";
+
+const report = await diffSources(
+  `
+    declare is_owner(User, Document);
+    declare is_archived(Document);
+    allow(u, "edit", d) if is_owner(u, d) and not is_archived(d);
+  `,
+  `
+    declare is_owner(User, Document);
+    declare is_archived(Document);
+    can_edit(u, d) if is_owner(u, d) and not is_archived(d);
+    allow(u, "edit", d) if can_edit(u, d);
+  `,
+);
+
+console.log(report.equivalent); // true
+```
+
+Under `@profile("authorization")`, `diffPrograms` compares `authorize/3` by default. Under `@profile("general")`, pass `{ predicate: "name" }` or `{ predicate: "name/arity" }` to target a single predicate, or omit `predicate` to compare every derived predicate defined in either version. When the two versions diverge, `predicates[i].widened` and `predicates[i].narrowed` report minimized counterexamples, implicated rules on each side, and ready-to-paste regression `test` blocks.
+
 ### Result statuses and options
 
 Each invariant and assertion finishes with one of three statuses:
@@ -112,10 +138,14 @@ Both `verifyProgram(program, options?)` and `verifySource(source, options?)` acc
 - **`recursionBound`**: Non-negative integer controlling how many steps recursive rules are unrolled (default `8`). When an invariant reaches a recursive rule, the returned `InvariantResult` includes `recursionBound`. Any violation found under bounded unrolling is re-checked on the minimized fact set at fixpoint depth; if the violation disappears or the recursive relations have not stabilized, the verifier reports `"unknown"` instead of emitting a misleading regression test.
 - **`solver`**: Custom `SmtSolver` implementation. When omitted, `verifyProgram` creates a `Z3Solver` for the call and terminates its worker threads before returning.
 
+Use `recursionBound` and `solver` with both comparison functions. Set `predicate` to select the rule to compare.
+
 ## API summary
 
 - **`verifyProgram(program, options?)`**: Verifies every `invariant` block in a parsed, validated `ProgramNode`, returning a `VerificationReport`. Programs with no `invariant` blocks return `{ invariants: [], passed: true }` without starting Z3.
 - **`verifySource(source, options?)`**: Parses and validates `source` with `@useverdict/language` before calling `verifyProgram`.
+- `diffPrograms(base, head, options?)`: Symbolically compares two parsed, validated `ProgramNode` values for widened and narrowed derivations, returning a `DiffReport`.
+- `diffSources(baseSource, headSource, options?)`: Convenience wrapper that parses and validates both source strings before calling `diffPrograms`.
 - **`Z3Solver`**: Default `SmtSolver` implementation backed by `z3-solver` WebAssembly. Call `close()` when managing an instance directly so worker threads exit cleanly.
 - **`SmtSolver`**: Interface for supplying an alternative SMT-LIB2 solver.
 
