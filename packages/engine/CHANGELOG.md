@@ -1,5 +1,12 @@
 # @useverdict/engine
 
+## 0.3.2
+
+### Patch Changes
+
+- a00a522: Changed relational lowering, SQLite rendering, and PostgreSQL lowering (including mapped join alternatives) to fold sibling inline literal-equality disjunctions into `IN (...)` filters, avoiding duplicate helper joins and redundant `WITH` definitions while annotating folded PostgreSQL values (`[var: "a" | "b"]`) when `sqlComments` is enabled.
+- 8279dab: Changed SQLite lowering to inline compile-time policy literals directly into generated SQL by default (falling back to bound parameters for strings containing NUL bytes), and added `inlinePolicyLiterals` to `RuntimeOptions` and `SqliteLoweringOptions` so callers can opt back into parameter binding when tighter SQL byte budgets are needed.
+
 ## 0.3.1
 
 ### Patch Changes
