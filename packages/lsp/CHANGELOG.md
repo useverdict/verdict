@@ -1,5 +1,12 @@
 # @useverdict/lsp
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [5048253]
+  - @useverdict/tree-sitter@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,13 @@
 # @useverdict/cli
 
+## 0.4.1
+
+### Patch Changes
+
+- Updated dependencies [5048253]
+  - @useverdict/fmt@0.5.0
+  - @useverdict/lsp@0.4.1
+
 ## 0.4.0
 
 ### Minor Changes

@@ -1,5 +1,16 @@
 # @useverdict/fmt
 
+## 0.5.0
+
+### Minor Changes
+
+- 5048253: Added a browser-compatible `@useverdict/fmt/browser` entry point exporting `formatTree` and published the Verdict Tree-sitter syntax highlighting query at `@useverdict/tree-sitter/highlights`.
+
+### Patch Changes
+
+- Updated dependencies [5048253]
+  - @useverdict/tree-sitter@0.5.0
+
 ## 0.4.0
 
 ### Minor Changes
