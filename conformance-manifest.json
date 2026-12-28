@@ -1,0 +1,86 @@
+{
+  "targets": [
+    {
+      "target": "postgres-1to1",
+      "dialect": "pg",
+      "requireTelemetry": true,
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      },
+      "minVerifiedInlineOperations": 1
+    },
+    {
+      "target": "sqlite-split",
+      "dialect": "sqlite",
+      "requireTelemetry": true,
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "deferred",
+        "aot-specialized": "deferred",
+        "aot-shared": "deferred"
+      },
+      "minVerifiedInlineOperations": 1
+    },
+    {
+      "target": "postgres-mapped",
+      "dialect": "pg",
+      "requireTelemetry": true,
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "sqlite-mapped",
+      "dialect": "sqlite",
+      "requireTelemetry": true,
+      "skipped": 0,
+      "capabilities": {
+        "inline-sql": "deferred",
+        "aot-specialized": "deferred",
+        "aot-shared": "deferred"
+      }
+    },
+    {
+      "target": "sqlgen-inline",
+      "dialect": "pg",
+      "requireTelemetry": true,
+      "skipped": 62,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      },
+      "skipReasons": ["context-relation", "mixed-storage-authorized-ids"],
+      "skipCodes": ["UNSUPPORTED_CAPABILITY"],
+      "skipMessages": ["sqlgen requires the authorization profile"]
+    },
+    {
+      "target": "postgres-aot-specialized",
+      "dialect": "pg",
+      "requireTelemetry": true,
+      "skipped": 1,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    },
+    {
+      "target": "postgres-aot-shared",
+      "dialect": "pg",
+      "requireTelemetry": true,
+      "skipped": 1,
+      "capabilities": {
+        "inline-sql": "active",
+        "aot-specialized": "active",
+        "aot-shared": "active"
+      }
+    }
+  ]
+}

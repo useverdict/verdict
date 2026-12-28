@@ -1,18 +1,15 @@
+import { Statements } from "./telemetry.js";
+import { output, pairedFragments, pairedResult, proofResult, indexSql } from "./protocol.js";
+import type { TargetRequestResult, TargetOperationResult } from "@useverdict/conformance";
 import { DatabaseSync } from "node:sqlite";
 import type { SQLInputValue } from "node:sqlite";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
-import type {
-  BundleOperation,
-  GroundValue,
-  OperationResult,
-  RequestResult,
-  SemanticBundle,
-} from "@useverdict/oracle";
+import type { BundleOperation, GroundValue, SemanticBundle } from "@useverdict/oracle";
 import { createSqliteBackend, createSqliteSource } from "@useverdict/sqlite";
 import { createNodeSqliteAdapter } from "@useverdict/sqlite/node";
 import { column, createClient, wildcard } from "@useverdict/verdict";
 import type { SqlitePhysicalType } from "@useverdict/verdict";
-import { isLevel2SupportedByTs } from "./capabilities.js";
+import { isLevel2SupportedByTs, mappedProfile } from "./capabilities.js";
 import {
   bindingsToTuples,
   buildEngineQuery,
@@ -31,7 +28,7 @@ type SqliteMappedClient = ReturnType<
     ReturnType<typeof createSqliteBackend>["source"],
     Parameters<ReturnType<typeof createSqliteBackend>["evaluator"]["createProgram"]>[1],
     "read-only",
-    "authorization"
+    "authorization" | "general"
   >
 >;
 
@@ -44,8 +41,9 @@ type SqliteMappedClient = ReturnType<
  * compiled client across `bundle.requests[0..m]`, and executes real `client.sql.isAuthorized` and
  * `client.sql.authorizedIds` SQL fragments against the SQLite database.
  */
-export function evaluateWithSqliteMapped(bundle: SemanticBundle): RequestResult[] {
-  const support = isLevel2SupportedByTs(bundle, "sqlite-mapped");
+export function evaluateWithSqliteMapped(bundle: SemanticBundle): TargetRequestResult[] {
+  const profile = mappedProfile(bundle);
+  const support = isLevel2SupportedByTs(bundle, "sqlite-mapped", profile);
   if (!support.supported) {
     throw new Error(`Unsupported Level 2 bundle for sqlite-mapped: ${support.reason}`);
   }
@@ -59,6 +57,7 @@ export function evaluateWithSqliteMapped(bundle: SemanticBundle): RequestResult[
       });
       database.exec(`CREATE TABLE ${quoteIdent(table.tableName)} (${colDefs.join(", ")})`);
 
+      for (const sql of indexSql(table, quoteIdent)) database.exec(sql);
       if (table.rows.length === 0 || table.columns.length === 0) continue;
 
       const colsSql = table.columns.map((c) => quoteIdent(c.name)).join(", ");
@@ -75,27 +74,34 @@ export function evaluateWithSqliteMapped(bundle: SemanticBundle): RequestResult[
       }
     }
 
-    const compiled = parseAndCompileProgram(bundle.renderedPolicyVd, { profile: "authorization" });
+    const compiled = parseAndCompileProgram(bundle.renderedPolicyVd, { profile });
     const sources = createFactSources(compiled, "sqlite");
     const adapter = createNodeSqliteAdapter(database);
+    const statements = new Statements();
+    const query = adapter.query.bind(adapter);
+    adapter.query = (sql, ...params) => {
+      statements.record(sql, params);
+      return query(sql, ...params);
+    };
     const source = createSqliteSource({ adapter, sources });
 
     const client = createClient({
-      profile: "authorization",
+      profile,
       program: bundle.renderedPolicyVd,
       backend: createSqliteBackend(source),
     });
 
     client.verifyTables();
 
-    const results: RequestResult[] = [];
+    statements.reset();
+    const results: TargetRequestResult[] = [];
     for (const request of bundle.requests) {
       const evalOpts = buildEvaluationOptions(request);
-      const opResults: { id: string; result: OperationResult }[] = [];
+      const opResults: TargetRequestResult["operations"] = [];
       for (const operation of request.operations) {
         try {
-          const result = evaluateOperation(client, database, operation, evalOpts);
-          opResults.push({ id: operation.id, result });
+          const result = evaluateOperation(client, database, operation, evalOpts, statements);
+          opResults.push(output(operation.id, result, statements.sqlite(query)));
         } catch (error) {
           const code = error instanceof Error && "code" in error ? ` [${error.code}]` : "";
           throw new Error(
@@ -117,7 +123,25 @@ function evaluateOperation(
   database: DatabaseSync,
   operation: BundleOperation,
   evalOpts: ReturnType<typeof buildEvaluationOptions>,
-): OperationResult {
+  statements: Statements,
+): TargetOperationResult {
+  if (operation.kind === "prove")
+    return proofResult(
+      client.prove(
+        { name: operation.predicate, terms: operation.terms.map(groundValueToTerm) },
+        evalOpts,
+      ),
+    );
+  if (operation.kind === "query") {
+    const { query, freeVarNames } = buildEngineQuery(operation);
+    const rows = client.query(query, evalOpts);
+    return {
+      kind: "tuples",
+      tuples: bindingsToTuples(rows, freeVarNames),
+    };
+  }
+  if (!("authorize" in client))
+    throw new Error("Authorization operations require the authorization profile");
   switch (operation.kind) {
     case "authorize": {
       const value = client.authorize(
@@ -157,6 +181,33 @@ function evaluateOperation(
     }
 
     case "sql.exists": {
+      if (operation.pairs) {
+        if (!operation.pairs.length) return { kind: "tuples", tuples: [] };
+        const [actor, resource] = operation.pairs[0]!;
+        const ddl = (value: GroundValue) =>
+          sqliteColumnDdl(sqliteHostPhysicalType(groundValueType(value)));
+        database.exec("DROP TABLE IF EXISTS temp._verdict_pairs");
+        database.exec(
+          `CREATE TEMP TABLE _verdict_pairs (pair_index INTEGER, ${quoteIdent(operation.actorColumn!)} ${ddl(actor)}, ${quoteIdent(operation.resourceColumn!)} ${ddl(resource)})`,
+        );
+        const insert = database.prepare("INSERT INTO temp._verdict_pairs VALUES (?,?,?)");
+        operation.pairs.forEach(([a, r], i) =>
+          insert.run(i, encodeSqliteParam(a), encodeSqliteParam(r)),
+        );
+        const { projections, parameters } = pairedFragments(
+          client.sql,
+          operation,
+          evalOpts,
+          sqliteHostPhysicalType,
+          1,
+        );
+        const sql = `SELECT a.pair_index, ${projections} FROM temp._verdict_pairs a JOIN temp._verdict_pairs r USING (pair_index)`;
+        statements.record(sql, parameters);
+        return pairedResult(
+          operation,
+          database.prepare(sql).all(...(parameters as SQLInputValue[])),
+        );
+      }
       const uniqueDomain = canonicalizeValues(operation.candidateDomain);
       const byType = new Map<string, GroundValue[]>();
       for (const candidate of uniqueDomain) {
@@ -189,6 +240,7 @@ function evaluateOperation(
             ...evalOpts,
             physicalType,
             correlated: operation.correlated,
+            traversal: operation.traversal,
           },
         );
 
@@ -196,6 +248,7 @@ function evaluateOperation(
           `SELECT c.id FROM temp._verdict_candidates AS c WHERE ${fragment.sql}`,
         );
         stmt.setReadBigInts(true);
+        statements.record(stmt.sourceSQL, fragment.parameters);
         const rows = stmt.all(...(fragment.parameters as SQLInputValue[])) as Record<
           string,
           unknown
@@ -204,7 +257,6 @@ function evaluateOperation(
           matched.push(decodeSqliteCell(row.id, typeName));
         }
       }
-      database.exec("DROP TABLE IF EXISTS temp._verdict_candidates");
       return {
         kind: "values",
         values: canonicalizeValues(matched),
@@ -224,6 +276,7 @@ function evaluateOperation(
       );
       const stmt = database.prepare(fragment.sql);
       stmt.setReadBigInts(true);
+      statements.record(stmt.sourceSQL, fragment.parameters);
       const rows = stmt.all(...(fragment.parameters as SQLInputValue[])) as Record<
         string,
         unknown
@@ -241,15 +294,6 @@ function evaluateOperation(
       return {
         kind: "values",
         values: canonicalizeValues(matched),
-      };
-    }
-
-    case "query": {
-      const { query, freeVarNames } = buildEngineQuery(operation);
-      const rows = client.query(query, evalOpts);
-      return {
-        kind: "tuples",
-        tuples: bindingsToTuples(rows, freeVarNames),
       };
     }
   }

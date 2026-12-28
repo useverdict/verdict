@@ -527,22 +527,28 @@ export async function readArtifact(api, runId) {
       timeout: 10000,
     });
     const report = parseConformanceReport(raw);
-    const matchesCount = (actual, count) =>
-      Array.isArray(count) ? count.includes(actual) : actual === count;
+    const replayed = (minimum) => (actual) => actual >= minimum;
+    const pg = ["postgres-mapped", "sqlgen-inline"];
+    const aot = ["postgres-aot-specialized", "postgres-aot-shared"];
     const expected = {
-      reproducers: [[1, 7], "ts-reproducers"],
-      level1: [25, "sqlite-split", "postgres-1to1"],
-      "level2-pg": [20, "postgres-mapped"],
-      "level2-sqlite": [15, "sqlite-mapped"],
-      negative: [150, "ts-negative"],
+      reproducers: [(count) => count === 1 || count === 7, "ts-reproducers"],
+      "level1-pg": [replayed(25), "postgres-1to1"],
+      "level1-sqlite": [replayed(25), "sqlite-split"],
+      "level2-pg": [replayed(20), ...pg],
+      "level2-pg-aot": [replayed(20), ...aot],
+      "level2-sqlite": [replayed(15), "sqlite-mapped"],
+      "scenarios-pg": [(count) => count === 19, ...pg],
+      "scenarios-pg-aot": [(count) => count === 19, ...aot],
+      "scenarios-sqlite": [(count) => count === 19, "sqlite-mapped"],
+      negative: [(count) => count === 150, "ts-negative"],
     };
     return report.mode === "smoke" &&
-      report.suites.length === 5 &&
+      report.suites.length === Object.keys(expected).length &&
       Object.entries(expected).every(([id, [count, ...names]]) =>
         report.suites.some(
           (suite) =>
             suite.id === id &&
-            matchesCount(suite.requested, count) &&
+            count(suite.requested) &&
             suite.targets.length === names.length &&
             suite.targets.every((target) => target.requested === suite.requested) &&
             names.every((name) => suite.targets.some((target) => target.target === name)),

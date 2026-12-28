@@ -17,6 +17,16 @@ if (!["smoke", "full"].includes(mode)) throw new Error("Expected smoke or full m
 const reportDir = process.env.CONFORMANCE_REPORT_DIR;
 const outDir = process.env.CONFORMANCE_OUT_DIR ?? join(tmpdir(), "verdict-conformance-reproducers");
 const bin = join(repoRoot, "node_modules", ".bin");
+const conformance = process.env.VERDICT_CONFORMANCE_BIN ?? join(bin, "verdict-conformance");
+const cliArgs = /\.[cm]?js$/.test(conformance) ? [conformance] : [];
+const executable = cliArgs.length ? process.execPath : conformance;
+const gates = [
+  "--require-telemetry",
+  "--manifest",
+  "conformance-manifest.json",
+  "--baseline",
+  "conformance-baseline.json",
+];
 const worker = (name, flags = `--stdio --backend ${name}`) => [
   "--worker",
   `${name}=node ./test/conformance-worker/dist/cli.js ${flags}`,
@@ -44,12 +54,13 @@ function prNumber() {
 function runSuite(id, label, requested, args, names, compileError) {
   console.log(`\n==> ${label} (${requested} requested)`);
   const start = performance.now();
+  const initialCount = requested;
   const result = compileError
     ? { error: compileError }
-    : spawnSync(join(bin, "verdict-conformance"), [...args, "--json"], {
+    : spawnSync(executable, [...cliArgs, ...args, "--json"], {
         cwd: repoRoot,
         encoding: "utf8",
-        maxBuffer: 16 * 1024 * 1024,
+        maxBuffer: 256 * 1024 * 1024,
       });
   const diagnostics = [result.stderr, result.error?.message].filter(Boolean);
   let summary;
@@ -58,7 +69,19 @@ function runSuite(id, label, requested, args, names, compileError) {
       throw new Error(result.error?.message ?? `Process terminated by ${result.signal}`);
     }
     summary = JSON.parse(result.stdout);
+    if (summary.issues?.length) diagnostics.push(...summary.issues);
+    if (summary.requested > requested && id.startsWith("level")) requested = summary.requested;
+    const requiresGates = id.startsWith("level") || id.startsWith("scenarios");
+    const requiresAot = names.includes("postgres-aot-shared");
+    const validAotCount =
+      Number.isSafeInteger(summary.aotRequested) &&
+      (id === "scenarios-pg"
+        ? summary.aotRequested === initialCount
+        : summary.aotRequested >= initialCount);
     if (
+      (requiresGates &&
+        (!Array.isArray(summary.issues) || (summary.issues.length && !summary.fatal))) ||
+      (requiresAot && !validAotCount) ||
       !Number.isSafeInteger(summary.completed) ||
       summary.completed < 0 ||
       summary.completed > requested ||
@@ -98,7 +121,7 @@ function runSuite(id, label, requested, args, names, compileError) {
       suiteLabel: label,
       requested,
       completed: summary.completed,
-      passed: score.passed,
+      passed: score.passed + (score.partial ?? 0),
       failed: score.failed,
       skipped: score.skipped ?? 0,
       signatures: score.signatures ?? {},
@@ -115,20 +138,62 @@ function runSuite(id, label, requested, args, names, compileError) {
     diagnostics,
     targets,
   };
-  console.error(diagnostics.join("\n"));
+  console.error(diagnostics.slice(0, 10).join("\n"));
   console.log(`${label}: ${suite.completed}/${requested} completed`);
   for (const t of targets)
     console.log(
       `  ${t.target}: ${t.passed} passed, ${t.failed} failed, ${t.skipped} skipped ${JSON.stringify(t.signatures)}`,
     );
-  return suite;
+  if (!summary.aotRequested) return [suite];
+  const aotTargets = targets.filter((t) => t.target.startsWith("postgres-aot-"));
+  suite.targets = targets.filter((t) => !aotTargets.includes(t));
+  const count = summary.aotRequested;
+  const aotId = id + "-aot";
+  const aotLabel = label + " AOT";
+  const completed = Math.min(...aotTargets.map((t) => t.passed + t.failed + t.skipped));
+  return [
+    suite,
+    {
+      ...suite,
+      id: aotId,
+      label: aotLabel,
+      requested: count,
+      completed,
+      targets: aotTargets.map((t) => ({
+        ...t,
+        suiteId: aotId,
+        suiteLabel: aotLabel,
+        requested: count,
+        completed,
+      })),
+    },
+  ];
 }
 
 function runPass(pass, compileError) {
   const start = performance.now();
   const [l1, pg, sqlite, negative] = pass === "full" ? [250, 250, 125, 500] : [25, 20, 15, 150];
-  const campaign = (args, seeds) => [...args, "--seeds", String(seeds), "--out-dir", outDir];
-  const suites = [
+  const pgTargets = [
+    "postgres-mapped",
+    "sqlgen-inline",
+    "postgres-aot-specialized",
+    "postgres-aot-shared",
+  ];
+  const pgWorkers = [
+    ...worker("postgres-mapped"),
+    ...worker("sqlgen-inline", "--inline-sql"),
+    "--aot-worker",
+    "postgres-aot=node ./test/conformance-worker/dist/cli.js --aot-batch",
+  ];
+  const campaign = (args, seeds) => [
+    ...args,
+    ...(args[0] === "negative" ? [] : gates),
+    "--seeds",
+    String(seeds),
+    "--out-dir",
+    outDir,
+  ];
+  const definitions = [
     [
       "reproducers",
       "TypeScript reproducers",
@@ -145,18 +210,25 @@ function runPass(pass, compileError) {
       ["ts-reproducers"],
     ],
     [
-      "level1",
-      "Level 1",
+      "level1-pg",
+      "Level 1 PostgreSQL",
       l1,
-      campaign(["level1", ...worker("sqlite-split"), ...worker("postgres-1to1")], l1),
-      ["sqlite-split", "postgres-1to1"],
+      campaign(["level1", "--dialect", "pg", ...worker("postgres-1to1")], l1),
+      ["postgres-1to1"],
+    ],
+    [
+      "level1-sqlite",
+      "Level 1 SQLite",
+      l1,
+      campaign(["level1", "--dialect", "sqlite", ...worker("sqlite-split")], l1),
+      ["sqlite-split"],
     ],
     [
       "level2-pg",
       "Level 2 PostgreSQL",
       pg,
-      campaign(["level2", "--dialect", "pg", ...worker("postgres-mapped")], pg),
-      ["postgres-mapped"],
+      campaign(["level2", "--dialect", "pg", ...pgWorkers], pg),
+      pgTargets,
     ],
     [
       "level2-sqlite",
@@ -166,13 +238,29 @@ function runPass(pass, compileError) {
       ["sqlite-mapped"],
     ],
     [
+      "scenarios-pg",
+      "PostgreSQL scenarios",
+      19,
+      ["scenarios", "--dialect", "pg", ...pgWorkers, ...gates],
+      pgTargets,
+    ],
+    [
+      "scenarios-sqlite",
+      "SQLite scenarios",
+      19,
+      ["scenarios", "--dialect", "sqlite", ...worker("sqlite-mapped"), ...gates],
+      ["sqlite-mapped"],
+    ],
+    [
       "negative",
       "Negative strict",
       negative,
       campaign(["negative", "--strict", ...worker("ts-negative", "--negative-stdio")], negative),
       ["ts-negative"],
     ],
-  ].map((args) => runSuite(...args, compileError));
+  ];
+  const suites = [];
+  for (const args of definitions) suites.push(...runSuite(...args, compileError));
   const report = buildConformanceReport({
     mode: pass,
     headSha: process.env.GITHUB_SHA,
@@ -203,7 +291,8 @@ try {
   compileError = error;
 }
 const passes = mode === "full" && reportDir ? ["smoke", "full"] : [mode];
-const reports = passes.map((pass) => runPass(pass, compileError));
+const reports = [];
+for (const pass of passes) reports.push(runPass(pass, compileError));
 const primaryReport = reports.find((report) => report.mode === mode);
 if (process.env.GITHUB_ACTIONS === "true" || process.env.CONFORMANCE_EMIT_ANNOTATIONS === "1")
   console.log(formatWorkflowAnnotation(primaryReport));

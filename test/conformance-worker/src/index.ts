@@ -1,4 +1,5 @@
-import type { RequestResult, SemanticBundle } from "@useverdict/oracle";
+import type { TargetRequestResult } from "@useverdict/conformance";
+import type { SemanticBundle } from "@useverdict/oracle";
 import type { TsLevel1Backend, TsLevel2Backend } from "./capabilities.js";
 import { evaluateWithPostgres1to1 } from "./postgres-1to1.js";
 import type { PostgresWorkerOptions } from "./postgres-1to1.js";
@@ -46,7 +47,7 @@ export async function evaluateWithTsLevel1(
   bundle: SemanticBundle,
   backend: TsLevel1Backend,
   options?: PostgresWorkerOptions,
-): Promise<RequestResult[]> {
+): Promise<TargetRequestResult[]> {
   if (backend === "sqlite-split") {
     return evaluateWithSqliteSplit(bundle);
   }
@@ -60,7 +61,7 @@ export async function evaluateWithTsLevel2(
   bundle: SemanticBundle,
   backend: TsLevel2Backend,
   options?: PostgresWorkerOptions,
-): Promise<RequestResult[]> {
+): Promise<TargetRequestResult[]> {
   if (backend === "sqlite-mapped") {
     return evaluateWithSqliteMapped(bundle);
   }

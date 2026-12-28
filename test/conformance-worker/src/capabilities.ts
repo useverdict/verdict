@@ -1,3 +1,4 @@
+import { parseProgram } from "@useverdict/language";
 import type {
   CapabilityFlag,
   ConditionAst,
@@ -88,6 +89,18 @@ export function isLevel1SupportedByTs(
 /** Alias matching workspace campaign filter naming. */
 export const isBundleSupportedByTsLevel1 = isLevel1SupportedByTs;
 
+export function mappedProfile(bundle: SemanticBundle) {
+  const parsed = parseProgram(bundle.renderedPolicyVd);
+  if (!parsed.ok) throw parsed.error;
+  if (parsed.program.profile) return parsed.program.profile;
+  const queryOnly = bundle.requests.every((request) =>
+    request.operations.every((op) => op.kind === "query" || op.kind === "prove"),
+  );
+  return queryOnly && !bundle.rules.allows.length && !bundle.rules.denies.length
+    ? "general"
+    : "authorization";
+}
+
 /**
  * Check whether a SemanticBundle falls within the declared Level 2 (`level === "physical-sql"`)
  * capability bounds of released `@useverdict/postgres@0.3.0` or
@@ -101,6 +114,7 @@ export const isBundleSupportedByTsLevel1 = isLevel1SupportedByTs;
 export function isLevel2SupportedByTs(
   bundle: SemanticBundle,
   backend: TsLevel2Backend,
+  profile = mappedProfile(bundle),
 ): CapabilitySupportResult {
   if (bundle.level !== "physical-sql") {
     return {
@@ -136,13 +150,16 @@ export function isLevel2SupportedByTs(
     };
   }
 
-  return checkCommonTsSurfaceBounds(bundle);
+  return checkCommonTsSurfaceBounds(bundle, profile);
 }
 
 /** Alias matching workspace campaign filter naming. */
 export const isBundleSupportedByTsLevel2 = isLevel2SupportedByTs;
 
-function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportResult {
+function checkCommonTsSurfaceBounds(
+  bundle: SemanticBundle,
+  profile = "authorization",
+): CapabilitySupportResult {
   if (bundle.capabilities.includes("timestamptz") || bundleUsesTimestamptz(bundle)) {
     return {
       supported: false,
@@ -159,7 +176,7 @@ function checkCommonTsSurfaceBounds(bundle: SemanticBundle): CapabilitySupportRe
   }
 
   const derivedNegation = findDerivedNegation(bundle);
-  if (derivedNegation !== undefined) {
+  if (profile === "authorization" && derivedNegation !== undefined) {
     return {
       supported: false,
       reason: `@useverdict/*@0.3.0 authorization profile enforces fact_only negation (negated derived predicate "${derivedNegation}")`,

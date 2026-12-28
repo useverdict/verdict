@@ -52,7 +52,9 @@ export function groundFactToEngineFact(fact: GroundFact): Fact {
 }
 
 /** Convert a BundleRequest's runtimeBindings and contextFacts to Verdict evaluation options. */
-export function buildEvaluationOptions(request: BundleRequest): {
+export function buildEvaluationOptions(
+  request: Pick<BundleRequest, "runtimeBindings" | "contextFacts">,
+): {
   runtimeBindings?: Record<string, GroundTerm>;
   contextFacts?: Fact[];
 } {

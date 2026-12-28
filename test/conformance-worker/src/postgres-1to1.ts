@@ -1,13 +1,10 @@
+import { Statements } from "./telemetry.js";
+import { output, pairedFragments, pairedResult, proofResult } from "./protocol.js";
+import type { TargetRequestResult, TargetOperationResult } from "@useverdict/conformance";
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
-import type {
-  BundleOperation,
-  GroundValue,
-  OperationResult,
-  RequestResult,
-  SemanticBundle,
-} from "@useverdict/oracle";
+import type { BundleOperation, GroundValue, SemanticBundle } from "@useverdict/oracle";
 import { createPostgresBackend } from "@useverdict/postgres";
 import { createNodePostgresAdapter } from "@useverdict/postgres/adapters/node-postgres";
 import { column, createClient, wildcard } from "@useverdict/verdict";
@@ -91,7 +88,7 @@ export class Postgres1to1Worker {
    * sequentially on that same client across all 6 `BundleOperation` modes, including real
    * `client.sql.isAuthorized` (both `correlated` and `semi-join`) and `client.sql.authorizedIds`.
    */
-  async evaluate(bundle: SemanticBundle): Promise<RequestResult[]> {
+  async evaluate(bundle: SemanticBundle): Promise<TargetRequestResult[]> {
     if (this.closed) {
       throw new Error("Postgres1to1Worker is closed");
     }
@@ -165,15 +162,17 @@ export class Postgres1to1Worker {
       }),
     });
 
-    const results: RequestResult[] = [];
+    const statements = new Statements();
+    const observed = statements.observe(conn);
+    const results: TargetRequestResult[] = [];
     for (const request of bundle.requests) {
       const evalOpts = buildEvaluationOptions(request);
-      const reqOpts = { ...evalOpts, conn };
-      const opResults: { id: string; result: OperationResult }[] = [];
+      const reqOpts = { ...evalOpts, conn: observed };
+      const opResults: TargetRequestResult["operations"] = [];
       for (const operation of request.operations) {
         try {
-          const result = await evaluateOperation(client, conn, operation, evalOpts, reqOpts);
-          opResults.push({ id: operation.id, result });
+          const result = await evaluateOperation(client, observed, operation, evalOpts, reqOpts);
+          opResults.push(output(operation.id, result, await statements.postgres(conn)));
         } catch (error) {
           const code = error instanceof Error && "code" in error ? ` [${error.code}]` : "";
           throw new Error(
@@ -218,7 +217,7 @@ export class Postgres1to1Worker {
 export async function evaluateWithPostgres1to1(
   bundle: SemanticBundle,
   options?: PostgresWorkerOptions,
-): Promise<RequestResult[]> {
+): Promise<TargetRequestResult[]> {
   const worker = new Postgres1to1Worker(options);
   try {
     return await worker.evaluate(bundle);
@@ -270,8 +269,15 @@ async function evaluateOperation(
   operation: BundleOperation,
   evalOpts: ReturnType<typeof buildEvaluationOptions>,
   reqOpts: ReturnType<typeof buildEvaluationOptions> & { conn: pg.Client },
-): Promise<OperationResult> {
+): Promise<TargetOperationResult> {
   switch (operation.kind) {
+    case "prove":
+      return proofResult(
+        await client.prove(
+          { name: operation.predicate, terms: operation.terms.map(groundValueToTerm) },
+          reqOpts,
+        ),
+      );
     case "authorize": {
       const value = await client.authorize(
         groundValueToTerm(operation.actor),
@@ -310,6 +316,30 @@ async function evaluateOperation(
     }
 
     case "sql.exists": {
+      if (operation.pairs) {
+        if (!operation.pairs.length) return { kind: "tuples", tuples: [] };
+        const physical = postgresPhysicalType;
+        const params: unknown[] = [];
+        const values = operation.pairs.map((pair, i) => {
+          const slots = pair.map((value) => {
+            params.push(encodePgParam(value));
+            return `$${params.length}::${physical(groundValueType(value))}`;
+          });
+          return `(${i},${slots.join(",")})`;
+        });
+        const { projections, parameters } = pairedFragments(
+          client.sql,
+          operation,
+          evalOpts,
+          physical,
+          params.length + 1,
+        );
+        const rows = await conn.query(
+          `WITH pairs(pair_index,${quoteIdent(operation.actorColumn!)},${quoteIdent(operation.resourceColumn!)}) AS (VALUES ${values.join(",")}) SELECT a.pair_index, ${projections} FROM pairs a JOIN pairs r USING (pair_index)`,
+          [...params, ...parameters],
+        );
+        return pairedResult(operation, rows.rows);
+      }
       const uniqueDomain = canonicalizeValues(operation.candidateDomain);
       const byType = new Map<string, GroundValue[]>();
       for (const candidate of uniqueDomain) {
@@ -338,6 +368,7 @@ async function evaluateOperation(
             physicalType,
             startParameter: valueParams.length + 1,
             correlated: operation.correlated,
+            traversal: operation.traversal,
           },
         );
 

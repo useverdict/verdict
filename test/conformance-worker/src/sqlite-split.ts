@@ -1,13 +1,10 @@
+import { Statements } from "./telemetry.js";
+import { output, proofResult } from "./protocol.js";
+import type { TargetRequestResult, TargetOperationResult } from "@useverdict/conformance";
 import { createSqliteEngine } from "@useverdict/engine";
 import { NodeSqliteAdapter } from "@useverdict/engine/sqlite";
 import type { GroundTerm } from "@useverdict/engine";
-import type {
-  BundleOperation,
-  GroundValue,
-  OperationResult,
-  RequestResult,
-  SemanticBundle,
-} from "@useverdict/oracle";
+import type { BundleOperation, GroundValue, SemanticBundle } from "@useverdict/oracle";
 import { createClient } from "@useverdict/verdict";
 import { isLevel1SupportedByTs } from "./capabilities.js";
 import {
@@ -42,13 +39,23 @@ export const SQLITE_SPLIT_SQL_COMPOSITION_NOTE =
  * Reuses ONE compiled client/program evaluator across `bundle.requests[0..m]` to exercise
  * cold-to-hot cache rebinding across varying `runtimeBindings` and `contextFacts`.
  */
-export function evaluateWithSqliteSplit(bundle: SemanticBundle): RequestResult[] {
+export function evaluateWithSqliteSplit(bundle: SemanticBundle): TargetRequestResult[] {
   const support = isLevel1SupportedByTs(bundle, "sqlite-split");
   if (!support.supported) {
     throw new Error(`Unsupported Level 1 bundle for sqlite-split: ${support.reason}`);
   }
 
   const adapter = new NodeSqliteAdapter(":memory:");
+  const statements = new Statements();
+  const query = adapter.query.bind(adapter);
+  adapter.query = (sql, ...params) => {
+    if (
+      /^\s*(SELECT|WITH)\b/i.test(sql) &&
+      !/sqlite_version\(|sqlite_master|verdict_closure_catalog|WITH RECURSIVE r\(x\)/i.test(sql)
+    )
+      statements.record(sql, params);
+    return query(sql, ...params);
+  };
   try {
     const engine = createSqliteEngine({ adapter, layout: "split" });
 
@@ -62,14 +69,18 @@ export function evaluateWithSqliteSplit(bundle: SemanticBundle): RequestResult[]
       backend: engine.backend,
     });
 
+    statements.reset();
     return bundle.requests.map((request) => {
       const evalOpts = buildEvaluationOptions(request);
       return {
         id: request.id,
-        operations: request.operations.map((operation) => ({
-          id: operation.id,
-          result: evaluateOperation(client, operation, evalOpts),
-        })),
+        operations: request.operations.map((operation) =>
+          output(
+            operation.id,
+            evaluateOperation(client, operation, evalOpts),
+            statements.sqlite(query),
+          ),
+        ),
       };
     });
   } finally {
@@ -91,8 +102,15 @@ function evaluateOperation(
   client: SqliteSplitClient,
   operation: BundleOperation,
   evalOpts: ReturnType<typeof buildEvaluationOptions>,
-): OperationResult {
+): TargetOperationResult {
   switch (operation.kind) {
+    case "prove":
+      return proofResult(
+        client.prove(
+          { name: operation.predicate, terms: operation.terms.map(groundValueToTerm) },
+          evalOpts,
+        ),
+      );
     case "authorize": {
       const value = client.authorize(
         groundValueToTerm(operation.actor),
@@ -131,6 +149,7 @@ function evaluateOperation(
     }
 
     case "sql.exists": {
+      if (operation.pairs) return { kind: "unsupported", reason: "paired-exists-unsupported" };
       // SqliteSplitFactStore does not expose client.sql; evaluate over unique candidateDomain
       // using the same compiled split-store client.
       const uniqueCandidates = canonicalizeValues(operation.candidateDomain);

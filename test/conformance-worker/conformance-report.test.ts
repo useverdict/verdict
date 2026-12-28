@@ -312,9 +312,20 @@ const smokeReport = (reproducerCount: number) => {
     elapsedMs: 1,
     suites: [
       suite("reproducers", "TypeScript reproducers", reproducerCount, ["ts-reproducers"]),
-      suite("level1", "Level 1", 25, ["sqlite-split", "postgres-1to1"]),
-      suite("level2-pg", "Level 2 PostgreSQL", 20, ["postgres-mapped"]),
+      suite("level1-pg", "Level 1 PostgreSQL", 250, ["postgres-1to1"]),
+      suite("level1-sqlite", "Level 1 SQLite", 246, ["sqlite-split"]),
+      suite("level2-pg", "Level 2 PostgreSQL", 250, ["postgres-mapped", "sqlgen-inline"]),
+      suite("level2-pg-aot", "Level 2 PostgreSQL AOT", 250, [
+        "postgres-aot-specialized",
+        "postgres-aot-shared",
+      ]),
       suite("level2-sqlite", "Level 2 SQLite", 15, ["sqlite-mapped"]),
+      suite("scenarios-pg", "PostgreSQL scenarios", 19, ["postgres-mapped", "sqlgen-inline"]),
+      suite("scenarios-pg-aot", "PostgreSQL scenarios AOT", 19, [
+        "postgres-aot-specialized",
+        "postgres-aot-shared",
+      ]),
+      suite("scenarios-sqlite", "SQLite scenarios", 19, ["sqlite-mapped"]),
       suite("negative", "Negative strict", 150, ["ts-negative"]),
     ],
   });
@@ -354,6 +365,9 @@ it("accepts 7-fixture and 1-fixture smoke reproducer artifacts while rejecting m
   const seven = smokeReport(7);
   const one = smokeReport(1);
   const two = smokeReport(2);
+  const missing = smokeReport(7);
+  missing.suites = missing.suites.filter((suite) => suite.id !== "scenarios-pg-aot");
+  expect(await readArtifact(makeApi(zipSmokeReport(missing)), 1)).toBeNull();
 
   expect((await readArtifact(makeApi(zipSmokeReport(seven)), 1))?.suites[0].requested).toBe(7);
   expect((await readArtifact(makeApi(zipSmokeReport(one)), 1))?.suites[0].requested).toBe(1);
