@@ -1,19 +1,19 @@
+import { createSqlGenerator } from "@useverdict/verdict/sqlgen";
+import type { SqlGenerator } from "@useverdict/verdict/sqlgen";
+import type { GeneratedClient } from "./aot.js";
+import { Statements } from "./telemetry.js";
+import { output, pairedFragments, pairedResult, proofResult, indexSql } from "./protocol.js";
+import type { TargetRequestResult, TargetOperationResult } from "@useverdict/conformance";
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
 import type { PolicyFactSource } from "@useverdict/language";
-import type {
-  BundleOperation,
-  GroundValue,
-  OperationResult,
-  RequestResult,
-  SemanticBundle,
-} from "@useverdict/oracle";
+import type { BundleOperation, GroundValue, SemanticBundle } from "@useverdict/oracle";
 import { createPostgresBackend } from "@useverdict/postgres";
 import { createNodePostgresAdapter } from "@useverdict/postgres/adapters/node-postgres";
 import { column, createClient, wildcard } from "@useverdict/verdict";
 import type { PostgresPhysicalType } from "@useverdict/verdict";
-import { isLevel2SupportedByTs } from "./capabilities.js";
+import { isLevel2SupportedByTs, mappedProfile } from "./capabilities.js";
 import {
   bindingsToTuples,
   buildEngineQuery,
@@ -44,7 +44,7 @@ type PostgresMappedClient = ReturnType<
       >["evaluator"]["createProgram"]
     >[1],
     "read-only",
-    "authorization"
+    "authorization" | "general"
   >
 >;
 
@@ -62,7 +62,10 @@ export class PostgresMappedWorker {
   private pgClient: pg.Client | undefined;
   private closed = false;
 
-  constructor(options: PostgresWorkerOptions = {}) {
+  constructor(
+    options: PostgresWorkerOptions = {},
+    private readonly inline = false,
+  ) {
     this.connectionString = resolvePostgresUrl(options.postgresUrl);
     const prefix = options.schemaPrefix ?? "fuzz_ts";
     const suffix = randomBytes(4).toString("hex");
@@ -73,11 +76,15 @@ export class PostgresMappedWorker {
    * Evaluate one Level 2 (`level === "physical-sql"`, `core-mapped-pg`) SemanticBundle against
    * live PostgreSQL physical tables provisioned in this worker's isolated scratch schema.
    */
-  async evaluate(bundle: SemanticBundle): Promise<RequestResult[]> {
+  async evaluate(
+    bundle: SemanticBundle,
+    generated?: GeneratedClient,
+  ): Promise<TargetRequestResult[]> {
     if (this.closed) {
       throw new Error("PostgresMappedWorker is closed");
     }
-    const support = isLevel2SupportedByTs(bundle, "postgres-mapped");
+    const profile = mappedProfile(bundle);
+    const support = isLevel2SupportedByTs(bundle, "postgres-mapped", profile);
     if (!support.supported) {
       throw new Error(`Unsupported Level 2 bundle for postgres-mapped: ${support.reason}`);
     }
@@ -98,6 +105,7 @@ export class PostgresMappedWorker {
         `CREATE TABLE ${quotedSchema}.${quoteIdent(table.tableName)} (${colDefs.join(", ")})`,
       );
 
+      for (const sql of indexSql(table, quoteIdent)) await conn.query(sql);
       if (table.rows.length === 0 || table.columns.length === 0) continue;
 
       const colsSql = table.columns.map((c) => quoteIdent(c.name)).join(", ");
@@ -117,7 +125,7 @@ export class PostgresMappedWorker {
       );
     }
 
-    const compiled = parseAndCompileProgram(bundle.renderedPolicyVd, { profile: "authorization" });
+    const compiled = parseAndCompileProgram(bundle.renderedPolicyVd, { profile });
     const explicitSchemaTables = new Set(
       bundle.declarations.tables.filter((t) => t.tableName.includes(".")).map((t) => t.tableName),
     );
@@ -130,7 +138,7 @@ export class PostgresMappedWorker {
     );
 
     const client = createClient({
-      profile: "authorization",
+      profile,
       program: bundle.renderedPolicyVd,
       backend: createPostgresBackend({
         adapter: createNodePostgresAdapter(),
@@ -141,22 +149,45 @@ export class PostgresMappedWorker {
 
     await client.verifyTables({ conn });
 
-    const results: RequestResult[] = [];
+    const statements = new Statements();
+    const observed = statements.observe(conn);
+    const generator = this.inline
+      ? createSqlGenerator({
+          policy: bundle.renderedPolicyVd,
+          useSearchPath: true,
+          allowWarnings: true,
+        })
+      : undefined;
+    const root = generated?.createVerdict(createNodePostgresAdapter()).withTx(observed);
+    const results: TargetRequestResult[] = [];
     for (const request of bundle.requests) {
       const evalOpts = buildEvaluationOptions(request);
-      const reqOpts = { ...evalOpts, conn };
-      const opResults: { id: string; result: OperationResult }[] = [];
+      const sdk = root?.bind
+        ? root.bind(
+            Object.fromEntries(
+              Object.entries(request.runtimeBindings).map(([key, value]) => [
+                key.replace(/_([a-z0-9])/g, (_, c: string) => c.toUpperCase()),
+                encodePgScalarParam(value),
+              ]),
+            ),
+          )
+        : root;
+      const reqOpts = { ...evalOpts, conn: observed };
+      const opResults: TargetRequestResult["operations"] = [];
       for (const operation of request.operations) {
         try {
-          const result = await evaluateOperation(
-            client,
-            conn,
-            sources,
-            operation,
-            evalOpts,
-            reqOpts,
-          );
-          opResults.push({ id: operation.id, result });
+          const result = sdk
+            ? await generated!.execute(sdk, request, operation, observed)
+            : await evaluateOperation(
+                client,
+                observed,
+                sources,
+                operation,
+                evalOpts,
+                reqOpts,
+                generator,
+              );
+          opResults.push(output(operation.id, result, await statements.postgres(conn)));
         } catch (error) {
           const code = error instanceof Error && "code" in error ? ` [${error.code}]` : "";
           throw new Error(
@@ -201,7 +232,7 @@ export class PostgresMappedWorker {
 export async function evaluateWithPostgresMapped(
   bundle: SemanticBundle,
   options?: PostgresWorkerOptions,
-): Promise<RequestResult[]> {
+): Promise<TargetRequestResult[]> {
   const worker = new PostgresMappedWorker(options);
   try {
     return await worker.evaluate(bundle);
@@ -217,7 +248,40 @@ async function evaluateOperation(
   operation: BundleOperation,
   evalOpts: ReturnType<typeof buildEvaluationOptions>,
   reqOpts: ReturnType<typeof buildEvaluationOptions> & { conn: pg.Client },
-): Promise<OperationResult> {
+  generator?: SqlGenerator,
+): Promise<TargetOperationResult> {
+  if (generator && (operation.kind === "sql.exists" || operation.kind === "sql.enumerate")) {
+    try {
+      return await inlineSql(generator, conn, sources, operation, evalOpts);
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        operation.kind === "sql.enumerate" &&
+        /mixed PostgreSQL storage/.test(error.message)
+      )
+        return { kind: "unsupported", reason: "mixed-storage-authorized-ids" };
+      if (error instanceof Error && /requires @context relation/.test(error.message))
+        return { kind: "unsupported", reason: "context-relation" };
+      throw error;
+    }
+  }
+  if (operation.kind === "prove")
+    return proofResult(
+      await client.prove(
+        { name: operation.predicate, terms: operation.terms.map(groundValueToTerm) },
+        reqOpts,
+      ),
+    );
+  if (operation.kind === "query") {
+    const { query, freeVarNames } = buildEngineQuery(operation);
+    const rows = await client.query(query, reqOpts);
+    return {
+      kind: "tuples",
+      tuples: bindingsToTuples(rows, freeVarNames),
+    };
+  }
+  if (!("authorize" in client))
+    throw new Error("Authorization operations require the authorization profile");
   switch (operation.kind) {
     case "authorize": {
       const value = await client.authorize(
@@ -257,6 +321,30 @@ async function evaluateOperation(
     }
 
     case "sql.exists": {
+      if (operation.pairs) {
+        if (!operation.pairs.length) return { kind: "tuples", tuples: [] };
+        const physical = (type: string) => postgresHostPhysicalType(type, sources);
+        const params: unknown[] = [];
+        const values = operation.pairs.map((pair, i) => {
+          const slots = pair.map((value) => {
+            params.push(encodePgScalarParam(value));
+            return `$${params.length}::${physical(groundValueType(value))}`;
+          });
+          return `(${i},${slots.join(",")})`;
+        });
+        const { projections, parameters } = pairedFragments(
+          client.sql,
+          operation,
+          evalOpts,
+          physical,
+          params.length + 1,
+        );
+        const rows = await conn.query(
+          `WITH pairs(pair_index,${quoteIdent(operation.actorColumn!)},${quoteIdent(operation.resourceColumn!)}) AS (VALUES ${values.join(",")}) SELECT a.pair_index, ${projections} FROM pairs a JOIN pairs r USING (pair_index)`,
+          [...params, ...parameters],
+        );
+        return pairedResult(operation, rows.rows);
+      }
       const uniqueDomain = canonicalizeValues(operation.candidateDomain);
       const byType = new Map<string, GroundValue[]>();
       for (const candidate of uniqueDomain) {
@@ -285,6 +373,7 @@ async function evaluateOperation(
             physicalType,
             startParameter: valueParams.length + 1,
             correlated: operation.correlated,
+            traversal: operation.traversal,
           },
         );
 
@@ -327,16 +416,79 @@ async function evaluateOperation(
         values: canonicalizeValues(matched),
       };
     }
-
-    case "query": {
-      const { query, freeVarNames } = buildEngineQuery(operation);
-      const rows = await client.query(query, reqOpts);
-      return {
-        kind: "tuples",
-        tuples: bindingsToTuples(rows, freeVarNames),
-      };
-    }
   }
+}
+
+async function inlineSql(
+  generator: SqlGenerator,
+  conn: pg.Client,
+  sources: readonly PolicyFactSource<"postgres">[],
+  op: Extract<BundleOperation, { kind: "sql.exists" | "sql.enumerate" }>,
+  options: ReturnType<typeof buildEvaluationOptions>,
+): Promise<TargetOperationResult> {
+  const physical = (type: string) =>
+    type === "int" ? "bigint" : postgresHostPhysicalType(type, sources);
+  const params: unknown[] = [];
+  const boundInputs: string[] = [];
+  const bind = (value: GroundValue) => {
+    params.push(encodePgScalarParam(value));
+    const placeholder = `$${params.length}::${physical(groundValueType(value))}`;
+    boundInputs.push(placeholder);
+    return placeholder;
+  };
+  const actorType = groundValueType(op.actor);
+  const paired = op.kind === "sql.exists" && op.pairs;
+  if (!paired) bind(op.actor);
+  const actor = paired
+    ? `${actorType}(a.${op.actorColumn}::${physical(actorType)})`
+    : `${actorType}($1::${physical(actorType)})`;
+  const globals = Object.entries(options.runtimeBindings ?? {})
+    .map(([name, term]) => `, ${name} => ${bind(termToGroundValue(term))}`)
+    .join("");
+  const host = boundInputs.length ? `(VALUES (${boundInputs.join(",")})) AS request_inputs` : "";
+  const action = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+  if (op.kind === "sql.enumerate") {
+    const type = op.resourceType;
+    const sql = generator.inlineSql(
+      "ids.sql",
+      `SELECT ids.* FROM ${host} CROSS JOIN LATERAL verdict.authorized_ids(${actor}, ${action(op.action)}, ${type}${globals}) AS ids`,
+    );
+    const result = await conn.query(sql, params);
+    const values = result.rows.map((row) => decodePgCell(Object.values(row)[0], type));
+    return {
+      kind: "values",
+      values: canonicalizeValues(values.filter((v) => domainContains(op.candidateDomain, v))),
+    };
+  }
+  const predicate = (type: string, ref: string, act: string) =>
+    `verdict.is_authorized(${actor}, ${action(act)}, ${type}(${paired ? "r" : "c"}.${ref}::${physical(type)})${globals}${op.correlated ? ", correlated => true" : ""})`;
+  if (op.pairs) {
+    if (!op.pairs.length) return { kind: "tuples", tuples: [] };
+    const values = op.pairs.map(([a, r], i) => `(${i},${bind(a)},${bind(r)})`);
+    const projections = (op.fragments ?? [op]).map(
+      ({ action }, i) =>
+        `${predicate(groundValueType(op.pairs![0]![1]), op.resourceColumn!, action)} AS decision_${i}`,
+    );
+    const sql = generator.inlineSql(
+      "pairs.sql",
+      `WITH pairs(pair_index,${quoteIdent(op.actorColumn!)},${quoteIdent(op.resourceColumn!)}) AS (VALUES ${values.join(",")}) SELECT a.pair_index,${projections.join(",")} FROM pairs a JOIN pairs r USING (pair_index) ${host ? "CROSS JOIN " + host : ""}`,
+    );
+    return pairedResult(op, (await conn.query(sql, params)).rows);
+  }
+  const matched: GroundValue[] = [];
+  const prefix = params.length;
+  for (const type of new Set(op.candidateDomain.map(groundValueType))) {
+    params.length = prefix;
+    const group = canonicalizeValues(op.candidateDomain.filter((v) => groundValueType(v) === type));
+    const values = group.map((v) => `(${bind(v)})`);
+    const sql = generator.inlineSql(
+      "exists.sql",
+      `SELECT c.id FROM (VALUES ${values.join(",")}) AS c(id) CROSS JOIN ${host} WHERE ${predicate(type, "id", op.action)}`,
+    );
+    const result = await conn.query(sql, params);
+    matched.push(...result.rows.map((row) => decodePgCell(row.id, type)));
+  }
+  return { kind: "values", values: canonicalizeValues(matched) };
 }
 
 function postgresColumnDdl(sqlType: string): string {

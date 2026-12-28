@@ -19,12 +19,12 @@ const LEVEL1_POLICY_VD = [
 
 function makeLevel1Bundle(): SemanticBundle {
   return {
-    schemaVersion: "1.0",
+    version: 1,
     seed: "unit-level1",
     level: "deductive",
-    profile: "authorization",
     capabilities: ["core-deductive"],
     declarations: {
+      entities: ["User", "Document"],
       globals: [],
       predicates: [
         { name: "member", kind: "fact", argTypes: ["User", "Document"], acceptContext: false },
@@ -35,6 +35,7 @@ function makeLevel1Bundle(): SemanticBundle {
       helpers: [],
       allows: [
         {
+          id: "allow-read",
           head: {
             predicate: "allow",
             terms: [
@@ -169,6 +170,7 @@ function makeLevel2Bundle(dialect: "pg" | "sqlite"): SemanticBundle {
     level: "physical-sql",
     capabilities: [capability],
     declarations: {
+      entities: ["User", "Document"],
       globals: [],
       predicates: [
         { name: "member", kind: "fact", argTypes: ["User", "Document"], acceptContext: false },
@@ -229,15 +231,130 @@ const expectedOperations = [
   },
 ];
 
+function extendedBundle(dialect: "pg" | "sqlite"): SemanticBundle {
+  const bundle: SemanticBundle = makeLevel2Bundle(dialect);
+  const table = bundle.physicalTables[0]!;
+  table.indexes = [{ name: "by_member", method: "btree", columns: ["user_id", "doc_id"] }];
+  const request = bundle.requests[0]!;
+  const exists = request.operations.find((op) => op.kind === "sql.exists")!;
+  if (exists.kind !== "sql.exists") throw new Error("Missing exists operation");
+  request.operations = [
+    {
+      kind: "prove",
+      id: "member",
+      predicate: "member",
+      terms: [exists.actor, exists.candidateDomain[0]!],
+    },
+    {
+      kind: "prove",
+      id: "missing",
+      predicate: "member",
+      terms: [exists.actor, exists.candidateDomain[1]!],
+    },
+    ...(["correlated", "semi-join"] as const).map((mode) => ({
+      ...exists,
+      id: mode,
+      mode,
+      correlated: mode === "correlated",
+      traversal: "actor" as const,
+      actorColumn: "actor_id",
+      resourceColumn: "resource_id",
+      pairs: exists.candidateDomain.map(
+        (resource) => [exists.actor, resource] as [typeof exists.actor, typeof resource],
+      ),
+      fragments: [{ action: "read" }, { action: "write" }] as [
+        { action: string },
+        { action: string },
+      ],
+    })),
+  ];
+  return bundle;
+}
+
+function expectExtended(results: ReturnType<typeof evaluateWithSqliteSplit>) {
+  const [member, missing, ...pairs] = results[0]!.operations;
+  const actor = { kind: "identity", entityType: "User", id: "alice" };
+  const doc = { kind: "identity", entityType: "Document", id: "d1" };
+  expect(member?.result).toEqual({
+    kind: "proof",
+    value: true,
+    steps: [{ predicate: "member", terms: [actor, doc] }],
+  });
+  expect(missing?.result).toEqual({ kind: "proof", value: false, steps: [] });
+  const yes = { kind: "bool", value: true };
+  const no = { kind: "bool", value: false };
+  for (const operation of pairs) {
+    expect(operation.result).toEqual({
+      kind: "tuples",
+      tuples: [
+        [actor, doc, yes, no],
+        [actor, { ...doc, id: "d2" }, no, no],
+      ],
+    });
+    expect(operation.telemetry?.sql).toHaveLength(1);
+  }
+}
+
+function expectOperations(results: ReturnType<typeof evaluateWithSqliteSplit>) {
+  expect(results).toMatchObject([{ id: "r0", operations: expectedOperations }]);
+  for (const operation of results[0]!.operations) {
+    expect(operation).toMatchObject({
+      telemetry: {
+        sql: expect.arrayContaining([expect.any(String)]),
+        paramCount: expect.any(Number),
+        explain: expect.arrayContaining([expect.any(Object)]),
+      },
+    });
+    expect(operation.telemetry!.sql[0]).not.toMatch(/^EXPLAIN/i);
+  }
+}
+
+function generalBundle(dialect: "pg" | "sqlite"): SemanticBundle {
+  const bundle: SemanticBundle = makeLevel2Bundle(dialect);
+  bundle.renderedPolicyVd = bundle.renderedPolicyVd.replace(
+    /allow\([\s\S]*$/,
+    "allow(user, doc) if member(user, doc);",
+  );
+  if (dialect === "sqlite")
+    bundle.renderedPolicyVd = '@profile("general")\n' + bundle.renderedPolicyVd;
+  bundle.rules.allows = [];
+  bundle.requests[0]!.operations = [
+    {
+      id: "access",
+      kind: "query",
+      predicate: "allow",
+      args: [
+        { bound: { kind: "identity", entityType: "User", id: "alice" } },
+        { free: "doc", typeName: "Document" },
+      ],
+    },
+  ];
+  return bundle;
+}
+
+function expectGeneralQuery(results: ReturnType<typeof evaluateWithSqliteMapped>) {
+  expect(results[0]!.operations[0]).toMatchObject({
+    result: { kind: "tuples", tuples: [[{ kind: "identity", entityType: "Document", id: "d1" }]] },
+    telemetry: { sql: expect.arrayContaining([expect.any(String)]) },
+  });
+}
+
 describe("conformance-worker", () => {
+  it("queries a general policy on SQLite", () => {
+    expectGeneralQuery(evaluateWithSqliteMapped(generalBundle("sqlite")));
+  });
   it("evaluates Level 1 bundles on sqlite-split", () => {
     const results = evaluateWithSqliteSplit(makeLevel1Bundle());
-    expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+    expectOperations(results);
   });
 
   it("evaluates Level 2 bundles on sqlite-mapped", () => {
     const results = evaluateWithSqliteMapped(makeLevel2Bundle("sqlite"));
-    expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+    expectOperations(results);
+  });
+
+  it("returns ordered proof steps and paired decisions on SQLite", () => {
+    expectExtended(evaluateWithSqliteMapped(extendedBundle("sqlite")));
   });
 
   describe("negative validation classification", () => {
@@ -257,10 +374,8 @@ describe("conformance-worker", () => {
     });
 
     it("recognizes SDK validation diagnostics and lets internal exceptions escape", () => {
-      expect(isValidationDiagnostic(new LexError("bad token", { line: 1, column: 1 }))).toBe(true);
-      expect(isValidationDiagnostic(new ParseError("bad syntax", { line: 1, column: 1 }))).toBe(
-        true,
-      );
+      expect(isValidationDiagnostic(new LexError("bad token", 0))).toBe(true);
+      expect(isValidationDiagnostic(new ParseError("bad syntax", 0))).toBe(true);
       expect(isValidationDiagnostic(new CompileError("compile failure"))).toBe(true);
       expect(isValidationDiagnostic(new ProgramValidationError([]))).toBe(true);
 
@@ -285,12 +400,20 @@ describe("conformance-worker", () => {
 
       it("evaluates Level 1 bundles on postgres-1to1", async () => {
         const results = await evaluateWithPostgres1to1(makeLevel1Bundle(), { postgresUrl });
-        expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+        expectOperations(results);
+      });
+
+      it("returns ordered proof steps and paired decisions on PostgreSQL", async () => {
+        expectExtended(await evaluateWithPostgresMapped(extendedBundle("pg"), { postgresUrl }));
+      });
+
+      it("queries a general policy on PostgreSQL", async () => {
+        expectGeneralQuery(await evaluateWithPostgresMapped(generalBundle("pg"), { postgresUrl }));
       });
 
       it("evaluates Level 2 bundles on postgres-mapped", async () => {
         const results = await evaluateWithPostgresMapped(makeLevel2Bundle("pg"), { postgresUrl });
-        expect(results).toEqual([{ id: "r0", operations: expectedOperations }]);
+        expectOperations(results);
       });
     },
   );

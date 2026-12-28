@@ -1,7 +1,9 @@
 #!/usr/bin/env node
+import type { TargetWorkerResponse } from "@useverdict/conformance";
+import { runAotBatch } from "./aot.js";
 import { createInterface } from "node:readline";
-import type { WorkerRequest, WorkerResponse } from "@useverdict/oracle";
-import { isLevel1SupportedByTs, isLevel2SupportedByTs } from "./capabilities.js";
+import type { WorkerRequest } from "@useverdict/oracle";
+import { isLevel1SupportedByTs, isLevel2SupportedByTs, mappedProfile } from "./capabilities.js";
 import type { TsBackend } from "./capabilities.js";
 import { evaluateNegativeVd } from "./negative.js";
 import type { NegativeVdRequest, NegativeVdResponse } from "./negative.js";
@@ -95,9 +97,18 @@ async function runNegativeStdioLoop(): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  const batch = process.argv[2] === "--aot-batch";
+  const inline = process.argv[2] === "--inline-sql";
   let config: CliConfig;
   try {
-    config = parseArgs(process.argv.slice(2));
+    config = parseArgs(
+      inline || batch
+        ? ["--stdio", "--backend", "postgres-mapped", ...process.argv.slice(3)]
+        : process.argv.slice(2),
+    );
+    if ((inline || batch) && config.backend !== "postgres-mapped") {
+      throw new Error("AOT and inline SQL require postgres-mapped");
+    }
     if (config.negativeStdio && config.stdio) {
       throw new Error("Cannot combine --stdio and --negative-stdio");
     }
@@ -112,6 +123,7 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (batch) return runAotBatch(config.postgresUrl);
   if (config.negativeStdio) {
     await runNegativeStdioLoop();
     return;
@@ -124,7 +136,7 @@ async function main(): Promise<void> {
       : undefined;
   const pgMappedWorker =
     backend === "postgres-mapped"
-      ? new PostgresMappedWorker({ postgresUrl: config.postgresUrl })
+      ? new PostgresMappedWorker({ postgresUrl: config.postgresUrl }, inline)
       : undefined;
 
   const cleanup = async () => {
@@ -152,7 +164,7 @@ async function main(): Promise<void> {
     for await (const line of rl) {
       if (!line.trim()) continue;
       let id = "";
-      let response: WorkerResponse;
+      let response: TargetWorkerResponse;
       try {
         const request = JSON.parse(line) as WorkerRequest;
         if (typeof request?.id !== "string" || !request.bundle) {
@@ -163,7 +175,16 @@ async function main(): Promise<void> {
           backend === "sqlite-split" || backend === "postgres-1to1"
             ? isLevel1SupportedByTs(request.bundle, backend)
             : isLevel2SupportedByTs(request.bundle, backend);
-        if (!support.supported) {
+        if (inline && mappedProfile(request.bundle) === "general") {
+          response = {
+            id,
+            ok: false,
+            error: {
+              code: "UNSUPPORTED_CAPABILITY",
+              message: "sqlgen requires the authorization profile",
+            },
+          };
+        } else if (!support.supported) {
           response = {
             id,
             ok: false,
