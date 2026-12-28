@@ -1,5 +1,13 @@
 # @useverdict/sqlite
 
+## 0.3.2
+
+### Patch Changes
+
+- Updated dependencies [a00a522]
+- Updated dependencies [8279dab]
+  - @useverdict/engine@0.3.2
+
 ## 0.3.1
 
 ### Patch Changes

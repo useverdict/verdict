@@ -1,5 +1,14 @@
 # @useverdict/postgres
 
+## 0.3.2
+
+### Patch Changes
+
+- a00a522: Changed relational lowering, SQLite rendering, and PostgreSQL lowering (including mapped join alternatives) to fold sibling inline literal-equality disjunctions into `IN (...)` filters, avoiding duplicate helper joins and redundant `WITH` definitions while annotating folded PostgreSQL values (`[var: "a" | "b"]`) when `sqlComments` is enabled.
+- Updated dependencies [a00a522]
+- Updated dependencies [8279dab]
+  - @useverdict/engine@0.3.2
+
 ## 0.3.1
 
 ### Patch Changes
