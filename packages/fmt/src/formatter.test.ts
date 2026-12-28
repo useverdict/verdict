@@ -83,6 +83,10 @@ describe("inline test formatting", () => {
       'test "comments" {\n  // reason\n  assert role(User:alice);\n  // fixture\n  role(User:bob);\n}\n',
     );
   });
+  it("preserves a blank line after an opening block comment", async () => {
+    const source = 'test "comments" { // setup\n\n  role(User:alice);\n}';
+    expect(await format(source)).toBe('test "comments" { // setup\n\n  role(User:alice);\n}\n');
+  });
 });
 
 describe("Cycle 2: Rules with single-atom bodies", () => {
@@ -164,17 +168,17 @@ describe("Cycle 3: Compound bodies — multi-line formatting", () => {
 });
 
 describe("Cycle 4: Multiple clauses, comments, blank lines", () => {
-  it("separates two clauses with a blank line", async () => {
-    expect(await format("allow(x)\nallow(y)")).toBe("allow(x);\n\nallow(y);\n");
+  it("keeps adjacent clauses together", async () => {
+    expect(await format("allow(x)\nallow(y)")).toBe("allow(x);\nallow(y);\n");
   });
 
-  it("normalizes multiple blank lines between clauses", async () => {
-    expect(await format("allow(x)\n\n\n\nallow(y)")).toBe("allow(x);\n\nallow(y);\n");
+  it("preserves multiple blank lines between clauses", async () => {
+    expect(await format("allow(x)\n\n\n\nallow(y)")).toBe("allow(x);\n\n\n\nallow(y);\n");
   });
 
   it("preserves comment between clauses", async () => {
     expect(await format("allow(x)\n// second rule\nallow(y)")).toBe(
-      "allow(x);\n\n// second rule\nallow(y);\n",
+      "allow(x);\n// second rule\nallow(y);\n",
     );
   });
 
@@ -290,7 +294,7 @@ describe("Cycle 7: Term edge cases", () => {
 
 describe("Cycle 8: Program-level edge cases", () => {
   it("preserves trailing comment after last clause", async () => {
-    expect(await format("allow(x)\n// footer")).toBe("allow(x);\n\n// footer\n");
+    expect(await format("allow(x)\n// footer")).toBe("allow(x);\n// footer\n");
   });
 
   it("handles comment between label and predicate gracefully", async () => {
@@ -328,7 +332,7 @@ describe("fact declaration formatting", () => {
     const source =
       "declare member( User, // actor\n Team) // input\nallow(x) if member(x, Team:eng)";
     const expected =
-      "// actor\ndeclare member(User, Team); // input\n\nallow(x) if\n  member(x, Team:eng);\n";
+      "// actor\ndeclare member(User, Team); // input\nallow(x) if\n  member(x, Team:eng);\n";
     expect(await format(source)).toBe(expected);
     expect(await format(expected)).toBe(expected);
   });
@@ -341,14 +345,14 @@ describe("attribute access and declaration terms", () => {
         'declare has_attribute(user:User,"email",email:string); declare sample(User:marc,_,true); check(user) if approved(user . email) and user . age>=18;',
       ),
     ).toBe(
-      'declare has_attribute(user: User, "email", email: string);\n\ndeclare sample(User:marc, _, true);\n\ncheck(user) if\n  approved(user.email) and\n  user.age >= 18;\n',
+      'declare has_attribute(user: User, "email", email: string);\ndeclare sample(User:marc, _, true);\ncheck(user) if\n  approved(user.email) and\n  user.age >= 18;\n',
     );
   });
 });
 
 describe("program query formatting", () => {
   it("preserves wildcard arguments and qualifiers in program queries", async () => {
-    const expected = "p(*)?;\n\np(x: *)?;\n\np(?x: *)?;\n";
+    const expected = "p(*)?;\np(x: *)?;\np(?x: *)?;\n";
     expect(await format("p(*)?; p(x:*)?; p(?x:*)?;")).toBe(expected);
     expect(await format(expected)).toBe(expected);
   });
@@ -357,7 +361,7 @@ describe("program query formatting", () => {
       await format(
         "role(User:alice);\nall: role( person ) ? // all\ntriple( _, ? value : User, true )?;",
       ),
-    ).toBe("role(User:alice);\n\nall: role(person)?; // all\n\ntriple(_, ?value: User, true)?;\n");
+    ).toBe("role(User:alice);\nall: role(person)?; // all\ntriple(_, ?value: User, true)?;\n");
   });
 });
 
@@ -366,7 +370,7 @@ describe("assertions and regular test scopes", () => {
     const source =
       'assert not p(?x)? contains {p(1), // expected\np(2),};\ntest "local" { declare p(int); p(1); q(x) if p(x); found:q(?x)?; assert q(x) equals {}; }';
     const expected =
-      '// expected\nassert not p(?x)? contains { p(1), p(2) };\n\ntest "local" {\n  declare p(int);\n  p(1);\n  q(x) if\n    p(x);\n  found: q(?x)?;\n  assert q(x) equals {};\n}\n';
+      '// expected\nassert not p(?x)? contains { p(1), p(2) };\ntest "local" {\n  declare p(int);\n  p(1);\n  q(x) if\n    p(x);\n  found: q(?x)?;\n  assert q(x) equals {};\n}\n';
     expect(await format(source)).toBe(expected);
     expect(await format(expected)).toBe(expected);
   });
@@ -377,7 +381,7 @@ describe("fact transition formatting", () => {
     const source =
       'commit {p(1); // inserted\ndelete p(2);}\ndelete // remove\np(1);\ntest "local" {commit {} delete p(2);}';
     const expected =
-      'commit {\n  p(1); // inserted\n  delete p(2);\n}\n\n// remove\ndelete p(1);\n\ntest "local" {\n  commit {\n  }\n  delete p(2);\n}\n';
+      'commit {\n  p(1); // inserted\n  delete p(2);\n}\n// remove\ndelete p(1);\ntest "local" {\n  commit {\n  }\n  delete p(2);\n}\n';
     expect(await format(source)).toBe(expected);
     expect(await format(expected)).toBe(expected);
   });
@@ -399,7 +403,7 @@ it("formats root directives in place and preserves their order on roundtrip", as
   const source = 'authorize(1);\n@database("sqlite")\nauthorize(2);\n@profile ( "general" );';
   const formatted = await format(source);
   expect(formatted).toBe(
-    'authorize(1);\n\n@database("sqlite")\n\nauthorize(2);\n\n@profile("general")\n',
+    'authorize(1);\n@database("sqlite")\nauthorize(2);\n@profile("general")\n',
   );
   expect(await format(formatted)).toBe(formatted);
 });
@@ -418,9 +422,7 @@ const $admin= User : alice ;
 query { let $user = User : // binding
  bob ; }`;
   expect(await format(source)).toBe(`declare $user: User; // input
-
 const $admin = User:alice;
-
 query {
   // binding
   let $user = User:bob;
@@ -436,4 +438,28 @@ it("formats row filters without changing grouping or quoted values", async () =>
     '@table("documents", id: "varchar")\n@where(visible == true and (role != "a b" or "deleted-at" == null))\ndeclare document(Document);\n',
   );
   expect(await format(formatted)).toBe(formatted);
+});
+
+describe("vertical spacing", () => {
+  const cases = [
+    ["adjacent declarations", "declare a(X);\ndeclare b(Y);\n", "declare a(X);\ndeclare b(Y);\n"],
+    ["one blank line", "p(1);\n\np(2);\n", "p(1);\n\np(2);\n"],
+    ["multiple blank lines", "p(1);\n\n\n\np(2);\n", "p(1);\n\n\n\np(2);\n"],
+    ["same-line statements", "p(1); p(2);", "p(1);\np(2);\n"],
+    [
+      "standalone comments",
+      "p(1);\n\n// one\n\n\n// two\np(2);",
+      "p(1);\n\n// one\n\n\n// two\np(2);\n",
+    ],
+    ...['test "t"', "query", "commit"].map((header) => [
+      `${header} block`,
+      `${header} {\np(1); // inline\n\n// comment\n\n\np(2);\n}`,
+      `${header} {\n  p(1); // inline\n\n  // comment\n\n\n  p(2);\n}\n`,
+    ]),
+  ];
+  it.each(cases)("preserves %s", async (_name, source, expected) => {
+    const result = await format(source);
+    expect(result).toBe(expected);
+    expect(await format(result)).toBe(result);
+  });
 });

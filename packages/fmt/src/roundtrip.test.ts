@@ -81,8 +81,8 @@ describe("Roundtrip: formatted output parses to same AST", () => {
 
 describe("contextual mutation keyword labels", () => {
   it.each([
-    ["commit: p(1); delete: p(2); p(x)?;", "commit: p(1);\n\ndelete: p(2);\n\np(x)?;\n"],
-    ["commit: p(x)?; delete: p(?x)?;", "commit: p(x)?;\n\ndelete: p(?x)?;\n"],
+    ["commit: p(1); delete: p(2); p(x)?;", "commit: p(1);\ndelete: p(2);\np(x)?;\n"],
+    ["commit: p(x)?; delete: p(?x)?;", "commit: p(x)?;\ndelete: p(?x)?;\n"],
   ])("preserves keyword labels and program semantics: %s", async (source, expected) => {
     const formatted = await format(source);
     expect(formatted).toBe(expected);
