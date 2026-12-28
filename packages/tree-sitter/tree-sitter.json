@@ -12,7 +12,8 @@
     {
       "name": "verdict",
       "path": ".",
-      "scope": "source.verdict"
+      "scope": "source.verdict",
+      "highlights": "queries/highlights.scm"
     }
   ]
 }

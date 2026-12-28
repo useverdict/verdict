@@ -9,7 +9,9 @@ import {
   rmSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { builtinModules } from "node:module";
+import assert from "node:assert/strict";
 const root = resolve(import.meta.dirname, "..");
 const current = JSON.parse(readFileSync("package.json", "utf8"));
 const temp = mkdtempSync(join(tmpdir(), "verdict-consumer-"));
@@ -122,10 +124,14 @@ try {
  try {const engine=createSqliteEngine({adapter}); const fact={name:'allowed',terms:[{kind:'constant',value:true}]};engine.store.insert(fact);assert.equal(engine.createProgram({rules:[]}).check(fact),true);}finally{adapter.close();}
  import {runSource} from '@useverdict/runtime/node';
  import {format} from '@useverdict/fmt';
+ import {formatTree} from '@useverdict/fmt/browser';
  import {lintProgramWarnings} from '@useverdict/lsp/lint';
  import {createRequire} from 'node:module';
  import {readFileSync} from 'node:fs';
  const require=createRequire(import.meta.url);
+ assert.equal(typeof formatTree,'function');
+ const highlights=readFileSync(require.resolve('@useverdict/tree-sitter/highlights'),'utf8');
+ assert.match(highlights,/"invariant"/); assert.match(highlights,/"assume"/);
  assert.ok(await WebAssembly.compile(readFileSync(require.resolve('@useverdict/tree-sitter/wasm'))));
  assert.ok(runSource('allowed(true);'));
  assert.match(await format('allowed(true);'),/allowed/);
@@ -134,6 +140,36 @@ try {
  `,
   );
   run(process.execPath, ["smoke.mjs"]);
+  if (current.name === "@useverdict/tree-sitter") {
+    const metadata = JSON.parse(
+      readFileSync(join(temp, "node_modules/@useverdict/tree-sitter/tree-sitter.json"), "utf8"),
+    );
+    assert.equal(
+      metadata.grammars.find((grammar) => grammar.name === "verdict")?.highlights,
+      "queries/highlights.scm",
+    );
+  }
+  if (current.name === "@useverdict/fmt") {
+    const visited = new Set();
+    const builtins = new Set(builtinModules.map((name) => name.replace(/^node:/, "")));
+    const visit = (file) => {
+      if (visited.has(file)) return;
+      visited.add(file);
+      const source = readFileSync(file, "utf8");
+      const imports =
+        /(?:\b(?:import|export)\s+(?:[^"']*?\s+from\s*)?|\b(?:import|require)\s*\(\s*)["']([^"']+)["']/g;
+      for (const match of source.matchAll(imports)) {
+        const specifier = match[1];
+        assert.ok(
+          !specifier.startsWith("node:") && !builtins.has(specifier),
+          `${file} imports Node builtin ${specifier}`,
+        );
+        if (specifier.startsWith(".")) visit(resolve(dirname(file), specifier));
+      }
+    };
+    for (const ext of ["mjs", "cjs"])
+      visit(join(temp, `node_modules/@useverdict/fmt/dist/browser.${ext}`));
+  }
   if (current.name === "@useverdict/verify") {
     // Phase 2: execute a real invariant through the packed tarball with the bundled Z3 solver.
     writeFileSync(
