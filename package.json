@@ -26,7 +26,7 @@
     "@electric-sql/pglite": "^0.5.17",
     "@types/node": "^24.19.5",
     "@types/pg": "^8.15.5",
-    "@useverdict/conformance": "0.2.0",
+    "@useverdict/conformance": "0.2.1",
     "@useverdict/engine": "workspace:*",
     "@useverdict/fmt": "workspace:*",
     "@useverdict/language": "workspace:*",
