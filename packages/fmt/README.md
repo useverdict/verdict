@@ -27,6 +27,16 @@ verdict-fmt --write policy.vd
 verdict-fmt --check policy.vd
 ```
 
+## Browser usage
+
+Import `formatTree` from `@useverdict/fmt/browser` to format a Verdict tree parsed with web-tree-sitter:
+
+```ts
+import { formatTree } from "@useverdict/fmt/browser";
+
+const formatted = formatTree(tree);
+```
+
 ## License
 
 Apache-2.0

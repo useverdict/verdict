@@ -28,6 +28,19 @@ const tree = parser.parse('allow(u: User, "read", d: Document) if is_owner(u, d)
 console.log(tree?.rootNode.toString());
 ```
 
+## Syntax highlighting
+
+Load the query alongside the language from the example above:
+
+```ts
+import { readFileSync } from "node:fs";
+import { Query } from "web-tree-sitter";
+
+const source = readFileSync(require.resolve("@useverdict/tree-sitter/highlights"), "utf8");
+const query = new Query(language, source);
+const captures = query.captures(tree!.rootNode);
+```
+
 ## License
 
 Apache-2.0
