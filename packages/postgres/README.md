@@ -97,6 +97,24 @@ const auth = client.sql.isAuthorized(
 );
 ```
 
+For a PostgreSQL query that reads `public.tasks AS t`, pass the table name on the resource column.
+
+```ts
+const canEdit = client.sql.isAuthorized(
+  user,
+  "edit",
+  column("t.id", "Task", { table: "public.tasks" }),
+);
+```
+
+This asserts that `t` refers directly to `public.tasks` with its original column names. Verdict cannot inspect the surrounding query. Use this option only for a direct table reference. The policy must map the same table and types with `@primary_key("id")` on the single-column primary key. With `useSearchPath: true`, use `{ table: "tasks" }` for a mapping resolved through the search path.
+
+Write `ref` as unquoted, dot-separated identifiers. A three-part reference such as `public.tasks.id` must match the asserted schema and table. When the schema comes from the search path, use a two-part reference such as `t.id`.
+
+The `table` option follows PostgreSQL identifier rules. Unquoted ASCII capitals fold to lowercase. Double quotes preserve case, and two consecutive double quotes represent one literal quote. For example, use `column("t.id", "Task", { table: '"Work"."Tasks"' })` for `"Work"."Tasks" AS t`.
+
+The assertion selects a correlated check. Verdict can read the current row's foreign keys and `@where` columns directly. In a locking query at `READ COMMITTED`, PostgreSQL can recheck those columns after a lock wait. Remaining scans, including recursive lookups, still use the statement's original snapshot.
+
 ## Generate a typed client
 
 `verdict generate` reads `verdict.gen.yaml` v1 and can emit runtime catalogs (`catalog:`), ahead-of-time TypeScript clients (`typescript:`), and inlined SQL (`sql:`) from one file. Root `authorize` and `queries` defaults apply to every TypeScript target unless the target overrides them.

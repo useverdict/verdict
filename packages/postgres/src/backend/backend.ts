@@ -80,7 +80,7 @@ const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v21-outer-row",
+  renderer: "postgres-native-columns-v22-outer-row",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
@@ -230,12 +230,12 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
               ? renderArm({ sql: rawRoot, provenance: operatorProvenance(plan.root, renderer) })
               : rawRoot;
           const predicate = distributed ?? `EXISTS (${root})`;
+          const bindOuter = !composition.actorColumn && !isStatic && !capabilities.outerRow;
           const nonnull = composition.actorColumn
             ? `${composition.actorColumn} IS NOT NULL AND ${composition.column} IS NOT NULL`
-            : isStatic
-              ? `${composition.column} IS NOT NULL`
-              : '"verdict_outer_column"."value" IS NOT NULL';
-          const bindOuter = !composition.actorColumn && !isStatic;
+            : bindOuter
+              ? '"verdict_outer_column"."value" IS NOT NULL'
+              : `${composition.column} IS NOT NULL`;
           const outer = `LATERAL (SELECT ${composition.column} AS "value") AS "verdict_outer_column"`;
           const singleProbe =
             distributed === undefined && renderer.disjunctions.hasFilters && !renderer.ctes.length;

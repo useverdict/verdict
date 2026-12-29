@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { column, createClient, identity } from "@useverdict/verdict";
+import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
+import { createPostgresBackend } from "@useverdict/postgres";
+import { createNodePostgresAdapter } from "@useverdict/postgres/adapters/node-postgres";
 import { createSqlGenerator } from "@useverdict/verdict/sqlgen";
 
 const bin = process.env.VERDICT_PG_BIN ?? "/usr/lib/postgresql/16/bin";
@@ -64,18 +68,45 @@ describe.runIf(!!process.env.VERDICT_PG_BIN || existsSync(join(bin, "initdb")))(
       if (socket) rmSync(socket, { recursive: true, force: true });
     });
 
-    it.each([
+    const client = createClient({
+      profile: "authorization",
+      program: policy,
+      backend: createPostgresBackend({
+        adapter: createNodePostgresAdapter(),
+        sources: createFactSources(parseAndCompileProgram(policy), "postgres"),
+      }),
+    });
+    const statements = [
       `SELECT t.id FROM public.tasks t WHERE t.id = $2 AND ${guard} FOR NO KEY UPDATE`,
       `UPDATE public.tasks t SET title = 'changed' WHERE t.id = $2 AND ${guard} RETURNING t.id`,
-    ])("rejects a revoked assignment in %s", async (template) => {
-      const sql = createSqlGenerator({ policy }).inlineSql("tasks.sql", template);
+    ];
+    it.each(
+      statements.flatMap((template) => [
+        { template, mode: "sqlgen", stale: false },
+        { template, mode: "dynamic with table", stale: false },
+        { template, mode: "dynamic without table", stale: true },
+      ]),
+    )("$mode rechecks a revoked assignment in $template", async ({ template, mode, stale }) => {
+      const fragment =
+        mode === "sqlgen"
+          ? undefined
+          : client.sql.isAuthorized(
+              identity("User", bob),
+              "edit",
+              column("t.id", "Task", stale ? undefined : { table: "public.tasks" }),
+              { startParameter: 2 },
+            );
+      const sql = fragment
+        ? template.replace("$2", "$1").replace(guard, fragment.sql)
+        : createSqlGenerator({ policy }).inlineSql("tasks.sql", template);
+      const parameters = fragment ? [task, ...fragment.parameters] : [bob, task];
       await a.query("TRUNCATE tasks");
       await a.query("INSERT INTO tasks VALUES ($1,$2,'original')", [task, bob]);
       await a.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       await a.query("SELECT id FROM tasks WHERE id = $1 FOR NO KEY UPDATE", [task]);
       await b.query("BEGIN ISOLATION LEVEL READ COMMITTED");
       const { pid } = (await b.query("SELECT pg_backend_pid() AS pid")).rows[0];
-      const pending = b.query(sql, [bob, task]);
+      const pending = b.query(sql, parameters);
       try {
         const deadline = Date.now() + 5000;
         while (
@@ -87,9 +118,11 @@ describe.runIf(!!process.env.VERDICT_PG_BIN || existsSync(join(bin, "initdb")))(
         }
         await a.query("UPDATE tasks SET assignee_id = NULL WHERE id = $1", [task]);
         await a.query("COMMIT");
-        expect((await pending).rowCount).toBe(0);
+        expect((await pending).rowCount).toBe(stale ? 1 : 0);
         await b.query("COMMIT");
-        expect((await a.query("SELECT title FROM tasks")).rows).toEqual([{ title: "original" }]);
+        expect((await a.query("SELECT title FROM tasks")).rows).toEqual([
+          { title: stale && template.startsWith("UPDATE") ? "changed" : "original" },
+        ]);
       } finally {
         await a.query("ROLLBACK");
         await pending.catch(() => {});

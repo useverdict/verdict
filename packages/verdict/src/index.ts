@@ -10,6 +10,7 @@ import type { CompositionFragment, SqlMethods } from "./sql.js";
 export { column } from "./sql.js";
 export type {
   SqlColumnReference,
+  SqlColumnOptions,
   SqlCompositionOptions,
   SqlAuthorizedIdsOptions,
   SqlIsAuthorizedOptions,

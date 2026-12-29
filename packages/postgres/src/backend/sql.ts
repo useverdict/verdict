@@ -480,7 +480,7 @@ export class PostgresRenderer {
           }
           if (slot.argumentPosition === this.composition.position) {
             const base =
-              this.composition.actorColumn || this.staticInputs
+              this.composition.actorColumn || this.staticInputs || this.outerRow
                 ? this.composition.column
                 : '"verdict_outer_column"."value"';
             const sql = base + (this.composition.physicalType === "text" ? "::text" : "");
@@ -875,7 +875,9 @@ export class PostgresRenderer {
           key.physicalType === composition.physicalType,
       )
     ) {
-      return identifier(row.qualifier);
+      return row.qualifierSchema
+        ? `${identifier(row.qualifierSchema)}.${identifier(row.qualifier)}`
+        : identifier(row.qualifier);
     }
   }
 

@@ -48,6 +48,7 @@ export type SqlCompositionRequest<T extends SqlPhysicalType> = {
   readonly query: Query;
   readonly position: number;
   readonly column: string;
+  readonly table?: string;
   /** Optional physical type attached directly to the primary outer column. */
   readonly columnPhysicalType?: T;
   /** Optional second outer column (actor at position 0) for two-column correlation. */
@@ -134,9 +135,30 @@ export function compileSqlComposition<
   mappings: readonly PhysicalMapping<T>[],
   hasMappedAllow: boolean,
   prepareCorrelated?: PrepareCorrelatedSql<B>,
+  resolveOuterRow?: (
+    table: string,
+    ref: string,
+    type: GroundType,
+    physicalType: T,
+  ) => B["capabilities"],
 ): SqlFragment<T, D, B["value"], B["component"]> {
   rejectRuntimeConstantOverrides(assembly.runtimeConstants, request.options?.runtimeBindings);
+  if (request.table !== undefined) {
+    if (request.kind !== "exists" || request.position !== 2)
+      throw new TypeError("SQL table assertions require a resource column");
+    if (dialect !== "postgres" || !resolveOuterRow)
+      throw new TypeError("SQL table assertions require PostgreSQL");
+    if (!request.column.includes("."))
+      throw new TypeError("A table assertion requires a qualified resource column");
+  }
   const resolved = resolveCompositionRequest(request, mappings, dialect);
+  if (request.table !== undefined && resolveOuterRow)
+    target = resolveOuterRow(
+      request.table,
+      request.column,
+      resolveColumnType(resolved.qualifier, resolved.candidates, resolved.physicalType),
+      resolved.physicalType,
+    );
   const prepared = prepareComposition(
     assembly,
     target,
@@ -249,6 +271,22 @@ function resolveCompositionRequest<T extends SqlPhysicalType>(
   };
 }
 
+function resolveColumnType<T extends SqlPhysicalType>(
+  qualifier: TermType,
+  candidates: readonly PhysicalMapping<T>[],
+  physicalType: T,
+): GroundType {
+  const matches = candidates.filter((candidate) => candidate.physicalType === physicalType);
+  const type = qualifier.kind !== "any" ? qualifier : matches[0]?.type;
+  if (
+    !type ||
+    (qualifier.kind === "any" && matches.some((match) => !sameTermType(type, match.type)))
+  )
+    throw new TypeError("A correlated SQL column requires an unambiguous logical type qualifier");
+
+  return type;
+}
+
 /** Validate the free output and prepare the backend's selected query shape. */
 function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType>(
   assembly: PolicyPreparation<B>,
@@ -299,20 +337,13 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
   if (kind === "enumerate")
     return { kind: "single", statement: prepare(request.query, enumeration) };
 
-  const { qualifier, candidates } = request;
-  const matches = candidates.filter((candidate) => candidate.physicalType === physicalType);
-  const type = qualifier.kind !== "any" ? qualifier : matches[0]?.type;
-  if (
-    !type ||
-    (qualifier.kind === "any" && matches.some((match) => !sameTermType(type, match.type)))
-  )
-    throw new TypeError("A correlated SQL column requires an unambiguous logical type qualifier");
-
+  const type = resolveColumnType(request.qualifier, request.candidates, physicalType);
   const terms = request.query.terms.slice();
   const forceCorrelated =
     Boolean(options?.correlated) ||
     options?.strategy === "correlated" ||
-    request.actorColumn !== undefined;
+    request.actorColumn !== undefined ||
+    request.table !== undefined;
   const traversal = options?.traversal;
   if (request.dialect === "postgres" && !recursive && !forceCorrelated && traversal !== "actor") {
     const qualifier =
