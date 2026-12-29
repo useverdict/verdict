@@ -6,6 +6,8 @@ export interface SmtSolver {
   solve(
     input: string,
     constants?: ReadonlyMap<string, string>,
+    /** Set to false when only satisfiability is needed. */
+    extractWitness?: boolean,
   ): Promise<{
     status: "sat" | "unsat" | "unknown";
     model?: string;
@@ -23,6 +25,7 @@ export class Z3Solver implements SmtSolver {
   async solve(
     input: string,
     constants?: ReadonlyMap<string, string>,
+    extractWitness = true,
   ): ReturnType<SmtSolver["solve"]> {
     const { Context } = await this.api;
     const context = new Context("verification");
@@ -31,7 +34,7 @@ export class Z3Solver implements SmtSolver {
       solver.set("timeout", 10000);
       solver.fromString(input);
       const status = await solver.check();
-      if (status !== "sat") return { status };
+      if (status !== "sat" || !extractWitness) return { status };
       try {
         if (!(await preserveWitnesses(solver))) return { status };
         const model = solver.model();

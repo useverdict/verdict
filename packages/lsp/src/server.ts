@@ -10,6 +10,7 @@ import { version } from "../package.json";
 import {
   createConnection,
   ProposedFeatures,
+  DiagnosticSeverity,
   TextDocuments,
   TextDocumentSyncKind,
   type InitializeResult,
@@ -18,6 +19,7 @@ import { TextDocument } from "vscode-languageserver-textdocument";
 import { getParser, resolveDefaultParserPaths, type Parser, type ParserPaths } from "./parser.js";
 
 export { resolveDefaultParserPaths, type ParserPaths };
+import { extractAssumptionDiagnostics } from "./semantic-diagnostics.js";
 import { DocumentState } from "./document-state.js";
 import { formatDocument } from "./formatting.js";
 
@@ -62,6 +64,7 @@ export function startServer(options: ServerOptions): void {
         : createConnection(ProposedFeatures.all);
   const documents = new TextDocuments(TextDocument);
 
+  let assumptionChecks = Promise.resolve();
   /** Per-document parse trees, keyed by document URI. */
   const documentStates = new Map<string, DocumentState>();
 
@@ -111,10 +114,27 @@ export function startServer(options: ServerOptions): void {
       state.update([{ text: source }], source);
     }
 
-    connection.sendDiagnostics({
-      uri,
-      diagnostics: state.getDiagnostics(),
-    });
+    const diagnostics = state.getDiagnostics();
+    connection.sendDiagnostics({ uri, diagnostics });
+    if (
+      diagnostics.some((d) => d.severity === DiagnosticSeverity.Error) ||
+      !source.includes("assume") ||
+      !source.includes("verify")
+    )
+      return;
+
+    // Serialize Z3 lifetimes and discard results for edited or closed documents.
+    const version = event.document.version;
+    const current = () =>
+      documents.get(uri)?.version === version && documentStates.get(uri) === state;
+    assumptionChecks = assumptionChecks
+      .then(async () => {
+        if (!current()) return;
+        const issues = await extractAssumptionDiagnostics(source);
+        if (current() && issues.length)
+          connection.sendDiagnostics({ uri, diagnostics: [...diagnostics, ...issues] });
+      })
+      .catch((error) => connection.console.error(String(error)));
   });
 
   connection.onHover(

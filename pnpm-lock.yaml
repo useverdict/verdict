@@ -359,6 +359,9 @@ importers:
       '@useverdict/tree-sitter':
         specifier: workspace:*
         version: link:../tree-sitter
+      '@useverdict/verify':
+        specifier: workspace:*
+        version: link:../verify
       vscode-languageserver:
         specifier: ^9.0.1
         version: 9.0.1
