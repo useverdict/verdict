@@ -34,12 +34,13 @@ const program = `@database("postgres")
     belongs_to(folder, $org_id) and has_permission(user, action, folder);
   allow(user: User, "manage", org: Organization) if user_role(user, $other_role) and org = $org_id;
   deny(user: User, _, _) if is_suspended(user);`;
-function clientFor(source = program) {
+function clientFor(source = program, useSearchPath = false) {
   return createClient({
     profile: "authorization",
     program: source,
     backend: createPostgresBackend({
       adapter: createNodePostgresAdapter(),
+      useSearchPath,
       sources: createFactSources(parseAndCompileProgram(source), "postgres"),
     }),
   });
@@ -328,6 +329,13 @@ it("correlates both outer columns in SQLite, including null checks", () => {
         }),
       ),
     });
+    expect(() =>
+      client.sql.isAuthorized(
+        column("u.id", "User"),
+        "read",
+        column("d.id", "Document", { table: "docs" }),
+      ),
+    ).toThrow(/PostgreSQL/);
     const fragment = client.sql.isAuthorized(
       column("u.id", "User"),
       "read",
@@ -568,6 +576,265 @@ allow(u: User, "edit", d: Document) if has_role(u, role, org) and (role = "admin
     }
     expect(probe.sql).toContain(`[role: "admin" | "editor's"]`);
     expect(ids.sql).toContain(`[role: "admin" | "editor's"]`);
+  } finally {
+    await db.close();
+  }
+});
+
+const taskPolicy = `
+@database("postgres")
+@table("tasks", id: "text", assignee_id: "text") @primary_key("id") @where(deleted_at == null)
+declare assigned(Task, User);
+@table("tasks", id: "text", parent_id: "text") @primary_key("id")
+declare parent(Task, Task);
+@table("tasks", id: "text", project_id: "text") @primary_key("id")
+declare project(Task, Project);
+@table("projects", id: "text", owner_id: "text")
+declare owner(Project, User);
+allow(u, "both", t) if assigned(t, u) and project(t, p) and owner(p, u);
+allow(u, "edit", t) if assigned(t, u);
+allow(u, "inherit", t) if parent(t, p) and assigned(p, u);
+allow(u, "view", t) if project(t, p) and owner(p, u);
+allow(u, "read", t) if assigned(t, u) or (project(t, p) and owner(p, u));
+`;
+
+const taskColumn = (ref = "t.id", table = "public.tasks") => column(ref, "Task", { table });
+const taskScan = 'FROM "public"."tasks"';
+
+it("isolates root table assertions and aliases on the same client", () => {
+  const client = clientFor(taskPolicy);
+  const sql = (resource: ReturnType<typeof column>) =>
+    client.sql.isAuthorized(actor, "edit", resource).sql;
+  expect(sql(column("t.id", "Task"))).toContain(taskScan);
+  for (const alias of ["t", "t2"]) {
+    const predicate = sql(taskColumn(alias + ".id"));
+    expect(predicate).not.toContain(taskScan);
+    expect(predicate).toContain('"' + alias + '"."assignee_id"');
+    expect(predicate).toContain('"' + alias + '"."deleted_at"');
+  }
+  expect(sql(column("t.id", "Task"))).toContain(taskScan);
+});
+
+it("distinguishes two asserted tables with the same alias and resource type", () => {
+  const client = clientFor(
+    taskPolicy +
+      `
+    @table("archived_tasks", id: "text", owner_id: "text") @primary_key("id")
+    declare archived(Task, User);
+    allow(u,"edit",t) if archived(t,u);
+  `,
+  );
+  const sql = (table: string) =>
+    client.sql.isAuthorized(actor, "edit", taskColumn("t.id", table)).sql;
+  expect(sql("tasks")).toContain('"t"."assignee_id"');
+  expect(sql("tasks")).toContain('FROM "public"."archived_tasks"');
+  expect(sql("archived_tasks")).toContain('"t"."owner_id"');
+  expect(sql("archived_tasks")).toContain(taskScan);
+});
+
+it.each([false, true])(
+  "uses the outer foreign key and row filter with correlated = %s",
+  (correlated) => {
+    const client = clientFor(taskPolicy);
+    const sql = client.sql.isAuthorized(actor, "both", taskColumn(), { correlated }).sql;
+    expect(sql).not.toContain(taskScan);
+    expect(sql).toContain('"t"."project_id"');
+    expect(sql).toContain('"t"."deleted_at"');
+    expect(sql).toContain('FROM "public"."projects"');
+  },
+);
+
+it("correlates two columns and guards both against NULL", () => {
+  const sql = clientFor(taskPolicy).sql.isAuthorized(
+    column("u.id", "User"),
+    "edit",
+    taskColumn(),
+  ).sql;
+  expect(sql).not.toContain(taskScan);
+  expect(sql).toContain('"u"."id" IS NOT NULL AND "t"."id" IS NOT NULL');
+  expect(sql).toContain('"t"."assignee_id"');
+});
+
+it("keeps the non-root parent lookup", () => {
+  const sql = clientFor(taskPolicy).sql.isAuthorized(actor, "inherit", taskColumn()).sql;
+  expect(sql.split(taskScan)).toHaveLength(2);
+  expect(sql).toContain('"t"."parent_id"');
+});
+
+it("executes a keyed hierarchy under every traversal and resolves shared CTEs", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  try {
+    await db.exec(`CREATE TABLE tasks(id text PRIMARY KEY, parent_id text, assignee_id text, deleted_at text);
+      INSERT INTO tasks VALUES ('a',NULL,'bob',NULL), ('b','a',NULL,NULL), ('c','b',NULL,NULL), ('d',NULL,'other',NULL)`);
+    const client = clientFor(
+      taskPolicy +
+        `
+      access(u,t) if assigned(t,u);
+      access(u,t) if parent(t,p) and access(u,p);
+      allow(u,"follow",t) if access(u,t);
+
+    `,
+    );
+    const execute = async (action: string, traversal: "auto" | "resource" | "actor") => {
+      const fragment = client.sql.isAuthorized(identity("User", "bob"), action, taskColumn(), {
+        traversal,
+      });
+      expect(fragment.sql).toContain(taskScan);
+      const result = await db.query(
+        `SELECT t.id FROM tasks t WHERE ${fragment.sql} ORDER BY t.id`,
+        [...fragment.parameters],
+      );
+      expect(result.rows).toEqual([{ id: "a" }, { id: "b" }, { id: "c" }]);
+    };
+    for (const traversal of ["auto", "resource", "actor"] as const)
+      await execute("follow", traversal);
+    const shared = clientFor(
+      taskPolicy +
+        `
+      visible(u,t) if assigned(t,u);
+      visible(u,t) if parent(t,p) and assigned(p,u);
+      allow(u,"shared",t) if visible(u,t);
+      allow(u,"shared",t) if parent(t,p) and visible(u,p);
+    `,
+    ).sql.isAuthorized(identity("User", "bob"), "shared", taskColumn());
+    expect(shared.sql).toContain("WITH RECURSIVE");
+    const result = await db.query(`SELECT t.id FROM tasks t WHERE ${shared.sql} ORDER BY t.id`, [
+      ...shared.parameters,
+    ]);
+    expect(result.rows).toEqual([{ id: "a" }, { id: "b" }, { id: "c" }]);
+  } finally {
+    await db.close();
+  }
+});
+
+it("resolves quoted and default schemas and preserves three-part references", () => {
+  const client = clientFor(taskPolicy);
+  for (const table of ['"public"."tasks"', "tasks"]) {
+    const sql = client.sql.isAuthorized(actor, "edit", taskColumn("public.tasks.id", table)).sql;
+    expect(sql).toContain('"public"."tasks"."assignee_id"');
+    expect(sql).not.toContain(taskScan);
+  }
+  for (const ref of ["archive.tasks.id", "public.projects.id"]) {
+    expect(() => client.sql.isAuthorized(actor, "edit", taskColumn(ref))).toThrow(
+      /match the asserted table/,
+    );
+  }
+  const search = clientFor(taskPolicy, true);
+  expect(search.sql.isAuthorized(actor, "edit", taskColumn("tasks.id", "tasks")).sql).toContain(
+    '"tasks"."assignee_id"',
+  );
+  expect(() => search.sql.isAuthorized(actor, "edit", taskColumn())).toThrow(/@primary_key/);
+  expect(() =>
+    search.sql.isAuthorized(actor, "edit", taskColumn("public.tasks.id", "tasks")),
+  ).toThrow(/match the asserted table/);
+});
+
+it("folds only unquoted ASCII letters and preserves quoted table names", () => {
+  const query = (mapping: string, table: string) =>
+    clientFor(taskPolicy.replaceAll('"tasks"', JSON.stringify(mapping))).sql.isAuthorized(
+      actor,
+      "edit",
+      taskColumn("t.id", table),
+    ).sql;
+  expect(query("tasks", "PUBLIC.TASKS")).toContain('"t"."assignee_id"');
+  expect(query("Équipe", "ÉQUIPE")).toContain('"t"."assignee_id"');
+  expect(() => query("équipe", "Équipe")).toThrow(/@primary_key/);
+  expect(query('Work.Task"Log', '"Work"."Task""Log"')).toContain('"t"."assignee_id"');
+  expect(() => query('Work.Task"Log', 'work."Task""Log"')).toThrow(/@primary_key/);
+  expect(() => column('"t".id', "Task", { table: "tasks" })).toThrow(/identifier/);
+});
+
+it("binds runtime and context values at the requested offset", () => {
+  const client = clientFor(
+    taskPolicy +
+      `
+ declare $project: Project;
+ @context declare active(User);
+ allow(u,"review",t) if assigned(t,u) and project(t,$project) and active(u);
+ `,
+  );
+  const fragment = client.sql.isAuthorized(actor, "review", taskColumn(), {
+    startParameter: 5,
+    runtimeBindings: { project: identity("Project", "p") },
+    contextFacts: [{ name: "active", terms: [actor] }],
+  });
+  expect(fragment.sql).not.toContain(taskScan);
+  expect(fragment.sql).toContain("$5");
+  expect(fragment.parameters).toContain('{"p"}');
+  expect(fragment.nextParameter).toBe(5 + fragment.parameters.length);
+});
+
+it("preserves positional physical types and accepts options with a table", () => {
+  const client = clientFor(taskPolicy.replaceAll('"text"', '"uuid"'));
+  const legacy = column("t.id", "Task", "uuid");
+  expect(legacy).toEqual(column("t.id", "Task", { physicalType: "uuid" }));
+  expect(client.sql.isAuthorized(actor, "edit", legacy).sql).toContain(taskScan);
+  const resource = column("t.id", "Task", { physicalType: "uuid", table: "public.tasks" });
+  expect(client.sql.isAuthorized(actor, "edit", resource).sql).not.toContain(taskScan);
+});
+
+it.each(["", "  ", "a.b.c", "a..b", "tasks;", '"tasks', "a.", '""', "x".repeat(64)])(
+  "rejects malformed table %j",
+  (table) => {
+    expect(() =>
+      clientFor(taskPolicy).sql.isAuthorized(actor, "edit", taskColumn("t.id", table)),
+    ).toThrow(/table/i);
+  },
+);
+
+it("rejects invalid assertions even for absent actions", () => {
+  const client = clientFor(taskPolicy);
+  for (const resource of [
+    taskColumn("t.id", "unknown"),
+    taskColumn("t.id", "archive.tasks"),
+    taskColumn("t.parent_id"),
+    column("t.id", "User", { table: "tasks" }),
+  ]) {
+    expect(() => client.sql.isAuthorized(actor, "missing", resource)).toThrow(/@primary_key/);
+  }
+  const mixed = clientFor(
+    taskPolicy +
+      `
+    @table("archived_tasks", id: "uuid") @primary_key("id")
+    declare archived(Task);
+  `,
+  );
+  expect(() =>
+    mixed.sql.isAuthorized(
+      actor,
+      "edit",
+      column("t.id", "Task", { physicalType: "uuid", table: "tasks" }),
+    ),
+  ).toThrow(/@primary_key/);
+  const noKey = clientFor(taskPolicy.replaceAll('@primary_key("id")', ""));
+  expect(() => noKey.sql.isAuthorized(actor, "edit", taskColumn())).toThrow(/@primary_key/);
+  expect(() => client.sql.isAuthorized(actor, "edit", taskColumn("id"))).toThrow(/qualified/);
+  for (const resource of [identity("Task", "a"), taskColumn()]) {
+    expect(() =>
+      client.sql.isAuthorized(column("u.id", "User", { table: "users" }), "edit", resource),
+    ).toThrow(/resource/);
+  }
+});
+
+it("rejects a null-extended task even when the row filter accepts NULL", async () => {
+  const { PGlite } = await import("@electric-sql/pglite");
+  const db = new PGlite();
+  try {
+    await db.exec(
+      "CREATE TABLE tasks(id text PRIMARY KEY, assignee_id text, deleted_at text); INSERT INTO tasks VALUES ('a','bob',NULL), ('b','bob','deleted')",
+    );
+    const fragment = clientFor(taskPolicy).sql.isAuthorized(
+      identity("User", "bob"),
+      "edit",
+      taskColumn("verdict_outer_column.id"),
+    );
+    const result = await db.query(
+      `SELECT verdict_outer_column.id FROM (VALUES ('a'), ('b'), ('missing')) v(id)
+ LEFT JOIN public.tasks verdict_outer_column ON verdict_outer_column.id = v.id WHERE ${fragment.sql}`,
+      [...fragment.parameters],
+    );
+    expect(result.rows).toEqual([{ id: "a" }]);
   } finally {
     await db.close();
   }

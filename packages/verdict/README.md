@@ -122,6 +122,20 @@ const auth = client.sql.isAuthorized(column("u.id", "User"), "read", column("d.i
 });
 ```
 
+For a PostgreSQL query that reads `public.tasks AS t`, pass the table name on the resource column.
+
+```ts
+const canEdit = client.sql.isAuthorized(
+  user,
+  "edit",
+  column("t.id", "Task", { table: "public.tasks" }),
+);
+```
+
+This asserts that `t` refers directly to `public.tasks` with its original column names. Verdict cannot inspect the surrounding query. Use this option only for a direct table reference. The policy must map the same table and types with `@primary_key("id")` on the single-column primary key. With `useSearchPath: true`, use `{ table: "tasks" }` for a mapping resolved through the search path.
+
+The assertion selects a correlated check. Verdict can read the current row's foreign keys and `@where` columns directly. In a locking query at `READ COMMITTED`, PostgreSQL can recheck those columns after a lock wait. Remaining scans, including recursive lookups, still use the statement's original snapshot.
+
 `client.sql.authorizedIds(actor, action, wildcard("Document"))` returns a one-column fragment of distinct authorized IDs for `IN` or `JOIN` composition.
 
 ## Generate a typed client
@@ -259,11 +273,11 @@ Suppress intentional exceptions with `-- verdict-sql: allow(<code>)` before the 
 - **`enforce(actor, action, resource, options?)`**: Resolves when allowed, or throws `options.error`, the client default `error`, or `AuthorizationDeniedError`.
 - **`enumerate(actor, action, resource, options?)`**: Replaces one position with `wildcard(type?)` or `null` and returns the matching values as a `Set` (supports `{ limit, overflow: "throw" | "truncate" }`).
 - **`filter(actor, action, items, options?)`**: Filters a candidate array in input order (pass `{ mapResource, chunkSize }` for domain objects).
-- **`sql.isAuthorized(...)`**: Compiles a boolean SQL fragment (`{ sql, parameters }`) from one or two `column(ref, type?, physicalType?)` references. Supports `{ correlated, traversal }`.
+- **`sql.isAuthorized(...)`**: Compiles a boolean SQL fragment (`{ sql, parameters }`) from one or two `column(ref, type?, physicalTypeOrOptions?)` references. Supports `{ correlated, traversal }`.
 - **`sql.authorizedIds(...)`**: Compiles a one-column distinct ID fragment using `wildcard(type)` for `IN` or `JOIN` composition.
 - **`check` / `query` / `prove`** evaluate general rules (`check`, `query`) and show the matching facts behind a decision (`prove`).
 - **`verifyTables`** checks that the tables, views, and mapped columns declared with `@table(...)` exist and that their column types match. PostgreSQL also checks deterministic collations on `text` columns and native `timestamptz` columns for `timestamptz:s` / `timestamptz:ms`. Both SQL backends check read access with `SELECT ... LIMIT 0` and report mismatches in a `TableVerificationError`.
-- **Value helpers**: `identity(type, id)`, `constant(value)`, `fact(name, ...terms)` (for per-request `options.contextFacts`), `wildcard(type?)`, and `column(ref, type?, physicalType?)`.
+- **Value helpers**: `identity(type, id)`, `constant(value)`, `fact(name, ...terms)` (for per-request `options.contextFacts`), `wildcard(type?)`, and `column(ref, type?, physicalTypeOrOptions?)`.
 - **AOT and SQL generation**: `@useverdict/verdict/aot` provides the compiler-free runtime used by generated clients; `@useverdict/verdict/sqlgen` provides `createSqlGenerator`, `formatSql`, and host-SQL lint types.
 
 ## License

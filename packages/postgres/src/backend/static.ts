@@ -34,6 +34,7 @@ export type PostgresOuterRow = {
   readonly table: string;
   readonly key: string;
   readonly qualifier: string;
+  readonly qualifierSchema?: string;
   readonly type: string;
 };
 

@@ -19,6 +19,7 @@ import type {
 } from "@useverdict/engine/internal";
 import type { PostgresBackendTypes, PostgresCapabilities } from "./backend.js";
 import type { PostgresCompilationOptions } from "./preparation.js";
+import { typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { createPostgresPolicyEvaluator } from "./evaluation.js";
 import type {
@@ -154,6 +155,38 @@ function assemblePostgres<P extends object>(
               mappings,
               hasMappedAllow,
               prepareCorrelatedPostgresDecision,
+              (name, ref, type, physicalType) => {
+                const [schema, table] = parseTable(name, capabilities.useSearchPath);
+                const [key, qualifier, qualifierSchema] = ref.split(".").reverse();
+                if (
+                  qualifierSchema !== undefined &&
+                  (qualifierSchema !== schema || qualifier !== table)
+                )
+                  throw new TypeError(
+                    "A three-part resource column must match the asserted table and its resolved schema",
+                  );
+                const tag = typeTag(type);
+                const matched = sources.some(
+                  (source) =>
+                    source.schema === schema &&
+                    source.table === table &&
+                    source.primaryKey === key &&
+                    source.terms.some(
+                      (term) =>
+                        term.column === key &&
+                        typeTag(term.type) === tag &&
+                        term.physicalType === physicalType,
+                    ),
+                );
+                if (!matched)
+                  throw new TypeError(
+                    `Table "${name}" must match a policy @table declaring @primary_key("${key}") with the resource's logical and physical types`,
+                  );
+                return {
+                  ...capabilities,
+                  outerRow: { schema, table, key, qualifier, qualifierSchema, type: tag },
+                };
+              },
             ),
         });
       },
@@ -176,3 +209,23 @@ const prepareCorrelatedPostgresDecision: PrepareCorrelatedSql<PostgresBackendTyp
     ? { kind: "single", statement: allow }
     : { kind: "allow-with-deny", allow, deny };
 };
+
+function parseTable(name: string, useSearchPath?: boolean): [string, string] {
+  const parts = name.match(/"(?:[^"]|"")*"|[\p{L}_][\p{L}\p{M}\p{N}_$]*/gu);
+  if (!parts || parts.length > 2 || parts.join(".") !== name)
+    throw new TypeError("Invalid PostgreSQL table identifier");
+  const identifiers = parts.map((part) =>
+    part.startsWith('"')
+      ? part.slice(1, -1).replaceAll('""', '"')
+      : part.replace(/[A-Z]/g, (letter) => letter.toLowerCase()),
+  );
+  if (
+    identifiers.some(
+      (part) => !part.trim() || part.includes("\0") || new TextEncoder().encode(part).length > 63,
+    )
+  )
+    throw new TypeError("Invalid PostgreSQL table identifier");
+  return identifiers.length === 2
+    ? [identifiers[0], identifiers[1]]
+    : [useSearchPath ? "" : "public", identifiers[0]];
+}

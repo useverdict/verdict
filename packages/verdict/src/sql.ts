@@ -19,11 +19,16 @@ export type {
   SqlTraversalDirection,
 } from "@useverdict/engine/internal";
 
-export type SqlColumnReference = {
+export type SqlColumnOptions = {
+  readonly physicalType?: SqlPhysicalType;
+  /** Assert that this qualified outer resource column belongs directly to the named physical PostgreSQL table (with unmodified column names). */
+  readonly table?: string;
+};
+
+export type SqlColumnReference = SqlColumnOptions & {
   readonly kind: "column";
   readonly ref: string;
   readonly type?: string;
-  readonly physicalType?: SqlPhysicalType;
 };
 
 export type SqlAuthorizedIdsOptions<T extends SqlPhysicalType = SqlPhysicalType> =
@@ -65,6 +70,9 @@ export type SqlMethods<F extends CompositionFragment> = {
   /**
    * Compile an authorization predicate referencing one or two outer SQL columns.
    * Passing `column(...)` for both actor and resource correlates both columns directly.
+   * A PostgreSQL resource column with `table` requests a correlated check against
+   * the current row. The caller must ensure the qualifier names that table directly.
+   * @throws TypeError for an invalid table assertion or a missing matching primary key.
    */
   isAuthorized(
     ...args: [...SqlIsAuthorizedArguments, options?: SqlIsAuthorizedOptions<F["physicalType"]>]
@@ -73,21 +81,30 @@ export type SqlMethods<F extends CompositionFragment> = {
 
 /**
  * Select one outer column for correlated authorization.
- * @param ref Column name with optional table alias or schema and table qualifiers.
+ * @param ref Unquoted, dot-separated identifiers such as `id`, `t.id`, or `public.tasks.id`.
  * @param type Logical Verdict qualifier, when the mapped sources are ambiguous.
- * @param physicalType Optional SQL physical type for this column (required per column when correlating two columns with ambiguous mappings).
+ * @param physicalTypeOrOptions SQL physical type or column options. Use `table` only for a PostgreSQL resource key declared with `@primary_key`.
+ * Table and schema names accept PostgreSQL double quotes to preserve case, as in
+ * `column("t.id", "Task", { table: '"Work"."Tasks"' })`. Unquoted ASCII capitals fold to lowercase.
  * @returns An identifier reference for `client.sql.isAuthorized`.
  */
 export function column(
   ref: string,
   type?: string,
-  physicalType?: SqlPhysicalType,
+  physicalTypeOrOptions?: SqlPhysicalType | SqlColumnOptions,
 ): SqlColumnReference {
+  const { physicalType, table } =
+    typeof physicalTypeOrOptions === "object" && physicalTypeOrOptions !== null
+      ? physicalTypeOrOptions
+      : { physicalType: physicalTypeOrOptions };
+  if (table !== undefined && (typeof table !== "string" || !table.trim()))
+    throw new TypeError("Expected a nonempty PostgreSQL table name");
   quoteSqlCompositionIdentifier(ref, 3);
   if (type !== undefined && (typeof type !== "string" || !type))
     throw new TypeError("SQL column type must be a nonempty qualifier");
   return Object.freeze({
     kind: "column",
+    ...(table === undefined ? {} : { table }),
     ref,
     ...(type === undefined ? {} : { type }),
     ...(physicalType === undefined ? {} : { physicalType }),
@@ -137,9 +154,11 @@ export function sqlMethods<F extends CompositionFragment>(
         throw new TypeError(
           "SQL isAuthorized requires at least one outer column and a bound action",
         );
+      if (actorColumn && actor.table !== undefined)
+        throw new TypeError("SQL table assertions are only supported on the resource column");
       if (actorColumn && resourceColumn) {
         const validatedActor = column(actor.ref, actor.type, actor.physicalType);
-        const validatedResource = column(resource.ref, resource.type, resource.physicalType);
+        const validatedResource = column(resource.ref, resource.type, resource);
         const actorVar = {
           kind: "variable" as const,
           name: "actor",
@@ -159,6 +178,7 @@ export function sqlMethods<F extends CompositionFragment>(
           query,
           position: 2,
           column: validatedResource.ref,
+          table: validatedResource.table,
           ...(validatedResource.physicalType === undefined
             ? {}
             : { columnPhysicalType: validatedResource.physicalType as F["physicalType"] }),
@@ -172,7 +192,7 @@ export function sqlMethods<F extends CompositionFragment>(
         });
       }
       const reference = actorColumn ? actor : (resource as SqlColumnReference);
-      const validated = column(reference.ref, reference.type, reference.physicalType);
+      const validated = column(reference.ref, reference.type, reference);
       const placeholder = validated.type === undefined ? null : { type: validated.type };
       const { query } = enumerationQuery(
         actorColumn ? placeholder : actor,
@@ -184,6 +204,7 @@ export function sqlMethods<F extends CompositionFragment>(
         query,
         position: actorColumn ? 0 : 2,
         column: validated.ref,
+        table: validated.table,
         ...(validated.physicalType === undefined
           ? {}
           : { columnPhysicalType: validated.physicalType as F["physicalType"] }),

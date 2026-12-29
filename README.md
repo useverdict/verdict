@@ -136,6 +136,20 @@ const auth = client.sql.isAuthorized(column("u.id", "User"), "read", column("d.i
 });
 ```
 
+For a PostgreSQL query that reads `public.tasks AS t`, pass the table name on the resource column.
+
+```ts
+const canEdit = client.sql.isAuthorized(
+  user,
+  "edit",
+  column("t.id", "Task", { table: "public.tasks" }),
+);
+```
+
+This asserts that `t` refers directly to `public.tasks` with its original column names. Verdict cannot inspect the surrounding query. Use this option only for a direct table reference. The policy must map the same table and types with `@primary_key("id")` on the single-column primary key. With `useSearchPath: true`, use `{ table: "tasks" }` for a mapping resolved through the search path.
+
+The assertion selects a correlated check. Verdict can read the current row's foreign keys and `@where` columns directly. In a locking query at `READ COMMITTED`, PostgreSQL can recheck those columns after a lock wait. Remaining scans, including recursive lookups, still use the statement's original snapshot.
+
 `client.sql.authorizedIds(actor, action, wildcard("Document"))` returns a one-column fragment of distinct authorized IDs for `IN` or `JOIN` composition.
 
 Routing single-resource checks through `authorize` and `enforce` gives your application one place for structured audit logs, denial metrics, and distinguishing a denied request (`403`) from a missing record (`404`). Baking an authorization predicate into single-row `GET`, `UPDATE`, or `DELETE` statements turns denials into silent `0 rows` results, prevents request-scoped `@context` facts, and exposes surrounding `OR`, `LEFT JOIN ... ON`, or `ON CONFLICT DO UPDATE` clauses to SQL precedence mistakes. Treat single-row or mutation SQL inlining as a specialized escape hatch rather than the default pattern.

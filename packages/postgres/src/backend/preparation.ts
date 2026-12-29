@@ -127,6 +127,8 @@ export function createPostgresPolicyPreparation(
         contextUuidTags,
         key: JSON.stringify([
           base.key,
+          // postgresSqlIdentity and executable validation share this capability key.
+          ...(base.outerRow ? [base.outerRow] : []),
           contextUuidTags,
           [
             ...new Set(
