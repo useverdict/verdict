@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildConformanceReport,
+  classifySeeds,
   summarizeBaseline,
   formatWorkflowAnnotation,
   renderJobSummary,
@@ -41,7 +42,7 @@ const report = (failed: number, signature: string) =>
             requested: 20,
             completed: 20,
             passed: 20 - failed,
-            failed,
+            newFailed: failed,
             skipped: 0,
             signatures: failed ? { [signature]: failed } : {},
           },
@@ -55,7 +56,7 @@ describe("conformance report", () => {
     const baseline = report(11, "old");
     const current = report(1, "new");
     expect(compareConformanceReports(current, baseline).status).toBe("regressed");
-    expect(renderConformanceComment(current, baseline)).toContain("+1 regressed, -11 resolved");
+    expect(renderConformanceComment(current, baseline)).toContain("+1 new failed");
   });
   it("fails incomplete suites", () => {
     const current = report(0, "");
@@ -67,13 +68,13 @@ describe("conformance report", () => {
 it("shows resolved signatures and target count changes", () => {
   const text = renderConformanceComment(report(0, ""), report(11, "old"));
   expect(text).toContain("All passing");
-  expect(text).toContain("**+11 passed, -11 failed**");
+  expect(text).toContain("**+11 passed, -11 new failed**");
   expect(text).toContain("**-11 (resolved)**");
 });
 
 it("shows failures without a baseline", () => {
-  expect(renderConformanceComment(report(1, "old"))).toContain("Failing");
-  expect(compareConformanceReports(report(1, "old"), null).status).toBe("failing-no-baseline");
+  expect(renderConformanceComment(report(1, "old"))).toContain("Regressed (+1 new failed)");
+  expect(compareConformanceReports(report(1, "old"), null).status).toBe("regressed");
 });
 
 it("bounds and sanitizes diagnostics and tables", () => {
@@ -150,10 +151,10 @@ it("creates then updates the sticky bot comment for a verified fork PR", async (
   expect(writes).toEqual(["POST /issues/42/comments", "PATCH /issues/comments/123"]);
 });
 
-it("classifies a partial fix as improved and an incomplete rerun as regressed", () => {
+it("keeps remaining new failures blocking after a partial fix", () => {
   const baseline = report(11, "old");
   const current = report(3, "old");
-  expect(compareConformanceReports(current, baseline).status).toBe("improved");
+  expect(compareConformanceReports(current, baseline).status).toBe("regressed");
   expect(renderConformanceComment(current, baseline)).toContain("**-8 (improved)**");
   baseline.suites[0].fatal = true;
   current.suites[0].completed = 19;
@@ -163,11 +164,11 @@ it("classifies a partial fix as improved and an incomplete rerun as regressed", 
 it("recomputes totals from normalized target scores", () => {
   const current = parseConformanceReport({
     ...report(3, "old"),
-    totalFailed: 0,
+    totalNewFailed: 0,
     totalPassed: 999,
     signatures: {},
   });
-  expect(current.totalFailed).toBe(3);
+  expect(current.totalNewFailed).toBe(3);
   expect(current.totalPassed).toBe(17);
   expect(current.signatures.old.count).toBe(3);
 });
@@ -214,7 +215,7 @@ it("rejects spoofed, deleted, and ambiguous pull identities", async () => {
 it("rejects invalid counts and inconsistent completion", () => {
   for (const mutate of [
     (r: ReturnType<typeof report>) => {
-      r.suites[0].targets[0].failed = -1;
+      r.suites[0].targets[0].newFailed = -1;
     },
     (r: ReturnType<typeof report>) => {
       r.suites[0].completed = 21;
@@ -238,8 +239,8 @@ it("describes passing and skipped seed transitions", () => {
   skipped.targets[0].passed -= 2;
   skipped.targets[0].skipped += 2;
   skipped.totalPassed -= 2;
-  expect(renderConformanceComment(skipped, baseline)).toContain("Regressed (-2 passed)");
-  expect(renderConformanceComment(baseline, skipped)).toContain("Improved (+2 passed, 3 failing)");
+  expect(renderConformanceComment(skipped, baseline)).toContain("-2 passed, +2 skipped");
+  expect(renderConformanceComment(baseline, skipped)).toContain("+2 passed, -2 skipped");
 });
 
 it("bounds baseline artifact checks", async () => {
@@ -264,7 +265,7 @@ it("formats safe workflow annotations for passing, failing, and incomplete runs"
     "::notice title=Conformance (smoke)%3A All passing::20 passed",
   );
   const failing = formatWorkflowAnnotation(report(1, "bad%\n::error, x"));
-  expect(failing).toContain("::error title=Conformance (smoke)%3A 1 failed::");
+  expect(failing).toContain("::error title=Conformance (smoke)%3A 1 new failed::");
   expect(failing).toContain("bad%25-::error, x (1)");
   expect(failing).not.toContain("\n");
   const incomplete = report(0, "");
@@ -277,7 +278,7 @@ it("renders bounded job summaries with target and failure details", () => {
   const current = report(1, "bad|signature");
   current.suites[0].diagnostics = ["x".repeat(100000)];
   const summary = renderJobSummary(current, { headSha: "abcdef123456" });
-  expect(summary).toContain("Failing (1 failures)");
+  expect(summary).toContain("Regressed (+1 new failed)");
   expect(summary).toContain("20/20");
   expect(summary).toContain("Failure signature");
   expect(summary).toContain("abcdef1");
@@ -303,7 +304,7 @@ const smokeReport = (reproducerCount: number) => {
       requested,
       completed: requested,
       passed: requested,
-      failed: 0,
+      newFailed: 0,
       skipped: 0,
       signatures: {},
     })),
@@ -390,30 +391,33 @@ it("distinguishes repaired replays from lost coverage and new baseline entries",
   const withEntries = (count: number) =>
     parseConformanceReport({
       ...previous,
-      totalBaselineEntries: count,
-      baselineChecks: [{ category: "cte", targets: ["target"], entries: count }],
-      suites: [{ ...suite, targets: [{ ...target, baselineEntries: count }] }],
+      totalKnownCheckFailures: count,
+      knownCheckFailures: { cte: { targets: ["target"], count } },
+      suites: [{ ...suite, targets: [{ ...target, knownCheckCount: count }] }],
     });
   const before = withEntries(72555);
   before.suites[0].replayedSeeds = 10;
   const after = report(0, "");
   after.suites[0].replayedSeeds = 0;
   expect(renderConformanceComment(after, before)).toContain(
-    "All passing (-72,555 baseline entries)",
+    "All passing (-8 passed; 72555 known check failures fixed)",
   );
   expect(renderConformanceComment(withEntries(10), before)).toContain(
-    "Improved (-72,545 baseline entries, 10 remaining)",
+    "Improved (72545 known check failures fixed, 10 remaining)",
   );
   expect(renderConformanceComment(before, withEntries(10))).toContain(
-    "Regressed (+72,545 baseline entries)",
+    "Regressed (+72545 known check failures added)",
+  );
+  expect(renderConformanceComment(withEntries(10), before)).toContain(
+    "-72545 known check failures",
   );
   expect(compareConformanceReports(after, report(0, "")).status).toBe("all-passing");
   expect(compareConformanceReports(after, previous).status).toBe("regressed");
-  expect(renderConformanceComment(after, before)).toContain("Known-failure baseline breakdown");
-  expect(renderJobSummary(before)).toContain("30/30 | 72555");
+  expect(renderConformanceComment(after, before)).toContain("Known check failures (full corpus)");
+  expect(renderJobSummary(before)).toContain("30/30 | 28 | 0 | 0 | 0 | 2");
   before.suites[0].replayedSeeds = 9;
   expect(compareConformanceReports(after, before).status).toBe("regressed");
-  expect(() => parseConformanceReport({ ...before, totalBaselineEntries: 1 })).toThrow();
+  expect(() => parseConformanceReport({ ...before, totalKnownCheckFailures: 1 })).toThrow();
 });
 
 it("attributes checks to the matching suite and target, including AOT", () => {
@@ -423,11 +427,11 @@ it("attributes checks to the matching suite and target, including AOT", () => {
     { suite: "level2", target: "postgres-aot-shared", check_id: "error/EVALUATION_ERROR" },
     { suite: "scenarios-pg", target: "postgres-aot-shared", check_id: "req/cte" },
   ]);
-  expect(summary.baselineChecks.map((c) => [c.category, c.entries])).toEqual([
+  expect(Object.entries(summary.knownCheckFailures).map(([name, c]) => [name, c.count])).toEqual([
     ["cte", 2],
     ["error/EVALUATION_ERROR", 1],
   ]);
-  expect(suites.filter((s) => s.targets.some((t) => t.baselineEntries)).map((s) => s.id)).toEqual([
+  expect(suites.filter((s) => s.targets.some((t) => t.knownCheckCount)).map((s) => s.id)).toEqual([
     "level1-sqlite",
     "level2-pg-aot",
     "scenarios-pg-aot",
@@ -441,4 +445,49 @@ it("accepts separate target replay counts and rejects incomplete evaluations", (
   expect(shouldFailConformance(parseConformanceReport(raw))).toBe(false);
   target.completed = target.passed = 24;
   expect(shouldFailConformance(parseConformanceReport(raw))).toBe(true);
+});
+
+it("counts distinct evaluated waivers and gives new issues priority", () => {
+  const entries = [
+    ["level1-0", "error/UNSUPPORTED_CAPABILITY"],
+    ["level1-1", "req/cte"],
+    ["level1-1", "req/native"],
+    ["level1-2", "req/cte"],
+    ["level1-3", "skip-budget"],
+    ["level1-9", "req/cte"],
+  ].map(([seed_or_scenario, check_id]) => ({
+    target: "sdk",
+    suite: "level1",
+    seed_or_scenario,
+    check_id,
+  }));
+  const result = classifySeeds(
+    { passed: 1, partial: 1, failed: 1, skipped: 2 },
+    "sdk",
+    new Set(["level1-0", "level1-1", "level1-2", "level1-3", "level1-4"]),
+    entries,
+    ["sdk level1-2 req/native failed"],
+  );
+  const expected = { passed: 0, partial: 1, knownFailed: 2, newFailed: 1, skipped: 1 };
+  expect(result).toEqual(expected);
+});
+
+it("distinguishes seed repairs from checks fixed outside the smoke sample", () => {
+  const before = report(0, "");
+  const target = before.targets[0];
+  target.passed = 0;
+  target.knownFailed = 20;
+  target.knownCheckCount = 42;
+  const previous = parseConformanceReport({
+    ...before,
+    totalKnownCheckFailures: 42,
+    knownCheckFailures: { cte: { targets: ["target"], count: 42 } },
+  });
+  const text = renderConformanceComment(report(0, ""), previous);
+  expect(text).toContain(
+    "All passing (+20 passed, -20 known failed; 42 known check failures fixed)",
+  );
+  expect(text).toContain("**+20 passed, -20 known failed**");
+  expect(text).toContain("| cte | target | 42 | 0 | **-42 fixed** |");
+  expect(shouldFailConformance(previous)).toBe(false);
 });
