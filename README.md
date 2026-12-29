@@ -260,7 +260,7 @@ ORDER BY d.id
 LIMIT 50;
 ```
 
-`verdict.is_authorized` expands to a boolean expression. With one outer column, Verdict defaults to a set-based semi-join check. Set `correlated => true` to emit an `EXISTS` check against the current row, or pass two outer columns for automatic two-column correlation in fan-out joins:
+`verdict.is_authorized` expands to a boolean expression. With one outer column, Verdict usually defaults to a set-based semi-join check. Set `correlated => true` to emit an `EXISTS` check against the current row, or pass two outer columns for automatic two-column correlation in fan-out joins:
 
 ```sql
 SELECT d.id
@@ -279,6 +279,28 @@ JOIN verdict.authorized_ids(User($1), 'read', Document) AS permitted(id)
 ```
 
 Bind policy `$globals` with `name => expression` at each call that reaches them, such as `org_id => $2`. Calls that reach an `@context` relation fail generation with a source location.
+
+### Authorization after a row lock
+
+Use `@primary_key("id")` on a mapping only when `id` is the table's single-column primary key. For example, this policy reads the assignee from the task being locked.
+
+```verdict
+@database("postgres")
+@table("public.tasks", id: "uuid", assignee_id: "uuid")
+@primary_key("id")
+declare assigned(Task, User);
+allow(u, "edit", t) if assigned(t, u);
+```
+
+```sql
+SELECT t.id FROM public.tasks AS t
+WHERE t.id = $2 AND verdict.is_authorized(User($1), 'edit', Task(t.id))
+FOR NO KEY UPDATE;
+```
+
+When the resource column matches the declared key on a direct table reference, SQL inlining reads that row's columns, including foreign keys and `@where` filters. This works with or without `correlated => true`. Match the mapping's schema qualification, or use unqualified tables on both sides with `use_search_path: true`. CTEs, derived tables, and standalone SQL fragments retain their lookups.
+
+Under PostgreSQL `READ COMMITTED`, a lock wait can expose a newer target row while a separate scan still reads the statement's original snapshot. `self-table-in-locking-query` warns when an expanded call still scans the locked table. Other tables can also return older data. For a fresh check across tables, lock the target in one statement and authorize in the next within the same transaction. Alternatively, use `REPEATABLE READ` and retry serialization failures.
 
 For custom build pipelines, `@useverdict/verdict/sqlgen` exposes the same expansion without the CLI:
 
@@ -303,6 +325,7 @@ const expanded = generator.inlineSql("queries/list.sql", readFileSync("queries/l
 | `outer-join-missing-correlated` | `warn`  | Outer-join `ON` clause checking a nullable joined alias without `correlated => true`                           |
 | `negated-authorization-filter`  | `warn`  | `NOT verdict.is_authorized(...)` (or `= FALSE`) used in a row filter                                           |
 | `unguarded-projection-only`     | `warn`  | `SELECT` projecting `verdict.is_authorized(...)` with no authorization row filter                              |
+| `self-table-in-locking-query`   | `warn`  | An expanded call reads the table locked by the statement or targeted by `UPDATE` or `DELETE`                   |
 
 For intentional exceptions, place a suppression comment before the statement:
 

@@ -176,6 +176,7 @@ export function compileStorage(
         predicate: fact.name,
         schema,
         table,
+        ...(annotation.primaryKey ? { primaryKey: annotation.primaryKey } : {}),
         ...(annotation.where ? { where: resolveWhere(annotation.where) } : {}),
         terms: annotation.columns.map(({ column, physicalType, span }, i) => ({
           column,

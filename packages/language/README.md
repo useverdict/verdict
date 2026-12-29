@@ -14,6 +14,10 @@ Start a SQL-backed program with `@database("postgres")` or `@database("sqlite")`
 
 Add an optional `@profile("authorization")` or `@profile("general")` header before declarations to set the file's validation and execution profile. When combined with `@database(...)`, either header can come first.
 
+## Declare a primary key
+
+Use `@primary_key("column")` after `@table` to identify the single physical column that uniquely identifies each row. The column must appear in the mapping. Place the annotation once, before or after `@where`. The annotation asserts a database constraint. PostgreSQL SQL inlining uses it to read a matching resource row directly.
+
 ## Filter table rows
 
 Add one `@where(...)` after a table mapping to select the rows that supply facts.

@@ -432,10 +432,10 @@ query {
 
 it("formats row filters without changing grouping or quoted values", async () => {
   const source =
-    '@table("documents", id: "varchar") @where(visible==true and(role!="a b" or "deleted-at"==null)) declare document(Document);';
+    '@table("documents", id: "varchar") @primary_key("id") @where(visible==true and(role!="a b" or "deleted-at"==null)) declare document(Document);';
   const formatted = await format(source);
   expect(formatted).toBe(
-    '@table("documents", id: "varchar")\n@where(visible == true and (role != "a b" or "deleted-at" == null))\ndeclare document(Document);\n',
+    '@table("documents", id: "varchar")\n@primary_key("id")\n@where(visible == true and (role != "a b" or "deleted-at" == null))\ndeclare document(Document);\n',
   );
   expect(await format(formatted)).toBe(formatted);
 });

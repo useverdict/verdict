@@ -4,6 +4,7 @@ export type { PostgresCapabilities } from "./backend/backend.js";
 export { createPostgresSqlCompiler } from "./backend/assembly.js";
 export { createPostgresStaticCompiler } from "./backend/static.js";
 export type {
+  PostgresOuterRow,
   PostgresStaticInput,
   PostgresStaticInputs,
   PostgresStaticOuterColumn,

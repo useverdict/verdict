@@ -147,22 +147,38 @@ function parseScope(
             columns,
             span: { start: directive.span.start, end },
           });
-        } else if (directive.text === "@where") {
+        } else if (directive.text === "@where" || directive.text === "@primary_key") {
           const table = annotations.at(-1);
-          if (
-            table?.kind !== "table" ||
-            table.where ||
-            annotations.some((a) => a.kind === "context")
-          )
+          if (table?.kind !== "table" || annotations.some((a) => a.kind === "context"))
             throw new ParseError(
-              "@where must follow @table and precede declare",
+              `${directive.text} must follow @table and precede declare`,
               directive.span.start,
             );
           cursor.expect("LPAREN");
-          table.where = parseWhere(cursor);
+          if (directive.text === "@where") {
+            if (table.where) throw new ParseError("Duplicate @where", directive.span.start);
+            table.where = parseWhere(cursor);
+          } else {
+            if (table.primaryKey !== undefined)
+              throw new ParseError("Duplicate @primary_key", directive.span.start);
+            const token = cursor.expect("STRING");
+            const key = JSON.parse(token.text);
+            if (!table.columns.some(({ column }) => column === key))
+              throw new ParseError(
+                "@primary_key must name a column declared in @table",
+                token.span.start,
+              );
+            table.primaryKey = key;
+          }
           cursor.expect("RPAREN");
-          if (cursor.peek().text !== "declare")
-            throw new ParseError("Expected declare after @where", cursor.peek().span.start);
+          if (
+            cursor.peek().text !== "declare" &&
+            !["@primary_key", "@where"].includes(cursor.peek().text)
+          )
+            throw new ParseError(
+              `Expected declare after ${directive.text}`,
+              cursor.peek().span.start,
+            );
         } else throw new ParseError(`Unknown directive ${directive.text}`, directive.span.start);
       }
       if (annotations.length) {

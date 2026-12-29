@@ -28,6 +28,15 @@ export type PostgresStaticOuterColumn = {
   readonly qualifier?: string;
 };
 
+/** A host relation whose key is the resource argument of this call. */
+export type PostgresOuterRow = {
+  readonly schema: string;
+  readonly table: string;
+  readonly key: string;
+  readonly qualifier: string;
+  readonly type: string;
+};
+
 /** Request for build-time static SQL compilation with zero residual Verdict parameters. */
 export type PostgresStaticCompileRequest = {
   readonly query: Query;
@@ -39,6 +48,7 @@ export type PostgresStaticCompileRequest = {
   readonly staticInputs: PostgresStaticInputs;
   readonly runtime?: Readonly<Record<string, GroundTerm>>;
   readonly correlated?: boolean;
+  readonly outerRow?: PostgresOuterRow;
   readonly outer?: PostgresStaticOuterColumn & { readonly position: number };
   readonly outerActor?: PostgresStaticOuterColumn;
   readonly projection?: { readonly physical: PostgresPhysicalType };
@@ -109,12 +119,14 @@ export function createPostgresStaticCompiler(
       shape ?? null,
       staticCheckExpression,
       request.staticInputs,
+      request.outerRow ?? null,
       request.policyLiterals ?? null,
     ]);
     const capabilities: PostgresCapabilities = {
       ...baseCapabilities,
       ...(shape ? { composition: shape } : {}),
       staticInputs: request.staticInputs,
+      outerRow: request.outerRow,
       staticPolicyLiterals: request.policyLiterals,
       staticCheckExpression,
       key: staticKey,
@@ -270,8 +282,7 @@ export function createPostgresStaticCompiler(
         ]);
       }
 
-      const recursive = isRecursive(request.query, request, outer.physical);
-      if (!recursive && !request.correlated) {
+      if (!request.correlated && !isRecursive(request.query, request, outer.physical)) {
         const shape: SqlCompositionShape = {
           kind: "exists",
           strategy: "semi-join",

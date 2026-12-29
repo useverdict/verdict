@@ -149,6 +149,7 @@ let $count = $other;
 Row filters on table declarations
 ==================
 @table("documents", id: "varchar")
+@primary_key("id")
 @where(_deleted == null or ("role" != $excluded and active == true) and rank != -1)
 declare document(Document);
 ---
@@ -159,6 +160,7 @@ declare document(Document);
       (string)
       (identifier)
       (string))
+    (fact_declaration_annotation (string))
     (fact_declaration_annotation
       (where_or
         (where_comparison

@@ -1114,6 +1114,10 @@
     "named": false
   },
   {
+    "type": "@primary_key",
+    "named": false
+  },
+  {
     "type": "@profile",
     "named": false
   },

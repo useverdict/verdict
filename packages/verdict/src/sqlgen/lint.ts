@@ -11,7 +11,7 @@ import type { TemplateCall, TemplateToken } from "./template.js";
 /** Severity override for one host-SQL composition lint diagnostic. */
 export type SqlLintSeverity = "error" | "warn" | "off";
 
-/** All 7 host-SQL composition safety diagnostic codes. */
+/** All 8 host-SQL composition safety diagnostic codes. */
 export type SqlLintCode =
   | "unparenthesized-or-guard"
   | "outer-join-on-primary-entity"
@@ -19,7 +19,8 @@ export type SqlLintCode =
   | "partial-upsert-guard"
   | "outer-join-missing-correlated"
   | "negated-authorization-filter"
-  | "unguarded-projection-only";
+  | "unguarded-projection-only"
+  | "self-table-in-locking-query";
 
 /** Source-located host-SQL composition lint diagnostic. */
 export interface SqlLintDiagnostic extends Error {
@@ -91,6 +92,11 @@ const LINT_RULES: Readonly<Record<SqlLintCode, LintRule>> = {
     severity: "warn",
     message: "negated authorization selects rows the actor cannot access",
   },
+  "self-table-in-locking-query": {
+    severity: "warn",
+    message:
+      'Verdict reads the locked table again and may see stale data after a lock wait. Add @primary_key("<col>") to the @table declaration if the resource column is its primary key. Otherwise, lock the row first and check authorization in a second READ COMMITTED statement, or use REPEATABLE READ',
+  },
   "unguarded-projection-only": {
     severity: "warn",
     message: "projecting authorization does not filter rows; add an authorization row filter",
@@ -122,97 +128,78 @@ export function validateLintOverrides(
 export function lintTemplate(
   filename: string,
   sql: string,
+  analysis: TemplateAnalysis,
   options: {
     readonly lint?: Readonly<Record<string, SqlLintSeverity>>;
     readonly allowWarnings?: boolean;
     readonly onWarning?: (warning: SqlLintDiagnostic) => void;
   },
 ): void {
-  const tokens = tokenizeTemplate(sql);
   const failures: SqlLintDiagnostic[] = [];
-  let previousEnd = 0;
+  for (const [callOffset, { scanner, call: c, previousEnd, fragment, binding }] of analysis) {
+    const report = (code: SqlLintCode): void => {
+      const rule = LINT_RULES[code];
+      const severity: SqlLintSeverity = options.lint?.[code] ?? rule.severity;
+      if (severity === "off" || isLintSuppressed(sql.slice(previousEnd, callOffset), code)) {
+        return;
+      }
+      const pos = templatePosition(filename, sql, callOffset);
+      const diagnostic = new SqlLintDiagnosticError(
+        code,
+        severity,
+        pos.file,
+        pos.line,
+        pos.column,
+        rule.message,
+      );
+      if (severity === "warn" && options.allowWarnings) {
+        options.onWarning?.(diagnostic);
+        return;
+      }
+      failures.push(diagnostic);
+    };
 
-  for (let start = 0; start < tokens.length; ) {
-    let end = start;
-    while (end < tokens.length && !isToken(tokens[end], ";")) end++;
-    if (end === start) {
-      previousEnd = tokens[end].end;
-      start++;
-      continue;
+    if (fragment && scanner.readsLockedTable(fragment)) report("self-table-in-locking-query");
+
+    const resourceAlias = c.call.resource.qualifier || binding.relation?.alias;
+    if (c.call.actor.column && c.call.resource.column && c.call.actor.qualifier === resourceAlias) {
+      report("self-authorizing-actor-column");
     }
+    if (c.or) {
+      report("unparenthesized-or-guard");
+    }
+    if (c.negated) {
+      report("negated-authorization-filter");
+    }
+    if (c.call.operation !== "is_authorized") continue;
 
-    const scanner = new LintScanner(tokens.slice(start, end));
-    const calls = scanner.calls();
-    for (const c of calls) {
-      const report = (code: SqlLintCode): void => {
-        const rule = LINT_RULES[code];
-        const severity: SqlLintSeverity = options.lint?.[code] ?? rule.severity;
-        const callOffset = tokens[start + c.start].start;
-        if (severity === "off" || isLintSuppressed(sql.slice(previousEnd, callOffset), code)) {
-          return;
-        }
-        const pos = templatePosition(filename, sql, callOffset);
-        const diagnostic = new SqlLintDiagnosticError(
-          code,
-          severity,
-          pos.file,
-          pos.line,
-          pos.column,
-          rule.message,
-        );
-        if (severity === "warn" && options.allowWarnings) {
-          options.onWarning?.(diagnostic);
-          return;
-        }
-        failures.push(diagnostic);
-      };
-
+    if (
+      c.clause.kind === "on" &&
+      c.clause.join !== "" &&
+      c.clause.join !== "inner" &&
+      c.call.resource.column
+    ) {
+      const joined = resourceAlias === c.clause.alias;
       if (
-        c.call.actor.column &&
-        c.call.resource.column &&
-        c.call.actor.qualifier === c.call.resource.qualifier
+        c.clause.join === "full" ||
+        (c.clause.join === "left" && !joined) ||
+        (c.clause.join === "right" && joined)
       ) {
-        report("self-authorizing-actor-column");
-      }
-      if (c.or) {
-        report("unparenthesized-or-guard");
-      }
-      if (c.negated) {
-        report("negated-authorization-filter");
-      }
-      if (c.call.operation !== "is_authorized") continue;
-
-      if (
-        c.clause.kind === "on" &&
-        c.clause.join !== "" &&
-        c.clause.join !== "inner" &&
-        c.call.resource.column
+        report("outer-join-on-primary-entity");
+      } else if (
+        !c.call.named.some(
+          (n) => n.name === "correlated" && !n.explicitGlobal && n.value.expr === "true",
+        )
       ) {
-        const joined = c.call.resource.qualifier === c.clause.alias;
-        if (
-          c.clause.join === "full" ||
-          (c.clause.join === "left" && !joined) ||
-          (c.clause.join === "right" && joined)
-        ) {
-          report("outer-join-on-primary-entity");
-        } else if (
-          !c.call.named.some(
-            (n) => n.name === "correlated" && !n.explicitGlobal && n.value.expr === "true",
-          )
-        ) {
-          report("outer-join-missing-correlated");
-        }
-      }
-      if (c.clause.kind === "conflict-where" && !scanner.isGuarded(c.scope, new Set())) {
-        report("partial-upsert-guard");
-      }
-      if (c.clause.kind === "select" && !scanner.isGuarded(c.scope, new Set())) {
-        report("unguarded-projection-only");
+        report("outer-join-missing-correlated");
       }
     }
-
-    if (end < tokens.length) previousEnd = tokens[end].end;
-    start = end + 1;
+    if (c.clause.kind === "conflict-where" && !scanner.isGuarded(c.scope, new Set())) {
+      report("partial-upsert-guard");
+    }
+    if (c.clause.kind === "select" && !scanner.isGuarded(c.scope, new Set())) {
+      report("unguarded-projection-only");
+    }
   }
 
   if (failures.length === 1) throw failures[0];
@@ -243,8 +230,8 @@ interface LintScope {
   readonly end: number;
   readonly parent: LintScope | null;
   readonly clauses: LintClause[];
-  readonly sources: string[];
-  readonly derived: LintScope[];
+  readonly guardSources: LintScope[];
+  isCte?: boolean;
   guarded: boolean;
   insert: boolean;
 }
@@ -259,9 +246,26 @@ interface LintCall {
   negated: boolean;
 }
 
-const RELATION_STOP_WORDS = new Set([
-  "",
+const FROM_END = new Set([
   "where",
+  "group",
+  "order",
+  "limit",
+  "having",
+  "returning",
+  "union",
+  "offset",
+  "fetch",
+  "for",
+  "set",
+  "window",
+  "intersect",
+  "except",
+  "values",
+]);
+const RELATION_STOP_WORDS = new Set([
+  ...FROM_END,
+  "",
   "on",
   "join",
   "left",
@@ -269,18 +273,64 @@ const RELATION_STOP_WORDS = new Set([
   "full",
   "inner",
   "cross",
-  "group",
-  "order",
-  "limit",
-  "having",
-  "returning",
-  "union",
   "using",
-  "offset",
-  "fetch",
+  "tablesample",
 ]);
 
+type Relation = {
+  schema: string;
+  table: string;
+  alias: string;
+  derived?: LintScope;
+  cte?: LintScope;
+  members?: Relation[];
+  renamed?: boolean;
+};
+
+// An alias hides the names inside a join, but the lock still reaches its members.
+function visible(relation: Relation): Relation[] {
+  return relation.members && !relation.alias ? relation.members.flatMap(visible) : [relation];
+}
+type HostBinding = { relation?: Relation; ambiguous: boolean };
+
+type TemplateAnalysis = Map<
+  number,
+  {
+    scanner: LintScanner;
+    call: LintCall;
+    previousEnd: number;
+    binding: HostBinding;
+    fragment?: string;
+  }
+>;
+
+/** Resolve host references once, retaining the original call spans for post-expansion lint. */
+export function analyzeTemplate(sql: string): TemplateAnalysis {
+  const tokens = tokenizeTemplate(sql);
+  const analysis: TemplateAnalysis = new Map();
+  let previousEnd = 0;
+  for (let start = 0; start < tokens.length; ) {
+    let end = start;
+    while (end < tokens.length && !isToken(tokens[end], ";")) end++;
+    const scanner = new LintScanner(tokens.slice(start, end));
+    for (const call of scanner.calls()) {
+      analysis.set(tokens[start + call.start].start, {
+        scanner,
+        call,
+        previousEnd,
+        binding: scanner.binding(call),
+      });
+    }
+    if (end < tokens.length) previousEnd = tokens[end].end;
+    start = end + 1;
+  }
+  return analysis;
+}
+
 class LintScanner {
+  private readonly relations = new Map<LintScope, Relation[]>();
+  private readonly locked: Relation[] = [];
+  private readonly unsafe = new Set<LintScope>();
   private readonly close: number[];
   private readonly parent: number[];
   private readonly scopes: LintScope[] = [];
@@ -305,8 +355,7 @@ class LintScanner {
       end: tokens.length,
       parent: null,
       clauses: [],
-      sources: [],
-      derived: [],
+      guardSources: [],
       guarded: false,
       insert: false,
     };
@@ -315,7 +364,17 @@ class LintScanner {
     for (let i = 0; i < tokens.length; i++) {
       if (!isToken(tokens[i], "(")) continue;
       const nextWord = this.word(i + 1);
+      // A CTE name precedes AS, optionally with a column list or MATERIALIZED
+      // modifier. Its name shadows a table regardless of the body syntax.
+      let j = i - 1;
+      if (this.word(j) === "materialized") {
+        j--;
+        if (this.word(j) === "not") j--;
+      }
+      const isCte = this.word(j) === "as";
       if (
+        isCte ||
+        nextWord === "table" ||
         nextWord === "select" ||
         nextWord === "with" ||
         nextWord === "insert" ||
@@ -329,20 +388,13 @@ class LintScanner {
           end: this.close[i],
           parent: parentScope,
           clauses: [],
-          sources: [],
-          derived: [],
+          guardSources: [],
           guarded: false,
           insert: false,
         };
         this.scopes.push(scope);
 
-        // A CTE name precedes AS, optionally with a column list or MATERIALIZED modifier.
-        let j = i - 1;
-        if (this.word(j) === "materialized") {
-          j--;
-          if (this.word(j) === "not") j--;
-        }
-        if (this.word(j) === "as") {
+        if (isCte) {
           j--;
           if (j >= 0 && isToken(tokens[j], ")")) {
             j = this.parent[j] - 1;
@@ -353,6 +405,7 @@ class LintScanner {
               map = new Map();
               this.ctes.set(parentScope, map);
             }
+            scope.isCte = true;
             map.set(tokenIdentifier(tokens[j]), scope);
           }
         }
@@ -387,6 +440,11 @@ class LintScanner {
     };
     let join = "";
     let alias = "";
+    const relations: Relation[] = [];
+    this.relations.set(scope, relations);
+    let inFrom = false;
+    let mutation = "";
+    let selected = false;
     let conflict = false;
     let conflictUpdate = false;
 
@@ -402,11 +460,51 @@ class LintScanner {
         continue;
       }
       const w = this.word(i);
+      if (inFrom && isToken(this.tokens[i], ",")) {
+        relations.push(...visible(this.relation(scope, i + 1)));
+      }
+      if (FROM_END.has(w)) inFrom = false;
       switch (w) {
+        case "update":
+        case "delete":
+          if (this.word(i - 1) === "for" || this.word(i - 1) === "key" || this.word(i - 1) === "do")
+            break;
+          mutation = w;
+          if (w === "update") {
+            const target = this.relation(scope, i + 1, true);
+            relations.push(target);
+            this.locked.push(target);
+          }
+          break;
+        case "using":
+          if (mutation === "delete" && !isToken(this.tokens[i + 1], "(")) {
+            inFrom = true;
+            relations.push(...visible(this.relation(scope, i + 1)));
+          }
+          break;
+        case "for": {
+          let j = i + 1;
+          if (this.word(j) === "no") j++;
+          if (this.word(j) === "key") j++;
+          if (!["update", "share"].includes(this.word(j))) break;
+          if (this.word(j + 1) !== "of") this.locked.push(...relations);
+          else {
+            j += 2;
+            while (j < scope.end) {
+              const name = tokenIdentifier(this.tokens[j]);
+              this.locked.push(...relations.filter((r) => r.alias === name));
+              if (!isToken(this.tokens[j + 1], ",")) break;
+              j += 2;
+            }
+          }
+          break;
+        }
         case "insert":
           scope.insert = true;
           break;
         case "select":
+          if (selected || scope.insert) this.unsafe.add(scope);
+          selected = true;
           setClause(i, "select");
           break;
         case "do":
@@ -423,21 +521,15 @@ class LintScanner {
           } else {
             join = "";
           }
-          const [name, a] = this.relation(i + 1);
-          alias = a;
+          const target = w === "from" && mutation === "delete" && !relations.length;
+          const relation = this.relation(scope, i + 1, target);
+          relations.push(...visible(relation));
+          if (target) this.locked.push(relation);
+          inFrom = true;
+          alias = relation.alias;
           if (!conflict && (join === "" || join === "inner")) {
-            if (name) scope.sources.push(name);
-            let relationStart = i + 1;
-            if (this.word(relationStart) === "lateral") relationStart++;
-            for (const child of this.scopes) {
-              if (
-                child.parent === scope &&
-                child.start === relationStart + 1 &&
-                isToken(this.tokens[relationStart], "(")
-              ) {
-                scope.derived.push(child);
-              }
-            }
+            const child = relation.derived ?? relation.cte;
+            if (child) scope.guardSources.push(child);
           }
           setClause(i, w);
           break;
@@ -455,15 +547,22 @@ class LintScanner {
           else if (conflict) setClause(i, "conflict");
           else setClause(i, "where");
           break;
+        case "table":
+          if (i === scope.start) relations.push(this.relation(scope, i + 1));
+          break;
+        case "union":
+        case "intersect":
+        case "except":
+          // Even a single SELECT can share this scope with VALUES or TABLE.
+          this.unsafe.add(scope);
+          setClause(i, w);
+          break;
         case "group":
         case "having":
         case "order":
         case "limit":
         case "offset":
         case "returning":
-        case "union":
-        case "intersect":
-        case "except":
         case "window":
         case "fetch":
         case "set":
@@ -475,36 +574,121 @@ class LintScanner {
     scope.clauses.push(clause);
   }
 
-  private relation(start: number): [string, string] {
+  private relation(scope: LintScope, start: number, target = false): Relation {
     let i = start;
-    if (this.word(i) === "lateral" || this.word(i) === "only") i++;
-    if (i >= this.tokens.length) return ["", ""];
-    let name = tokenIdentifier(this.tokens[i]);
-    let alias = name;
+    const only = this.word(i) === "only";
+    if (only || this.word(i) === "lateral") i++;
+    const wrapped = only && isToken(this.tokens[i], "(");
+    if (wrapped) i++;
+    const first = tokenIdentifier(this.tokens[i]);
+    const qualified = isToken(this.tokens[i + 1], ".");
+    const schema = qualified ? first : "";
+    let table = qualified ? tokenIdentifier(this.tokens[i + 2]) : first;
+    if (qualified) i += 2;
+    let derived: LintScope | undefined;
+    let cte: LintScope | undefined;
+    let members: Relation[] | undefined;
     if (isToken(this.tokens[i], "(")) {
+      derived = this.scopes.find((child) => child.parent === scope && child.start === i + 1);
+      if (!derived) {
+        members = [this.relation(scope, i + 1)];
+        for (let j = i + 1; j < this.close[i]; j++) {
+          if (isToken(this.tokens[j], "(")) j = this.close[j];
+          else if (this.word(j) === "join") members.push(this.relation(scope, j + 1));
+        }
+      }
       i = this.close[i];
-    } else {
-      while (i + 2 < this.tokens.length && isToken(this.tokens[i + 1], ".")) {
-        i += 2;
-        alias = tokenIdentifier(this.tokens[i]);
-        name = "";
+    } else if (isToken(this.tokens[i + 1], "(")) {
+      // A table function can have the same name as a mapped table.
+      i = this.close[i + 1];
+      table = "";
+    } else if (isToken(this.tokens[i + 1], ".") || isToken(this.tokens[i + 1], "*")) {
+      table = "";
+    }
+    let alias = table;
+    let renamed = false;
+    i += wrapped ? 2 : 1;
+    if (this.word(i) === "as") i++;
+    if (this.tokens[i]?.kind === "identifier" || !RELATION_STOP_WORDS.has(this.word(i))) {
+      alias = tokenIdentifier(this.tokens[i]);
+      renamed = isToken(this.tokens[i + 1], "(");
+    }
+    if (!target && !schema && table) {
+      for (let owner: LintScope | null = scope; owner; owner = owner.parent) {
+        cte = this.ctes.get(owner)?.get(table);
+        if (cte) {
+          table = "";
+          break;
+        }
       }
-      if (i + 1 < this.tokens.length && isToken(this.tokens[i + 1], "(")) {
-        i = this.close[i + 1];
-        name = "";
+    }
+    return { schema, table, alias, derived, cte, members, renamed };
+  }
+
+  binding(call: LintCall): HostBinding {
+    const { qualifier, columnName, schema } = call.call.resource;
+    if (!columnName) return { ambiguous: false };
+    let resolved: Relation | undefined;
+    for (let scope: LintScope | null = call.scope; scope; scope = scope.parent) {
+      const sources = this.relations.get(scope) ?? [];
+      if (this.unsafe.has(scope)) return { ambiguous: !qualifier };
+      if (!qualifier) {
+        // A missing local column can resolve to an enclosing query. Without
+        // column catalogs even one local source cannot prove ownership.
+        if (scope !== call.scope && sources.length) return { ambiguous: true };
+        if (scope === call.scope) {
+          if (sources.length !== 1 || !sources[0].table || sources[0].renamed)
+            return { ambiguous: true };
+          resolved = sources[0];
+        }
+      } else {
+        const matches = sources.filter((r) => r.alias === qualifier);
+        if (matches.length) {
+          if (matches.length === 1) resolved = matches[0];
+          break;
+        }
+      }
+      if (scope.isCte) break;
+    }
+    if (
+      !resolved?.table ||
+      resolved.renamed ||
+      (schema && (resolved.schema !== schema || resolved.table !== qualifier))
+    )
+      return { ambiguous: false };
+    return { relation: resolved, ambiguous: false };
+  }
+
+  readsLockedTable(fragment: string): boolean {
+    if (!this.locked.length) return false;
+    const targets = new Set<Relation>();
+    const visit = (target: Relation) => {
+      if (targets.has(target)) return;
+      targets.add(target);
+      for (const member of target.members ?? []) visit(member);
+      // A WITH query's own locking clauses are collected during classification.
+      // Only derived queries inherit a lock from their enclosing SELECT.
+      if (target.derived) {
+        for (const source of this.relations.get(target.derived) ?? []) visit(source);
+      }
+    };
+    for (const target of this.locked) visit(target);
+    const locked = [...targets];
+    const expanded = new LintScanner(tokenizeTemplate(fragment));
+    for (const sources of expanded.relations.values()) {
+      for (const source of sources) {
+        if (
+          source.table &&
+          locked.some(
+            (target) =>
+              target.table === source.table &&
+              (!target.schema || !source.schema || target.schema === source.schema),
+          )
+        )
+          return true;
       }
     }
-    i++;
-    if (this.word(i) === "as") {
-      i++;
-      if (i < this.tokens.length) return [name, tokenIdentifier(this.tokens[i])];
-    }
-    if (i < this.tokens.length) {
-      const w = this.word(i);
-      if (!RELATION_STOP_WORDS.has(w)) return [name, tokenIdentifier(this.tokens[i])];
-      if (this.tokens[i].kind === "identifier") return [name, tokenIdentifier(this.tokens[i])];
-    }
-    return [name, alias];
+    return false;
   }
 
   calls(): LintCall[] {
@@ -612,17 +796,8 @@ class LintScanner {
     if (!scope || seen.has(scope)) return false;
     seen.add(scope);
     if (scope.guarded) return true;
-    for (const child of scope.derived) {
+    for (const child of scope.guardSources) {
       if (this.isGuarded(child, seen)) return true;
-    }
-    for (const name of scope.sources) {
-      for (let owner: LintScope | null = scope; owner !== null; owner = owner.parent) {
-        const cte = this.ctes.get(owner)?.get(name);
-        if (cte) {
-          if (this.isGuarded(cte, seen)) return true;
-          break;
-        }
-      }
     }
     return false;
   }

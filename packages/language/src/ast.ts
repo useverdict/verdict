@@ -247,6 +247,7 @@ export type FactDeclarationAnnotation =
   | {
       kind: "table";
       table: string;
+      primaryKey?: string;
       where?: WhereNode;
       /** Physical column names decoded from bare identifiers or string literals. */
       columns: { column: string; physicalType: string; span?: Span }[];

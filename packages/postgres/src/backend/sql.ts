@@ -12,7 +12,11 @@ import type {
   SemanticPlan,
   SqlCompositionShape,
 } from "@useverdict/engine/internal";
-import { isRuntimePredicate, RUNTIME_PREDICATE_PREFIX } from "@useverdict/engine/internal";
+import {
+  renderWhere,
+  isRuntimePredicate,
+  RUNTIME_PREDICATE_PREFIX,
+} from "@useverdict/engine/internal";
 import type { ContextDeclaration, GroundTerm } from "@useverdict/engine";
 import type { ParameterReference } from "@useverdict/engine/internal";
 import { renderPostgresReachability } from "./reachability.js";
@@ -34,7 +38,10 @@ import {
 } from "./columns.js";
 import type { Storage, TermSql } from "./columns.js";
 import { isTimestampStorage, timestampBound } from "./timestamptz.js";
+import type { PostgresOuterRow } from "./static.js";
 export type { TermSql } from "./columns.js";
+
+const outerKeyColumn = "verdict:outer-resource-key";
 
 type Terms = Map<string, TermSql>;
 type RecursiveRow = {
@@ -66,6 +73,7 @@ export class PostgresRenderer {
   private readonly inlineMembership: boolean;
   readonly defensiveCollation: boolean;
   readonly contextUuidTags: ReadonlySet<string>;
+  private readonly outerRow?: PostgresOuterRow;
   private readonly outerQualifiers: ReadonlySet<string>;
   private readonly staticInputs?: Readonly<
     Record<
@@ -86,6 +94,7 @@ export class PostgresRenderer {
     readonly composition?: SqlCompositionShape,
     readonly contextDeclarations: readonly ContextDeclaration[] = [],
     options?: {
+      readonly outerRow?: PostgresOuterRow;
       readonly defensiveCollation?: boolean;
       readonly contextUuidTags?: readonly string[];
       readonly staticInputs?: Readonly<
@@ -105,6 +114,7 @@ export class PostgresRenderer {
     this.defensiveCollation = Boolean(options?.defensiveCollation);
     this.contextUuidTags = new Set(options?.contextUuidTags ?? []);
     this.staticInputs = options?.staticInputs;
+    this.outerRow = options?.outerRow;
     this.staticPolicyLiterals = options?.staticPolicyLiterals;
     const qualifiers = new Set<string>();
     if (composition?.kind === "exists") {
@@ -119,6 +129,7 @@ export class PostgresRenderer {
         if (input.qualifier) qualifiers.add(input.qualifier);
       }
     }
+    if (this.outerRow) qualifiers.add(this.outerRow.qualifier);
     this.outerQualifiers = qualifiers;
     this.definitions = new Map(
       [
@@ -266,7 +277,12 @@ export class PostgresRenderer {
         this.plan.semantic.parameters.find(({ id }) => id === slot.slot)?.argumentPosition ===
           this.composition.position
       ) {
-        const pushed = this.mappedProbe(op.input, column.column, this.expression(slot, captures));
+        const pushed = this.mappedProbe(
+          op.input,
+          column.column,
+          this.expression(slot, captures),
+          !!this.outerRow,
+        );
         if (pushed !== undefined) {
           this.layouts.set(op, this.layout(op.input));
           return pushed;
@@ -639,8 +655,15 @@ export class PostgresRenderer {
   }
 
   /** Retains the mapped scan guards and applies any selected Proof domain. */
-  private sourceConditions(source: PostgresFactSource, alias = "s"): string[] {
-    return [sourceConditions(source, alias), ...(this.proofSourceFilters.get(source) ?? [])];
+  private sourceConditions(source: PostgresFactSource, alias = "s", outer = false): string[] {
+    const conditions = [
+      sourceConditions(source, alias),
+      ...(this.proofSourceFilters.get(source) ?? []),
+    ];
+    if (outer && source.where) {
+      conditions.push(renderWhere(source.where, "postgres", alias, this.defensiveCollation));
+    }
+    return conditions;
   }
 
   /** Unions configured and captured facts with the same positional transport. */
@@ -711,8 +734,15 @@ export class PostgresRenderer {
    * Restrict a mapped input at its native leaf. A projection can trace a column
    * through joins and selections without distributing the predicate over unions.
    */
-  mappedProbe(input: Operator, column: string, value: TermSql): string | undefined {
-    const captured = "verdict:correlated-probe";
+  mappedProbe(
+    input: Operator,
+    column: string,
+    value: TermSql,
+    outerKey = false,
+  ): string | undefined {
+    // Recursive traversal probes bind the current walk node, which can differ
+    // from the original resource even when the mapping and column are identical.
+    const captured = outerKey ? outerKeyColumn : "verdict:correlated-probe";
     let remaining = 64;
     const restrict = (op: Operator, id: string): Operator | undefined => {
       if (--remaining < 0) return undefined;
@@ -730,7 +760,7 @@ export class PostgresRenderer {
         const inner = restrict(op.input, expression.column);
         return inner && { ...op, input: inner };
       }
-      if (op.kind === "select") {
+      if (op.kind === "select" || (outerKey && op.kind === "anti")) {
         const inner = restrict(op.input, id);
         return inner && { ...op, input: inner };
       }
@@ -791,9 +821,128 @@ export class PostgresRenderer {
     };
     const restricted = restrict(input, column);
     if (!restricted) return undefined;
-    const sql = this.render(restricted, new Map([[captured, value]]), undefined, true);
+    const captures = new Map([[captured, value]]);
+    const sql =
+      (outerKey ? this.fuseOuterProbe(restricted, captures) : undefined) ??
+      this.render(restricted, captures, undefined, true);
     this.layouts.set(input, this.layout(restricted));
     return sql;
+  }
+
+  /** Propagate only equalities with the resource slot. A walk-node probe
+   * has a different capture, even when it uses the same mapped column. */
+  private boundKeys(op: Operator, keys: ReadonlySet<string>): ReadonlySet<string> {
+    if (op.kind === "project") {
+      return new Set(
+        op.values.flatMap(({ column, value }) =>
+          keys.has(column.id) && value.kind === "column" ? [value.column] : [],
+        ),
+      );
+    }
+    if (op.kind !== "select" || op.predicate.kind !== "equal") return keys;
+    const { left, right } = op.predicate;
+    const bound = (expr: Expression) =>
+      (expr.kind === "column" && (expr.column === outerKeyColumn || keys.has(expr.column))) ||
+      (expr.kind === "query-slot" &&
+        this.composition?.kind === "exists" &&
+        this.querySlot(expr.slot).argumentPosition === this.composition.position);
+    if (left.kind === "column" && bound(right)) return new Set([...keys, left.column]);
+    if (right.kind === "column" && bound(left)) return new Set([...keys, right.column]);
+    return keys;
+  }
+
+  private outerQualifier(
+    leaf: Operator,
+    source: PostgresFactSource,
+    keys: ReadonlySet<string>,
+  ): string | undefined {
+    const row = this.outerRow;
+    const composition = this.composition;
+    if (
+      !row ||
+      composition?.kind !== "exists" ||
+      source.schema !== row.schema ||
+      source.table !== row.table ||
+      source.primaryKey !== row.key
+    )
+      return;
+    if (
+      source.terms.some(
+        (key, i) =>
+          keys.has(leaf.columns[i]?.id) &&
+          key.column === row.key &&
+          typeTag(key.type) === row.type &&
+          key.physicalType === composition.physicalType,
+      )
+    ) {
+      return identifier(row.qualifier);
+    }
+  }
+
+  /** Keep simple membership joins in one SELECT so the outer FK is available
+   * directly to the other scan. Fall back to positional rendering at set,
+   * recursion, or correlation boundaries. */
+  private fuseOuterProbe(op: Operator, captures: Terms): string | undefined {
+    const from: string[] = [];
+    const where: string[] = [];
+    let matched = false;
+    let remaining = 64;
+    const collect = (input: Operator, keys: ReadonlySet<string>): Terms | undefined => {
+      if (--remaining < 0) return;
+      if (input.kind === "select") {
+        const terms = collect(input.input, this.boundKeys(input, keys));
+        if (terms) where.push(this.predicate(input.predicate, terms));
+        return terms;
+      }
+      if (input.kind === "project") {
+        const terms = collect(input.input, this.boundKeys(input, keys));
+        if (!terms) return;
+        return new Map([
+          ...captures,
+          ...input.values.map((v) => [v.column.id, this.expression(v.value, terms)] as const),
+        ]);
+      }
+      if (input.kind === "join") {
+        const left = collect(input.left, keys);
+        if (!left) return;
+        const right = collect(input.right, keys);
+        if (right) return new Map([...left, ...right]);
+        return;
+      }
+      if (input.kind !== "reference" && input.kind !== "scan") return;
+      const definition = this.semantics.get(input.definition);
+      if (
+        !definition ||
+        definition.region !== null ||
+        definition.clauses.length ||
+        isRuntimePredicate(definition.predicate.name)
+      )
+        return;
+      const { sources, context } = this.scanRows(input.definition);
+      if (sources.length !== 1 || context.length) return;
+      const source = sources[0];
+      const outer = this.outerQualifier(input, source, keys);
+      const alias = outer ?? this.safeAlias(`g${from.length}`);
+      if (outer) {
+        matched = true;
+      } else {
+        from.push(`${sourceRelation(source, this.defensiveCollation, alias)} AS ${alias}`);
+      }
+      where.push(...this.sourceConditions(source, alias, !!outer));
+      return new Map([
+        ...captures,
+        ...input.columns.map(
+          (column, i) => [column.id, mappedTerm(source.terms[i], alias)] as const,
+        ),
+      ]);
+    };
+    const terms = collect(op, new Set());
+    if (!terms || !matched) return;
+    const columns = this.project(
+      op,
+      op.columns.map((c) => required(terms, c.id)),
+    );
+    return `SELECT ${columns}${from.length ? " FROM " + from.join(" CROSS JOIN ") : ""} WHERE ${[...new Set(where)].join(" AND ")}`;
   }
 
   /** Fuse set-preserving unary paths over mapped sources without bypassing a recursive reference. */
@@ -828,15 +977,20 @@ export class PostgresRenderer {
     const { sources, context } = this.scanRows(leaf.definition);
     // Request rows must deduplicate against stored rows before any bag projection.
     if (!sources.length || context.length) return undefined;
-    const scanAlias = this.safeAlias("s");
+    let keys: ReadonlySet<string> = new Set();
+    if (this.outerRow) {
+      for (const step of path) keys = this.boundKeys(step, keys);
+    }
     const branches = sources.map((source) => {
+      const outer = this.outerQualifier(leaf, source, keys);
+      const scanAlias = outer ?? this.safeAlias("s");
       let terms: Terms = new Map([
         ...captures,
         ...leaf.columns.map(
           (column, i) => [column.id, mappedTerm(source.terms[i], scanAlias)] as const,
         ),
       ]);
-      const where = this.sourceConditions(source, scanAlias);
+      const where = this.sourceConditions(source, scanAlias, !!outer);
       for (let i = path.length - 1; i >= 0; i--) {
         const operator = path[i];
         if (operator.kind === "select") where.push(this.predicate(operator.predicate, terms));
@@ -846,7 +1000,10 @@ export class PostgresRenderer {
             ...operator.values.map((v) => [v.column.id, this.expression(v.value, terms)] as const),
           ]);
       }
-      return { source, terms: op.columns.map((c) => required(terms, c.id)), where };
+      const from = outer
+        ? ""
+        : ` FROM ${sourceRelation(source, this.defensiveCollation, scanAlias)} AS ${scanAlias}`;
+      return { from, terms: op.columns.map((c) => required(terms, c.id)), where };
     });
     const layout = op.columns.map((_, i) =>
       branches.reduce<Storage>(
@@ -857,8 +1014,8 @@ export class PostgresRenderer {
     this.layouts.set(op, layout);
     return branches
       .map(
-        ({ source, terms, where }) =>
-          `SELECT ${this.distinct(membership)}${projection(terms, layout, this.defensiveCollation)} FROM ${sourceRelation(source, this.defensiveCollation, scanAlias)} AS ${scanAlias} WHERE ${where.join(" AND ")}`,
+        ({ from, terms, where }) =>
+          `SELECT ${this.distinct(membership)}${projection(terms, layout, this.defensiveCollation)}${from} WHERE ${where.join(" AND ")}`,
       )
       .join(membership ? " UNION ALL " : " UNION ");
   }

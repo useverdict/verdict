@@ -108,6 +108,7 @@ module.exports = grammar({
     fact_declaration_annotation: ($) =>
       choice(
         "@context",
+        seq("@primary_key", "(", $.string, ")"),
         seq("@where", "(", $._where_expression, ")"),
         seq(
           "@table",
