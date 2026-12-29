@@ -186,3 +186,25 @@ it("propagates declared $runtime types into compiled rule terms", () => {
     predicate: { name: "gt", terms: [{}, { kind: "runtime", name: "now", qualifier: "int" }] },
   });
 });
+
+it.each([
+  '@primary_key("task-id") @where(active == true)',
+  '@where(active == true) @primary_key("task-id")',
+])("preserves the declared key with %s", (annotations) => {
+  const program = parseAndCompileProgram(`@database("postgres")
+    @table("tasks", "task-id": "uuid") ${annotations} declare task(Task);`);
+  expect(createFactSources(program, "postgres")[0].primaryKey).toBe("task-id");
+});
+
+it.each([
+  '@primary_key("id")',
+  '@context @primary_key("id")',
+  '@table("tasks", id: "uuid") @primary_key("id") @primary_key("id")',
+  '@table("tasks", id: "uuid") @primary_key("other")',
+  '@table("tasks", id: "uuid") @primary_key(id)',
+  '@table("tasks", id: "uuid") @primary_key("id", "other")',
+])("rejects invalid key declarations %s", (annotations) => {
+  expect(() =>
+    parseAndCompileProgram(`@database("postgres") ${annotations} declare task(Task);`),
+  ).toThrow();
+});

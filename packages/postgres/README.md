@@ -188,7 +188,11 @@ ORDER BY d.id
 LIMIT 50;
 ```
 
-One outer column defaults to a semi-join; `correlated => true` emits `EXISTS`. Two outer columns, such as `verdict.is_authorized(User(u.id), 'read', Document(d.id))`, correlate both automatically. `verdict.authorized_ids(User($1), 'read', Document)` produces a one-column ID subquery for `IN` or `JOIN`. Bind `$globals` with `name => expression` at each call; calls reaching `@context` fail generation.
+One outer column usually defaults to a semi-join; `correlated => true` emits `EXISTS`. Two outer columns, such as `verdict.is_authorized(User(u.id), 'read', Document(d.id))`, correlate both automatically. `verdict.authorized_ids(User($1), 'read', Document)` produces a one-column ID subquery for `IN` or `JOIN`. Bind `$globals` with `name => expression` at each call; calls reaching `@context` fail generation.
+
+For an inlined resource key such as `Task(t.id)`, add `@primary_key("id")` to the matching `@table` declaration when `id` is the single-column primary key. With a direct table reference and matching schema, Verdict reads the row's columns with or without `correlated => true`. Use unqualified table names on both sides when resolving through the search path.
+
+In PostgreSQL `READ COMMITTED`, a lock wait can refresh the target row while inner scans still see the original snapshot. For fresh authorization across tables, lock the row first and authorize in a second statement in the same transaction. Alternatively, use `REPEATABLE READ` and retry serialization failures.
 
 For custom build pipelines:
 
@@ -200,17 +204,18 @@ const generator = createSqlGenerator({ policy: readFileSync("policy.vd", "utf8")
 const expanded = generator.inlineSql("queries/list.sql", readFileSync("queries/list.sql", "utf8"));
 ```
 
-The host-SQL composition lint reports `file:line:col` diagnostics for seven checks:
+The host-SQL composition lint reports `file:line:col` diagnostics for eight checks:
 
-| Code                            | Default | What it catches                                                           |
-| :------------------------------ | :------ | :------------------------------------------------------------------------ |
-| `unparenthesized-or-guard`      | `error` | `OR` that lets sibling branches bypass authorization                      |
-| `outer-join-on-primary-entity`  | `error` | Outer-join `ON` checking the preserved table instead of filtering `WHERE` |
-| `self-authorizing-actor-column` | `error` | Actor and resource columns on the same table alias                        |
-| `partial-upsert-guard`          | `error` | Upsert guarding only `DO UPDATE WHERE`                                    |
-| `outer-join-missing-correlated` | `warn`  | Nullable joined alias checked without `correlated => true`                |
-| `negated-authorization-filter`  | `warn`  | `NOT verdict.is_authorized(...)` in a row filter                          |
-| `unguarded-projection-only`     | `warn`  | Authorization projected without a row filter                              |
+| Code                            | Default | What it catches                                                                              |
+| :------------------------------ | :------ | :------------------------------------------------------------------------------------------- |
+| `unparenthesized-or-guard`      | `error` | `OR` that lets sibling branches bypass authorization                                         |
+| `outer-join-on-primary-entity`  | `error` | Outer-join `ON` checking the preserved table instead of filtering `WHERE`                    |
+| `self-authorizing-actor-column` | `error` | Actor and resource columns on the same table alias                                           |
+| `partial-upsert-guard`          | `error` | Upsert guarding only `DO UPDATE WHERE`                                                       |
+| `outer-join-missing-correlated` | `warn`  | Nullable joined alias checked without `correlated => true`                                   |
+| `negated-authorization-filter`  | `warn`  | `NOT verdict.is_authorized(...)` in a row filter                                             |
+| `unguarded-projection-only`     | `warn`  | Authorization projected without a row filter                                                 |
+| `self-table-in-locking-query`   | `warn`  | An expanded call reads the table locked by the statement or targeted by `UPDATE` or `DELETE` |
 
 Suppress intentional exceptions with `-- verdict-sql: allow(<code>)` before the statement, or set `sql.lint.<code>` to `error`, `warn`, or `off`. Errors and warnings fail generation by default; pass `verdict generate --allow-warnings` to allow warnings.
 

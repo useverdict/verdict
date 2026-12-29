@@ -34,6 +34,8 @@ export type FactSource<Term extends FactSourceTerm = FactSourceTerm> = {
   readonly predicate: string;
   readonly schema?: string;
   readonly table: string;
+  /** Single-column primary key asserted by the policy author. */
+  readonly primaryKey?: string;
   readonly where?: WhereExpr;
   readonly terms: readonly Term[];
   readonly provenance?: SourceProvenance;

@@ -505,6 +505,7 @@ it("parses filtered PostgreSQL mappings and diagnoses runtime operands", () => {
 declare $org_id: Organization;
 @table("documents",id:"varchar")
 @where(deleted_at == null and (visible == true or rank == -1))
+@primary_key("id")
 declare document(Document);`;
   expect(parser.parse(source).rootNode.hasError).toBe(false);
   expect(semanticDiagnosticsFor(source)).toEqual([]);

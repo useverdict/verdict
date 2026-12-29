@@ -61,7 +61,7 @@ typescript:
     - { name: Find, query: find(x), mode: query, inputs: [x] }
 sql:
   inline: [{ src: input.sql, out: output.sql }]
-  lint: { rule: warn, other: off }
+  lint: { self-table-in-locking-query: warn, other: off }
 `);
     expect(config.typescript[0]).toMatchObject({
       out: "generated",
@@ -76,7 +76,7 @@ sql:
     });
     expect(config.sql).toEqual({
       inline: [{ src: "input.sql", out: "output.sql" }],
-      lint: { rule: "warn", other: "off" },
+      lint: { "self-table-in-locking-query": "warn", other: "off" },
       sql_comments: false,
       defensive_collation: false,
       use_search_path: false,

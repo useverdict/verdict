@@ -14,6 +14,8 @@ export interface TemplateEntity {
   physical: string;
   qualifier: string;
   column: boolean;
+  columnName?: string;
+  schema?: string;
 }
 
 export interface TemplateNamed {
@@ -42,7 +44,7 @@ export interface TemplateToken extends SqlToken {
 export function rewriteTemplate(
   filename: string,
   sqlText: string,
-  expand: (call: TemplateCall) => string,
+  expand: (call: TemplateCall, offset: number) => string,
 ): string {
   const tokens = tokenizeTemplate(sqlText);
   const out: string[] = [];
@@ -68,7 +70,7 @@ export function rewriteTemplate(
     }
     let fragment: string;
     try {
-      fragment = expand(parsed.call);
+      fragment = expand(parsed.call, start);
     } catch (error) {
       throw templateError(filename, sqlText, start, error);
     }
@@ -170,7 +172,12 @@ export function parseTemplateCall(
   }
   let resource: TemplateEntity;
   try {
-    resource = parseTemplateEntity(args[2], allowUnbound, operation === "filter_ids");
+    resource = parseTemplateEntity(
+      args[2],
+      allowUnbound,
+      operation === "filter_ids",
+      operation === "is_authorized",
+    );
   } catch (error) {
     throw new Error(`resource argument: ${errorMessage(error)}`);
   }
@@ -256,6 +263,7 @@ function parseTemplateEntity(
   tokens: readonly TemplateToken[],
   allowUnbound: boolean,
   allowArray: boolean,
+  allowUnqualified = false,
 ): TemplateEntity {
   if (allowUnbound && tokens.length === 1 && tokens[0].kind === "word") {
     return { typ: tokens[0].text, expr: "", physical: "", qualifier: "", column: false };
@@ -263,7 +271,7 @@ function parseTemplateEntity(
   if (tokens.length < 4 || !hasEntityWrapper(tokens) || !isToken(tokens[tokens.length - 1], ")")) {
     throw new Error("expected a typed entity argument such as User($1)");
   }
-  const entity = parseTemplateExpression(tokens.slice(2, -1));
+  const entity = parseTemplateExpression(tokens.slice(2, -1), allowUnqualified);
   if (allowArray) {
     if (entity.physical !== "") {
       if (!entity.physical.endsWith("[]")) {
@@ -324,7 +332,10 @@ function parseTemplateNamed(tokens: readonly TemplateToken[]): TemplateNamed {
   return { name, explicitGlobal, value };
 }
 
-function parseTemplateExpression(rawTokens: readonly TemplateToken[]): TemplateEntity {
+function parseTemplateExpression(
+  rawTokens: readonly TemplateToken[],
+  allowUnqualified = false,
+): TemplateEntity {
   const entity: TemplateEntity = {
     typ: "",
     expr: "",
@@ -366,7 +377,7 @@ function parseTemplateExpression(rawTokens: readonly TemplateToken[]): TemplateE
     return entity;
   }
 
-  if (tokens.length === 3 || tokens.length === 5) {
+  if ((allowUnqualified && tokens.length === 1) || tokens.length === 3 || tokens.length === 5) {
     const parts: string[] = [];
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
@@ -380,7 +391,11 @@ function parseTemplateExpression(rawTokens: readonly TemplateToken[]): TemplateE
       }
       parts.push(part);
     }
-    entity.qualifier = parts[parts.length - 2];
+    entity.qualifier = parts[parts.length - 2] ?? "";
+    if (allowUnqualified) {
+      entity.columnName = parts.at(-1);
+      if (parts.length === 3) entity.schema = parts[0];
+    }
     entity.expr = parts.map((part) => quoteIdentifier(part)).join(".");
     entity.column = true;
     return entity;

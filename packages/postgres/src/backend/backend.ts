@@ -64,6 +64,7 @@ export type PostgresCapabilities = BackendCapabilities & {
     >
   >;
   readonly staticPolicyLiterals?: Readonly<Record<number, GroundTerm>>;
+  readonly outerRow?: import("./static.js").PostgresOuterRow;
   readonly staticCheckExpression?: boolean;
 };
 /** Native PostgreSQL transport requires no identity registry or row codec. */
@@ -79,7 +80,7 @@ const utf8 = new TextEncoder();
 
 const strategy: Strategy = {
   candidate: "postgres-relational-v2",
-  renderer: "postgres-native-columns-v20-correlated-columns",
+  renderer: "postgres-native-columns-v21-outer-row",
   recursion: "postgres-scc-transitivity-reachability-v3",
   rewrites: [
     "implication-flattening",
@@ -203,6 +204,7 @@ export const lowerPostgres: SqlLowering<PostgresBackendTypes> = (semantic, capab
         defensiveCollation: capabilities.defensiveCollation,
         contextUuidTags: capabilities.contextUuidTags,
         staticInputs: capabilities.staticInputs,
+        outerRow: capabilities.outerRow,
         staticPolicyLiterals: capabilities.staticPolicyLiterals,
       },
     );

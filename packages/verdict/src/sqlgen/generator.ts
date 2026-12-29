@@ -8,13 +8,18 @@ import {
   parseProgram,
 } from "@useverdict/language";
 import type { CompiledProgram, ProgramNode } from "@useverdict/language";
-import { createPostgresStaticCompiler, sqlTypeName } from "@useverdict/postgres/compile";
+import {
+  createPostgresStaticCompiler,
+  quoteIdentifier,
+  sqlTypeName,
+} from "@useverdict/postgres/compile";
 import type {
+  PostgresOuterRow,
   PostgresStaticCompiler,
   PostgresStaticInput,
   PostgresStaticOuterColumn,
 } from "@useverdict/postgres/compile";
-import { lintTemplate, validateLintOverrides } from "./lint.js";
+import { analyzeTemplate, lintTemplate, validateLintOverrides } from "./lint.js";
 import type { SqlLintDiagnostic, SqlLintSeverity } from "./lint.js";
 import { parseTemplateEntityText, parseTemplateGlobalText, rewriteTemplate } from "./template.js";
 import type { TemplateCall, TemplateEntity, TemplateNamed, TemplateOperation } from "./template.js";
@@ -83,6 +88,7 @@ export function createSqlGenerator(config: SqlGeneratorConfig): SqlGenerator {
   }
 
   const sources = createFactSources(compiled, "postgres");
+  const useSearchPath = Boolean(config.useSearchPath);
   const rootPredicate = authorizationPredicate(compiled.clauses);
   const rules = composeAuthorizationRules(compiled.clauses, rootPredicate);
   const compiler = createPostgresStaticCompiler(
@@ -94,7 +100,7 @@ export function createSqlGenerator(config: SqlGeneratorConfig): SqlGenerator {
     {
       sources,
       contextDeclarations: compiled.contextDeclarations,
-      useSearchPath: config.useSearchPath,
+      useSearchPath,
       defensiveCollation: config.defensiveCollation,
       sqlComments: config.sqlComments,
     },
@@ -106,8 +112,8 @@ export function createSqlGenerator(config: SqlGeneratorConfig): SqlGenerator {
   const allowWarnings = Boolean(config.allowWarnings);
   const onWarning = config.onWarning;
 
-  function inlineCall(call: TemplateCall): string {
-    return compileStaticCall(compiler, rootPredicate, types, globals, call);
+  function inlineCall(call: TemplateCall, outerRow?: PostgresOuterRow): string {
+    return compileStaticCall(compiler, rootPredicate, types, globals, call, outerRow);
   }
 
   function generate(
@@ -155,8 +161,47 @@ export function createSqlGenerator(config: SqlGeneratorConfig): SqlGenerator {
 
   return Object.freeze({
     inlineSql(filename: string, sqlText: string): string {
-      const expanded = rewriteTemplate(filename, sqlText, inlineCall);
-      lintTemplate(filename, sqlText, { lint, allowWarnings, onWarning });
+      const analysis = analyzeTemplate(sqlText);
+      const expanded = rewriteTemplate(filename, sqlText, (call, offset) => {
+        const entry = analysis.get(offset);
+        const binding = entry?.binding;
+        const relation = binding?.relation;
+        const resource = call.resource;
+        let outerRow: PostgresOuterRow | undefined;
+        if (resource.columnName && !resource.qualifier && binding?.ambiguous) {
+          throw new Error(
+            "qualify the resource column when the query has multiple or unknown sources",
+          );
+        }
+        if (relation && resource.columnName) {
+          const { schema, table, alias } = relation;
+          const key = resource.columnName;
+          if (
+            sources.some(
+              (source) =>
+                source.primaryKey === key &&
+                source.table === table &&
+                (useSearchPath && source.schema === "public" ? "" : source.schema) === schema &&
+                source.terms.some(
+                  (term) =>
+                    term.column === key &&
+                    term.type.kind === "identity" &&
+                    term.type.type === resource.typ,
+                ),
+            )
+          ) {
+            outerRow = { schema, table, key, qualifier: alias, type: logicalTag(resource.typ) };
+          }
+          if (!resource.qualifier) {
+            resource.qualifier = alias;
+            resource.expr = `${quoteIdentifier(alias)}.${resource.expr}`;
+          }
+        }
+        const fragment = inlineCall(call, outerRow);
+        if (entry) entry.fragment = fragment;
+        return fragment;
+      });
+      lintTemplate(filename, sqlText, analysis, { lint, allowWarnings, onWarning });
       return expanded;
     },
     isAuthorized(
@@ -192,6 +237,7 @@ function compileStaticCall(
   types: ReadonlySet<string>,
   globals: ReadonlyMap<string, string>,
   call: TemplateCall,
+  outerRow?: PostgresOuterRow,
 ): string {
   if (typeof call.action !== "string" || call.action.includes("\0")) {
     throw new Error("action must be a valid string without NUL bytes");
@@ -322,7 +368,9 @@ function compileStaticCall(
   }
 
   const bothOuter = actor.outer && resource.outer;
-  correlated = correlated || bothOuter;
+  // Semi-joins enumerate IDs without the current row. A proven resource
+  // key needs the correlated lowering even when the caller omitted the option.
+  correlated = correlated || bothOuter || !!outerRow;
 
   let outer: (PostgresStaticOuterColumn & { readonly position: number }) | undefined;
   let outerActor: PostgresStaticOuterColumn | undefined;
@@ -380,6 +428,7 @@ function compileStaticCall(
     staticInputs,
     runtime,
     correlated,
+    outerRow,
     outer,
     outerActor,
     projection,

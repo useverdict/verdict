@@ -102,8 +102,9 @@ function formatProgram(node: SyntaxNode): string {
 }
 
 function formatAnnotation(node: SyntaxNode): string {
-  if (node.firstChild?.text !== "@where" || node.descendantsOfType("comment").length)
-    return node.text;
+  if (node.descendantsOfType("comment").length) return node.text;
+  if (node.firstChild?.text === "@primary_key") return `@primary_key(${node.namedChild(0)!.text})`;
+  if (node.firstChild?.text !== "@where") return node.text;
   function expression(part: SyntaxNode, parent = 0): string {
     if (part.type === "where_group") return expression(part.namedChild(0)!, parent);
     if (part.type === "where_comparison")
