@@ -78,41 +78,10 @@ it.each([
   ]);
 });
 
-describe("top-level assumption admission", () => {
-  it("defaults to a hard error without a directive or option", () => {
-    const parsed = parseProgram("p(1);");
-    if (!parsed.ok) throw parsed.error;
-    expect(resolveValidationOptions(parsed.program)).toMatchObject({
-      errors: [],
-      topLevelAssumptions: "error",
-    });
-  });
-
-  it.each(["allow", "error"] as const)("parses top_level_assumptions=%s", (value) => {
-    const parsed = parseProgram(`// @verdict:validate top_level_assumptions=${value}\np(1);`);
-    if (!parsed.ok) throw parsed.error;
-    expect(resolveValidationOptions(parsed.program)).toMatchObject({
-      errors: [],
-      topLevelAssumptions: value,
-    });
-  });
-
-  it("prefers the host option over the directive", () => {
-    const parsed = parseProgram("// @verdict:validate top_level_assumptions=allow\np(1);");
-    if (!parsed.ok) throw parsed.error;
-    expect(
-      resolveValidationOptions(parsed.program, { topLevelAssumptions: "error" }),
-    ).toMatchObject({ errors: [], topLevelAssumptions: "error" });
-  });
-
-  it("rejects an invalid top_level_assumptions value", () => {
-    const parsed = parseProgram("// @verdict:validate top_level_assumptions=maybe\np(1);");
-    if (!parsed.ok) throw parsed.error;
-    expect(resolveValidationOptions(parsed.program).errors).toEqual([
-      expect.objectContaining({
-        code: "invalid-validation-directive",
-        message: "Invalid top_level_assumptions validation value: 'maybe'",
-      }),
-    ]);
-  });
+it("rejects the retired assumption directive", () => {
+  const parsed = parseProgram("// @verdict:validate top_level_assumptions=error\np(1);");
+  if (!parsed.ok) throw parsed.error;
+  expect(resolveValidationOptions(parsed.program).errors).toMatchObject([
+    { code: "invalid-validation-directive" },
+  ]);
 });

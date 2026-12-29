@@ -1,7 +1,7 @@
 {
   "name": "@useverdict/verify",
   "version": "0.4.0",
-  "description": "Symbolic invariant verification for Verdict policies and programs using a bundled Z3 WebAssembly solver",
+  "description": "Symbolic verification and policy comparison for Verdict policies and programs using a bundled Z3 WebAssembly solver",
   "keywords": [
     "authorization",
     "datalog",

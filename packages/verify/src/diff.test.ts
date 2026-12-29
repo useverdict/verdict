@@ -158,8 +158,7 @@ q(x) if p(x) or admin(x);
 }, 60000);
 
 it("respects file-scoped assumptions from either program during the diff", async () => {
-  const base = `// @verdict:validate top_level_assumptions=allow
-@profile("general")
+  const base = `@profile("general")
 declare p(User);
 declare q(User);
 assume p(x) if q(x);
@@ -179,23 +178,6 @@ helper(x) if p(x);
   );
   expect(unconstrained.status).toBe("different");
   expect(unconstrained.predicates[0]!.narrowed.counterexample?.facts).toEqual(["q(User:u1);"]);
-}, 60000);
-
-it("rejects top-level assume statements without the opt-in pragma", async () => {
-  const base = '@profile("general")\ndeclare p(User);\nassume p(User:a);\np(User:b);\n';
-  const head = '@profile("general")\ndeclare p(User);\np(User:b);\n';
-  await expect(diffSources(base, head)).rejects.toThrow(
-    /Top-level 'assume' statements are disabled by default/,
-  );
-  await expect(diffSources(head, base)).rejects.toThrow(
-    /Top-level 'assume' statements are disabled by default/,
-  );
-  // Opting in through the pragma lets the assumption constrain the shared states.
-  const report = await diffSources(
-    "// @verdict:validate top_level_assumptions=allow\n" + base,
-    head,
-  );
-  expect(report.status).toBe("equivalent");
 }, 60000);
 
 it("qualifies bounded-recursion truncation artifacts and reports the recursion bound", async () => {
@@ -431,7 +413,6 @@ declare redacted(Document);
   const base =
     declarations +
     `
-// @verdict:validate top_level_assumptions=allow
 allow(u, "read", d) if owner(u, d);
 deny(u, "read", d) if editor(u, d);
 assume not deny(u, "read", d) if redacted(d);
@@ -458,8 +439,7 @@ deny(u, "read", d) if editor(u, d) and not redacted(d);
 }, 60000);
 
 it("renames authorize inside file-scoped assumptions so they constrain that side", async () => {
-  const base = `// @verdict:validate top_level_assumptions=allow
-declare owner(User, Document);
+  const base = `declare owner(User, Document);
 declare internal(Document);
 allow(u, "read", d) if owner(u, d);
 assume not authorize(u, "read", d) if internal(d);

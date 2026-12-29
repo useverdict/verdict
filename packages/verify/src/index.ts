@@ -14,10 +14,10 @@ export type {
   ImplicatedRule,
 } from "./diff.js";
 
-/** Verification status for a single invariant block or assertion. */
+/** Verification status for a single verify block or assertion. */
 export type Status = "pass" | "fail" | "unknown";
 
-/** Concrete fact assignment witnessing an invariant violation. */
+/** Concrete fact assignment witnessing an assertion failure. */
 export interface Counterexample {
   /** Base facts in `.vd` syntax extracted from the solver model, greedily minimized. */
   facts: string[];
@@ -31,7 +31,7 @@ export interface Counterexample {
   implicatedRules?: { position: number; summary: string }[];
 }
 
-/** Verification outcome for a single `assert` statement inside an `invariant` block. */
+/** Verification outcome for a single `assert` statement inside a `verify` block. */
 export interface AssertionResult {
   position: number;
   status: Status;
@@ -40,22 +40,22 @@ export interface AssertionResult {
   error?: string;
 }
 
-/** Verification outcome for a named `invariant` block. */
-export interface InvariantResult {
+/** Verification outcome for a named `verify` block. */
+export interface VerifyResult {
   name: string;
   position: number;
   status: Status;
   durationMs: number;
-  /** Set when the invariant reaches recursive rules unrolled to this depth bound. */
+  /** Set when the block reaches recursive rules unrolled to this depth bound. */
   recursionBound?: number;
   assertions: AssertionResult[];
 }
 
 /** Aggregate result returned by {@link verifyProgram} and {@link verifySource}. */
 export interface VerificationReport {
-  invariants: InvariantResult[];
+  verifications: VerifyResult[];
   passed: boolean;
-  /** Time spent initializing the bundled Z3 solver, omitted when no invariants run or a custom solver is supplied. */
+  /** Time spent initializing the bundled Z3 solver, omitted when no blocks run or a custom solver is supplied. */
   solverStartupMs?: number;
 }
 
@@ -68,8 +68,8 @@ export interface VerifyOptions {
 }
 
 /**
- * Symbolically verify every `invariant` block in a parsed, validated Verdict {@link ProgramNode}.
- * Returns immediately with `passed: true` without starting Z3 when the program contains no invariants.
+ * Symbolically verify every `verify` block in a parsed, validated Verdict {@link ProgramNode}.
+ * Returns immediately with `passed: true` without starting Z3 when the program contains no verify blocks.
  */
 export async function verifyProgram(
   program: ProgramNode,
@@ -80,8 +80,8 @@ export async function verifyProgram(
     (!Number.isSafeInteger(options.recursionBound) || options.recursionBound < 0)
   )
     throw Error("Invalid recursion bound");
-  const invariants: InvariantResult[] = [];
-  if (!program.invariants?.length) return { invariants, passed: true };
+  const verifications: VerifyResult[] = [];
+  if (!program.verifications?.length) return { verifications, passed: true };
   const startup = performance.now();
   const owned = options.solver ? undefined : new Z3Solver();
   const solver = options.solver ?? owned!;
@@ -91,7 +91,7 @@ export async function verifyProgram(
       await owned.ready();
       solverStartupMs = performance.now() - startup;
     }
-    for (const block of program.invariants) {
+    for (const block of program.verifications) {
       const start = performance.now();
       const assertions: AssertionResult[] = [];
       let recursionBound: number | undefined;
@@ -179,7 +179,7 @@ export async function verifyProgram(
               const args = predicate.args.map(render);
               if (args.every((a) => a !== undefined)) {
                 const violatedCall = predicate.name + "(" + args.join(", ") + ")";
-                // Only runtime scalars referenced by the invariant or reachable rules
+                // Only runtime scalars referenced by the block or reachable rules
                 // are meaningful in a counterexample; unreferenced ones are pruned.
                 const runtime = lowering.runtime(result.values);
                 const negated = assertion.constraint.kind === "not";
@@ -232,7 +232,7 @@ export async function verifyProgram(
           });
         }
       }
-      invariants.push({
+      verifications.push({
         name: block.name,
         position: block.span.start,
         status: assertions.some((a) => a.status === "fail")
@@ -248,11 +248,15 @@ export async function verifyProgram(
   } finally {
     await owned?.close();
   }
-  return { invariants, passed: invariants.every((i) => i.status === "pass"), solverStartupMs };
+  return {
+    verifications,
+    passed: verifications.every((i) => i.status === "pass"),
+    solverStartupMs,
+  };
 }
 
 /**
- * Parse, validate, and verify every `invariant` block in a Verdict source string.
+ * Parse, validate, and verify every `verify` block in a Verdict source string.
  * Convenience wrapper over {@link verifyProgram}.
  */
 export async function verifySource(

@@ -131,7 +131,7 @@ try {
  const require=createRequire(import.meta.url);
  assert.equal(typeof formatTree,'function');
  const highlights=readFileSync(require.resolve('@useverdict/tree-sitter/highlights'),'utf8');
- assert.match(highlights,/"invariant"/); assert.match(highlights,/"assume"/);
+ assert.match(highlights,/"verify"/); assert.match(highlights,/"assume"/);
  assert.ok(await WebAssembly.compile(readFileSync(require.resolve('@useverdict/tree-sitter/wasm'))));
  assert.ok(runSource('allowed(true);'));
  assert.match(await format('allowed(true);'),/allowed/);
@@ -171,17 +171,17 @@ try {
       visit(join(temp, `node_modules/@useverdict/fmt/dist/browser.${ext}`));
   }
   if (current.name === "@useverdict/verify") {
-    // Phase 2: execute a real invariant through the packed tarball with the bundled Z3 solver.
+    // Phase 2: execute a verify block through the packed tarball with the bundled Z3 solver.
     writeFileSync(
       join(temp, "verify.mjs"),
       `import assert from 'node:assert/strict';
 import { parseProgram } from '@useverdict/language';
 import { verifyProgram, verifySource } from '@useverdict/verify';
 const source =
-  '@profile("general") p(User:alice); invariant "closed" { assert p(User:alice); assert not p(User:bob); }';
+  '@profile("general") p(User:alice); verify "closed" { assert p(User:alice); assert not p(User:bob); }';
 const report = await verifySource(source);
 assert.equal(report.passed, true);
-assert.deepEqual(report.invariants.map((invariant) => invariant.status), ['pass']);
+assert.deepEqual(report.verifications.map((verification) => verification.status), ['pass']);
 const parsed = parseProgram(source);
 if (!parsed.ok) throw parsed.error;
 assert.equal((await verifyProgram(parsed.program)).passed, true);

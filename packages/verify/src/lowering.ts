@@ -6,7 +6,7 @@ import type {
   PredicateNode,
   ProgramNode,
   TermNode,
-  InvariantStatement,
+  VerifyStatement,
   WhereNode,
 } from "@useverdict/language";
 
@@ -44,7 +44,7 @@ function normalizeNegation(body: BodyNode): BodyNode {
   return body;
 }
 
-function normalizeStatement(statement: InvariantStatement): InvariantStatement {
+function normalizeStatement(statement: VerifyStatement): VerifyStatement {
   return {
     ...statement,
     constraint: normalizeNegation(statement.constraint),
@@ -352,8 +352,8 @@ export class Lowering {
     return vars.size ? "(" + kind + " (" + this.bind(vars) + ") " + body + ")" : body;
   }
   build(
-    statements: InvariantStatement[],
-    assertion: InvariantStatement,
+    statements: VerifyStatement[],
+    assertion: VerifyStatement,
     witness?: { facts: string[]; values: Record<string, string> },
     requireFixpoint = false,
   ) {

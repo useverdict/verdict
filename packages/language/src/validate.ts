@@ -222,27 +222,18 @@ function validateScope(
     : program;
   errors.push(...compileStorage(storageProgram, options.sources, undefined, definitions).errors);
   checkUndefinedPredicates(program, options, errors);
-  checkInvariantBlocks(program, options, definitions, errors);
+  checkVerifyBlocks(program, options, definitions, errors);
   return errors;
 }
 
 /** Validate symbolic statements without imposing rule safety or concrete fixture requirements. */
-function checkInvariantBlocks(
+function checkVerifyBlocks(
   program: ProgramNode,
   options: ProgramValidationOptions,
   definitions: ReadonlyMap<string, ScalarDefinition>,
   errors: ValidationError[],
 ): void {
-  if (!program.invariants?.length && !program.assumptions?.length) return;
-  const topLevelAssumptions = resolveValidationOptions(program, options).topLevelAssumptions;
-  if (topLevelAssumptions !== "allow")
-    for (const statement of program.assumptions ?? [])
-      errors.push({
-        code: "top-level-assumption",
-        message:
-          "Top-level 'assume' statements are disabled by default because they are not enforced at runtime; move 'assume' inside an 'invariant' block or opt in with '// @verdict:validate top_level_assumptions=allow'",
-        span: statement.span,
-      });
+  if (!program.verifications?.length && !program.assumptions?.length) return;
   const signatures = new Map(
     program.factDeclarations.map((f) => [f.name + "/" + f.types.length, f.types]),
   );
@@ -271,17 +262,17 @@ function checkInvariantBlocks(
     clause.head.args.forEach(collect);
     if (clause.body) visitBodyTerms(clause.body, collect);
   }
-  for (const block of program.invariants ?? []) {
+  for (const block of program.verifications ?? []) {
     if (!block.statements.some((s) => s.kind === "assert"))
       errors.push({
-        code: "empty-invariant",
-        message: "Invariant requires at least one assertion",
+        code: "empty-verify",
+        message: "A verify block requires at least one assertion",
         span: block.span,
       });
   }
   for (const statement of [
     ...(program.assumptions ?? []),
-    ...(program.invariants ?? []).flatMap((block) => block.statements),
+    ...(program.verifications ?? []).flatMap((block) => block.statements),
   ]) {
     const variableTypes = new Map<string, string>();
     for (const expression of [statement.constraint, statement.body]) {

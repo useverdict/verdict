@@ -14,8 +14,8 @@ import type {
   FactDeclarationType,
   ClauseNode,
   TestBlockNode,
-  InvariantBlockNode,
-  InvariantStatement,
+  VerifyBlockNode,
+  VerifyStatement,
   ProgramAssertionNode,
   ProgramMutationNode,
   QueryBlockNode,
@@ -84,8 +84,8 @@ function parseScope(
   const assertions: ProgramAssertionNode[] = [];
   const mutations: ProgramMutationNode[] = [];
   const tests: TestBlockNode[] = [];
-  const invariants: InvariantBlockNode[] = [];
-  const assumptions: InvariantStatement[] = [];
+  const verifications: VerifyBlockNode[] = [];
+  const assumptions: VerifyStatement[] = [];
   let database: DatabaseDialect | undefined;
   let profile: ProgramNode["profile"];
   let profileSpan: Span | undefined;
@@ -235,10 +235,10 @@ function parseScope(
         continue;
       }
     }
-    if (cursor.peek().text === "invariant" && cursor.peekAt(1)?.kind === "STRING") {
+    if (cursor.peek().text === "verify" && cursor.peekAt(1)?.kind === "STRING") {
       if (scopeKind !== "root")
-        throw new ParseError("Invariants must be top-level", cursor.peek().span.start);
-      invariants.push(parseInvariant(cursor));
+        throw new ParseError("Verify blocks must be top-level", cursor.peek().span.start);
+      verifications.push(parseVerify(cursor));
       continue;
     }
     if (cursor.peek().text === "test" && cursor.peekAt(1)?.kind === "STRING") {
@@ -347,7 +347,7 @@ function parseScope(
     mutations,
     tests,
     ...(assumptions.length ? { assumptions } : {}),
-    ...(invariants.length ? { invariants } : {}),
+    ...(verifications.length ? { verifications } : {}),
     comments,
     span: { start, end: cursor.peek().span.start },
   };
@@ -494,19 +494,19 @@ function parseFactDeclarationArgument(cursor: Cursor): FactDeclarationType {
   );
 }
 
-function parseInvariant(cursor: Cursor): InvariantBlockNode {
+function parseVerify(cursor: Cursor): VerifyBlockNode {
   const start = cursor.advance().span.start;
   const name = parseStringConstant(cursor).value;
   cursor.expect("LBRACE");
-  const statements: InvariantBlockNode["statements"] = [];
+  const statements: VerifyBlockNode["statements"] = [];
   while (cursor.peek().kind !== "RBRACE") {
-    statements.push(parseInvariantStatement(cursor));
+    statements.push(parseVerifyStatement(cursor));
   }
   const end = cursor.expect("RBRACE").span.end;
-  return { kind: "invariant-block", name, statements, span: { start, end } };
+  return { kind: "verify-block", name, statements, span: { start, end } };
 }
 
-function parseInvariantStatement(cursor: Cursor): InvariantStatement {
+function parseVerifyStatement(cursor: Cursor): VerifyStatement {
   const keyword = cursor.advance();
   if (keyword.text !== "assert" && keyword.text !== "assume")
     throw new ParseError("Expected assert or assume", keyword.span.start);
@@ -1048,12 +1048,12 @@ class Cursor {
   ) {}
 
   /** Resolve the contextual keyword without consuming ordinary predicate calls. */
-  tryAssumption(): InvariantStatement | undefined {
-    if (this.peekAt(1)?.kind !== "LPAREN") return parseInvariantStatement(this);
+  tryAssumption(): VerifyStatement | undefined {
+    if (this.peekAt(1)?.kind !== "LPAREN") return parseVerifyStatement(this);
     const position = this.pos;
     const anonymous = this.anonymous;
     try {
-      return parseInvariantStatement(this);
+      return parseVerifyStatement(this);
     } catch (error) {
       if (!(error instanceof ParseError)) throw error;
       this.pos = position;

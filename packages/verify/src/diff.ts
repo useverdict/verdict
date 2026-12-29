@@ -6,7 +6,7 @@ import type {
   FactDeclarationNode,
   FactDeclarationType,
   IdentityNode,
-  InvariantStatement,
+  VerifyStatement,
   PredicateNode,
   ProgramNode,
   ScalarDefinition,
@@ -319,10 +319,7 @@ export function combine(base: ProgramNode, head: ProgramNode): Combined {
   addSide(base, "base");
   addSide(head, "head");
 
-  const renameStatement = (
-    statement: InvariantStatement,
-    renames: ReadonlyMap<string, string>,
-  ) => ({
+  const renameStatement = (statement: VerifyStatement, renames: ReadonlyMap<string, string>) => ({
     ...statement,
     constraint: renameBody(statement.constraint, renames),
     ...(statement.body !== undefined ? { body: renameBody(statement.body, renames) } : {}),
@@ -491,7 +488,7 @@ function directionStatement(
   direction: "widened" | "narrowed",
   target: Target,
   args: readonly TermNode[],
-): InvariantStatement {
+): VerifyStatement {
   const predicate = (side: Side): PredicateNode => ({
     kind: "predicate",
     name: PREFIX[side] + target.name,

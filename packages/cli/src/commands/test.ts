@@ -10,25 +10,25 @@ import { jsonArg } from "../config.js";
 import { readFileSync } from "node:fs";
 import { stringifyValues, toJsonValues } from "@useverdict/values";
 import type { TestReport as RuntimeTestReport } from "@useverdict/runtime";
-import type { InvariantResult } from "@useverdict/verify";
+import type { VerifyResult } from "@useverdict/verify";
 import type { HumanRecord } from "../command-definition.js";
 
 type TestReport = RuntimeTestReport & {
   file: string;
-  invariants: InvariantResult[];
+  verifications: VerifyResult[];
   solverStartupMs?: number;
   diagnostics: { position: number; message: string }[];
 };
 const testReportSchema = {
   type: "object",
-  required: ["file", "passed", "tests", "invariants", "diagnostics"],
+  required: ["file", "passed", "tests", "verifications", "diagnostics"],
   additionalProperties: false,
   properties: {
     file: { type: "string" },
     passed: { type: "boolean" },
     solverStartupMs: { type: "number" },
     diagnostics: { type: "array", items: diagnosticSchema },
-    invariants: {
+    verifications: {
       type: "array",
       items: {
         type: "object",
@@ -106,13 +106,13 @@ export const testDefinition = defineCommandDefinition({
   kind: "finite",
   path: ["test"],
   aliases: [],
-  summary: "Run inline tests and verify invariants",
+  summary: "Run inline tests and check verify blocks",
   description:
-    "Run each inline test in an isolated scope and verify any inline invariant blocks across all valid fact states. Report assertions, counterexamples, and diagnostics.",
+    "Run each inline test in an isolated scope and check verify blocks across all valid fact states. Report assertions, counterexamples, and diagnostics.",
   examples: ["verdict test policy.vd --json"],
   exitStatuses: [
-    "0: no diagnostics and every inline test and invariant passed, including files without tests or invariants.",
-    "1: a source diagnostic, evaluation error, failed assertion, or failed or unknown invariant was reported.",
+    "0: no diagnostics and every inline test and verify block passed, including files without tests or verify blocks.",
+    "1: a source diagnostic, evaluation error, failed assertion, or failed or unknown verification was reported.",
   ],
   scope: "local",
   effects: [],
@@ -128,7 +128,7 @@ export const testDefinition = defineCommandDefinition({
     file: {
       type: "positional",
       required: true,
-      description: "Path to a .vd file containing inline tests or invariants",
+      description: "Path to a .vd file containing inline tests or verify blocks",
     },
     json: jsonArg,
   },
@@ -151,15 +151,15 @@ export const testDefinition = defineCommandDefinition({
         diagnostics.push({ position: error.position, message: error.message });
       else throw error;
     }
-    let invariants: InvariantResult[] = [];
+    let verifications: VerifyResult[] = [];
     let solverStartupMs: number | undefined;
     if (!diagnostics.length) {
       const parsed = parseProgram(source);
-      if (parsed.ok && parsed.program.invariants?.length) {
+      if (parsed.ok && parsed.program.verifications?.length) {
         try {
           const { verifyProgram } = await import("@useverdict/verify");
           const verification = await verifyProgram(parsed.program);
-          invariants = verification.invariants;
+          verifications = verification.verifications;
           solverStartupMs = verification.solverStartupMs;
         } catch (error) {
           diagnostics.push({ position: 0, message: String(error) });
@@ -169,7 +169,7 @@ export const testDefinition = defineCommandDefinition({
     const passed =
       diagnostics.length === 0 &&
       runtimeReport.passed &&
-      invariants.every((i) => i.status === "pass");
+      verifications.every((i) => i.status === "pass");
     return {
       result: {
         source,
@@ -177,7 +177,7 @@ export const testDefinition = defineCommandDefinition({
           file,
           passed,
           tests: runtimeReport.tests,
-          invariants,
+          verifications,
           solverStartupMs,
           diagnostics,
         },
@@ -191,8 +191,8 @@ export const testDefinition = defineCommandDefinition({
       stream: "stderr",
       text: `${formatLocation(report.file, source, issue.position)}: ${issue.message}`,
     }));
-    if (!report.tests.length && !report.invariants.length && !report.diagnostics.length)
-      records.push({ stream: "stdout", text: "No inline tests or invariants found." });
+    if (!report.tests.length && !report.verifications.length && !report.diagnostics.length)
+      records.push({ stream: "stdout", text: "No inline tests or verify blocks found." });
     for (const test of report.tests) {
       const failed = test.assertions.filter((assertion) => !assertion.passed);
       records.push({
@@ -210,16 +210,16 @@ export const testDefinition = defineCommandDefinition({
           text: `  ${formatLocation(report.file, source, assertion.position)}: ${assertion.text} failed (${assertion.negated ? "not " : ""}${assertion.comparison}); actual ${stringifyValues(assertion.actual)}; expected ${stringifyValues(assertion.expected)}`,
         });
     }
-    for (const invariant of report.invariants) {
+    for (const verification of report.verifications) {
       const boundNote =
-        invariant.recursionBound === undefined
+        verification.recursionBound === undefined
           ? ""
-          : ` (verified up to recursion depth ${invariant.recursionBound})`;
+          : ` (verified up to recursion depth ${verification.recursionBound})`;
       records.push({
-        stream: invariant.status === "pass" ? "stdout" : "stderr",
-        text: `${invariant.status.toUpperCase()} ${formatLocation(report.file, source, invariant.position)} invariant "${invariant.name}"${boundNote}`,
+        stream: verification.status === "pass" ? "stdout" : "stderr",
+        text: `${verification.status.toUpperCase()} ${formatLocation(report.file, source, verification.position)} verify "${verification.name}"${boundNote}`,
       });
-      for (const assertion of invariant.assertions) {
+      for (const assertion of verification.assertions) {
         if (assertion.error) {
           records.push({
             stream: "stderr",

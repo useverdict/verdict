@@ -1,4 +1,4 @@
-["if" "and" "or" "not" "declare" "const" "let" "test" "assert" "query" "commit" "delete" "invariant" "assume"] @keyword
+["if" "and" "or" "not" "declare" "const" "let" "test" "assert" "query" "commit" "delete" "verify" "assume"] @keyword
 (set_comparison) @keyword
 ["@database" "@profile" "@context" "@table" "@where"] @attribute
 (comment) @comment

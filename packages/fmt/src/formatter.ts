@@ -44,7 +44,7 @@ function formatProgram(node: SyntaxNode): string {
       node.child(i)!.type === "query_block" ||
       node.child(i)!.type === "delete_statement" ||
       node.child(i)!.type === "test_block" ||
-      node.child(i)!.type === "invariant_block" ||
+      node.child(i)!.type === "verify_block" ||
       node.child(i)!.type === "assume_statement" ||
       node.child(i)!.type === "fact_declaration" ||
       isScalarStatement(node.child(i)!)
@@ -77,7 +77,7 @@ function formatProgram(node: SyntaxNode): string {
       child.type === "query_block" ||
       child.type === "delete_statement" ||
       child.type === "test_block" ||
-      child.type === "invariant_block" ||
+      child.type === "verify_block" ||
       child.type === "assume_statement" ||
       child.type === "fact_declaration" ||
       isScalarStatement(child)
@@ -155,7 +155,7 @@ function formatStatement(node: SyntaxNode): string {
     if (findChildByType(node, "comment")) return node.text;
     return `@profile(${findChildByType(node, "string")!.text})`;
   }
-  if (node.type === "test_block" || node.type === "invariant_block")
+  if (node.type === "test_block" || node.type === "verify_block")
     return formatBlock(node, `${node.firstChild!.text} ${findChildByType(node, "string")!.text}`);
   if (node.type === "assume_statement") return formatAssume(node);
   if (node.type === "query_block") {

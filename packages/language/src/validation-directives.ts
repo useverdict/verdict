@@ -6,9 +6,6 @@ import type { ValidationError } from "./validate.js";
 /** Overrides profile defaults: fact_only for authorization, unrestricted for general. */
 export type NegationValidation = "fact_only" | "unrestricted";
 
-/** Top-level `assume` statements are hard errors by default; they are not enforced at runtime. */
-export type TopLevelAssumptionsValidation = "error" | "allow";
-
 /** Authorization conventions are enabled by default; general retains semantic safety. */
 export type ValidationProfile = "authorization" | "general";
 
@@ -24,8 +21,6 @@ export type ProgramValidationOptions = {
   negation?: NegationValidation;
   /** Mixed-arity warning override; defaults to warn for authorization and off for general. */
   strictArity?: "warn" | "off";
-  /** Top-level `assume` admission; defaults to a hard error unless opted in via option or directive. */
-  topLevelAssumptions?: TopLevelAssumptionsValidation;
 };
 
 /**
@@ -85,7 +80,6 @@ export function resolveValidationOptions(
   profileSource: ResolutionSource;
   negation: NegationValidation;
   strictArity: "warn" | "off";
-  topLevelAssumptions: TopLevelAssumptionsValidation;
 } {
   const errors: ValidationError[] = [];
   if (
@@ -101,7 +95,6 @@ export function resolveValidationOptions(
   }
   let mode: ExecutionMode | undefined;
   let negation: NegationValidation | undefined;
-  let topLevelAssumptions: TopLevelAssumptionsValidation | undefined;
   const profile = program.profile;
   let strictArity: "warn" | "off" | undefined;
   const declared = new Set<string>();
@@ -113,17 +106,14 @@ export function resolveValidationOptions(
       errors.push({
         code: "invalid-validation-directive",
         message:
-          "Expected @verdict:validate with mode=program|script or negation=fact_only|unrestricted or strict_arity=warn|off or top_level_assumptions=error|allow",
+          "Expected @verdict:validate with mode=program|script or negation=fact_only|unrestricted or strict_arity=warn|off",
         span: comment.span,
       });
       continue;
     }
     for (const option of match[1].split(/\s+/)) {
       const assignment = /^([a-z][a-z0-9_]*)=(\w+)$/.exec(option);
-      if (
-        !assignment ||
-        !["mode", "negation", "strict_arity", "top_level_assumptions"].includes(assignment[1])
-      ) {
+      if (!assignment || !["mode", "negation", "strict_arity"].includes(assignment[1])) {
         errors.push({
           code: "invalid-validation-directive",
           message: `Unknown or malformed validation option: '${option}'`,
@@ -146,8 +136,6 @@ export function resolveValidationOptions(
         negation = value;
       } else if (key === "strict_arity" && (value === "warn" || value === "off")) {
         strictArity = value;
-      } else if (key === "top_level_assumptions" && (value === "error" || value === "allow")) {
-        topLevelAssumptions = value;
       } else {
         errors.push({
           code: "invalid-validation-directive",
@@ -181,7 +169,6 @@ export function resolveValidationOptions(
       options.negation ??
       negation ??
       (effectiveProfile === "general" ? "unrestricted" : "fact_only"),
-    topLevelAssumptions: options.topLevelAssumptions ?? topLevelAssumptions ?? "error",
   };
 }
 

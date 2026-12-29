@@ -464,14 +464,14 @@ describe("vertical spacing", () => {
   });
 });
 
-describe("invariant formatting", () => {
+describe("verify formatting", () => {
   it("formats assumptions and conditional assertions idempotently", async () => {
     const source =
-      'assume a=b if pair(a,b); invariant "isolation" { assume (a=b or not member(a)) if pair(a,b); assert not allow(u:User,_, $now) if member(u) and not blocked(u); }';
+      'assume a=b if pair(a,b); verify "isolation" { assume (a=b or not member(a)) if pair(a,b); assert not allow(u:User,_, $now) if member(u) and not blocked(u); }';
     const expected = [
       "assume a = b if",
       "  pair(a, b);",
-      'invariant "isolation" {',
+      'verify "isolation" {',
       "  assume (a = b or not member(a)) if",
       "    pair(a, b);",
       "  assert not allow(u: User, _, $now) if",

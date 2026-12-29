@@ -4,7 +4,7 @@ import { Parser, Language } from "web-tree-sitter";
 import { expect, it } from "vitest";
 import { formatTree } from "./browser.js";
 
-it("formats invariant and assume from a parsed tree", async () => {
+it("formats verify blocks and assume from a parsed tree", async () => {
   await Parser.init();
   const language = await Language.load(
     readFileSync(createRequire(import.meta.url).resolve("@useverdict/tree-sitter/wasm")),
@@ -12,10 +12,10 @@ it("formats invariant and assume from a parsed tree", async () => {
   const parser = new Parser();
   parser.setLanguage(language);
   const tree = parser.parse(
-    'invariant "safe" { assume allowed(User:alice); assert allowed(User:alice); }',
+    'verify "safe" { assume allowed(User:alice); assert allowed(User:alice); }',
   )!;
   expect(formatTree(tree)).toBe(
-    'invariant "safe" {\n  assume allowed(User:alice);\n  assert allowed(User:alice);\n}\n',
+    'verify "safe" {\n  assume allowed(User:alice);\n  assert allowed(User:alice);\n}\n',
   );
 });
 
@@ -33,14 +33,14 @@ it("compiles the published highlight query and captures Verdict syntax", async (
   const parser = new Parser();
   parser.setLanguage(language);
   const tree = parser.parse(
-    '@profile("general")\n// comment\n@table("users", id: "text") @where(active == true) declare p(User, _, *);\nconst $runtime = "value";\ninvariant "safe" { assume allowed(User:alice); assert allowed(User:"alice"); }',
+    '@profile("general")\n// comment\n@table("users", id: "text") @where(active == true) declare p(User, _, *);\nconst $runtime = "value";\nverify "safe" { assume allowed(User:alice); assert allowed(User:"alice"); }',
   )!;
   expect(tree.rootNode.hasError).toBe(false);
   const captures = query
     .captures(tree.rootNode)
     .map((capture) => [capture.node.text, capture.name]);
   for (const pair of [
-    ["invariant", "keyword"],
+    ["verify", "keyword"],
     ["assume", "keyword"],
     ["@profile", "attribute"],
     ["// comment", "comment"],

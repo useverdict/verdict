@@ -474,29 +474,6 @@
     }
   },
   {
-    "type": "invariant_block",
-    "named": true,
-    "fields": {},
-    "children": {
-      "multiple": true,
-      "required": true,
-      "types": [
-        {
-          "type": "assertion_statement",
-          "named": true
-        },
-        {
-          "type": "assume_statement",
-          "named": true
-        },
-        {
-          "type": "string",
-          "named": true
-        }
-      ]
-    }
-  },
-  {
     "type": "not_expr",
     "named": true,
     "fields": {},
@@ -645,10 +622,6 @@
           "named": true
         },
         {
-          "type": "invariant_block",
-          "named": true
-        },
-        {
           "type": "profile_directive",
           "named": true
         },
@@ -674,6 +647,10 @@
         },
         {
           "type": "test_block",
+          "named": true
+        },
+        {
+          "type": "verify_block",
           "named": true
         }
       ]
@@ -928,6 +905,29 @@
         },
         {
           "type": "var_name",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "verify_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "assertion_statement",
+          "named": true
+        },
+        {
+          "type": "assume_statement",
+          "named": true
+        },
+        {
+          "type": "string",
           "named": true
         }
       ]
@@ -1191,10 +1191,6 @@
     "named": true
   },
   {
-    "type": "invariant",
-    "named": false
-  },
-  {
     "type": "label",
     "named": true
   },
@@ -1249,6 +1245,10 @@
   {
     "type": "var_name",
     "named": true
+  },
+  {
+    "type": "verify",
+    "named": false
   },
   {
     "type": "{",

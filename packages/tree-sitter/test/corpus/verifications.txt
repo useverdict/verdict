@@ -1,13 +1,13 @@
 ==================
-Invariant statements and global assumptions
+Verify statements and global assumptions
 ==================
 assume org1 = org2 if doc_org(doc: Document, org1: Organization);
-invariant "isolation" {
+verify "isolation" {
   assume (org1 = org2 or not member(org1)) if doc_org(doc, org2: Organization)
   assert not authorize(user: User, _, doc: Document) if doc_org(doc, org) and not member(user, org);
   assert active($now);
 }
-invariant "empty" {}
+verify "empty" {}
 ---
 
 (program
@@ -29,7 +29,7 @@ invariant "empty" {}
           (variable
             (var_name)
             (type_name))))))
-  (invariant_block
+  (verify_block
     (string)
     (assume_statement
       (body
@@ -88,17 +88,17 @@ invariant "empty" {}
         (pred_name)
         (arg_list
           (runtime_constant)))))
-  (invariant_block
+  (verify_block
     (string)))
 
 ==================
-Contextual invariant and assume names
+Contextual verify and assume names
 ==================
-declare invariant(User);
+declare verify(User);
 declare assume(User);
-invariant: assume(invariant) if invariant(assume);
-assume: invariant(assume)?;
-assert assume(invariant);
+verify: assume(verify) if verify(assume);
+assume: verify(assume)?;
+assert assume(verify);
 ---
 
 (program

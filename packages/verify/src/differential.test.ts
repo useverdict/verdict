@@ -96,10 +96,10 @@ it.each(matrix)(
       expect(concrete.diagnostics, call).toEqual([]);
       const guard = pin ? ` if ${pin}` : "";
       const report = await verifySource(
-        `${policy}\ninvariant "positive" { assert ${call}${guard}; }\ninvariant "negative" { assert not ${call}${guard}; }`,
+        `${policy}\nverify "positive" { assert ${call}${guard}; }\nverify "negative" { assert not ${call}${guard}; }`,
       );
       expect(
-        report.invariants.map((invariant) => invariant.status),
+        report.verifications.map((verification) => verification.status),
         call,
       ).toEqual(concrete.passed ? ["pass", "fail"] : ["fail", "pass"]);
     }
@@ -109,7 +109,7 @@ it.each(matrix)(
 
 /**
  * Counterexample roundtrip: each policy has a concrete fixture satisfying the denied
- * call, so the negated invariant must fail (never falsely pass) and every emitted
+ * call, so the negated assertion must fail (never falsely pass) and every emitted
  * `regressionTestSource` must reproduce the failure when replayed through the runtime.
  */
 const leaks = [
@@ -127,7 +127,7 @@ allow(u, "read", d) if attached(d, m) and review(u, m);`,
   review(User:mallory, Milestone:launch);
   assert authorize(User:mallory, "read", Document:secret);
 }`,
-    invariant: `invariant "no contractor access" { assert not authorize(u: User, _, d: Document) if contractor(u) and internal(d); }`,
+    verify: `verify "no contractor access" { assert not authorize(u: User, _, d: Document) if contractor(u) and internal(d); }`,
   },
   {
     name: "existential primitive rule",
@@ -138,7 +138,7 @@ witness(true) if p(x) and x > 100;`,
   p(150);
   assert witness(true);
 }`,
-    invariant: `invariant "no witness" { assert not witness(true); }`,
+    verify: `verify "no witness" { assert not witness(true); }`,
   },
   {
     name: "runtime timestamp rule",
@@ -151,7 +151,7 @@ expired(d) if deadline(d, t) and t < $now;`,
   deadline(Document:report, 50);
   assert expired(Document:report);
 }`,
-    invariant: `invariant "not expired" { assert not expired(Document:report); }`,
+    verify: `verify "not expired" { assert not expired(Document:report); }`,
   },
   {
     name: "general profile rule",
@@ -160,17 +160,17 @@ member(User:alice, Org:acme);
 owner(Document:doc, Org:acme);
 permitted(u, d) if owner(d, o) and member(u, o);`,
     fixture: `test "permitted" { assert permitted(User:alice, Document:doc); }`,
-    invariant: `invariant "not permitted" { assert not permitted(User:alice, Document:doc); }`,
+    verify: `verify "not permitted" { assert not permitted(User:alice, Document:doc); }`,
   },
 ];
 
 it.each(leaks)(
   "replays the $name counterexample",
-  async ({ policy, fixture, invariant }) => {
+  async ({ policy, fixture, verify }) => {
     const concrete = testSource(`${policy}\n${fixture}`);
     expect(concrete.tests.at(-1)).toMatchObject({ passed: true, diagnostics: [] });
-    const report = await verifySource(`${policy}\n${invariant}`);
-    const assertion = report.invariants[0]!.assertions[0]!;
+    const report = await verifySource(`${policy}\n${verify}`);
+    const assertion = report.verifications[0]!.assertions[0]!;
     expect(assertion.status).toBe("fail");
     const example = assertion.counterexample!;
     expect(example).toBeDefined();

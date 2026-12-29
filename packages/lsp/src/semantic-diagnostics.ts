@@ -62,7 +62,7 @@ function checkScopeDiagnostics(scope: SyntaxNode, diagnostics: Diagnostic[]): vo
   checkTautologicalComparisons(clauses, diagnostics);
   checkContradictoryComparisons(clauses, diagnostics);
   for (const block of scope.namedChildren.filter((node) =>
-    ["test_block", "query_block", "invariant_block"].includes(node.type),
+    ["test_block", "query_block", "verify_block"].includes(node.type),
   ))
     checkScopeDiagnostics(block, diagnostics);
 }
