@@ -316,3 +316,33 @@ it("reports concrete tests and verify blocks together", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 }, 30000);
+
+it("reports contradictory assumptions as a failed verification", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verdict-verify-"));
+  const file = join(dir, "policy.vd");
+  writeFileSync(
+    file,
+    '@profile("general") p(User:a); assume not p(User:a); verify "scope" { assert p(User:a); }',
+  );
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  try {
+    await command.run!({ args: { file, json: true } } as never);
+    expect(process.exitCode).toBe(1);
+    const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+    process.exitCode = 0;
+    await command.run!({ args: { file } } as never);
+    expect(process.exitCode).toBe(1);
+    expect(stderr.mock.calls.flat().join("\n")).toContain("contradictory");
+    const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+    expect(report).toMatchObject({
+      passed: false,
+      verifications: [
+        { status: "fail", assertions: [{ error: expect.stringMatching(/contradictory/) }] },
+      ],
+    });
+    if (testDefinition.result.kind !== "json-schema") throw Error("Expected JSON schema");
+    expect(new Ajv({ strict: true }).compile(testDefinition.result.schema)(report)).toBe(true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 30000);

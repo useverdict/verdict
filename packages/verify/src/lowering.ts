@@ -353,13 +353,13 @@ export class Lowering {
   }
   build(
     statements: VerifyStatement[],
-    assertion: VerifyStatement,
+    assertion?: VerifyStatement,
     witness?: { facts: string[]; values: Record<string, string> },
     requireFixpoint = false,
   ) {
     statements = [...(this.program.assumptions ?? []), ...statements];
     statements = statements.map(normalizeStatement);
-    assertion = normalizeStatement(assertion);
+    if (assertion) assertion = normalizeStatement(assertion);
     for (const s of statements)
       this.variables(
         [...predicates(s.constraint), ...predicates(s.body)],
@@ -540,19 +540,22 @@ export class Lowering {
           ")"
         );
       });
-    const vars = this.variables(
-      [...predicates(assertion.constraint), ...predicates(assertion.body)],
-      [...terms(assertion.constraint), ...terms(assertion.body)],
-    );
-    const locals = scopeNegations(assertion.body, assertion.constraint, vars);
-    for (const [v, t] of vars) this.declarations.set(symbol("v_" + v), sort(t));
-    const refute =
-      "(assert " +
-      and([
-        assertion.body ? this.body(assertion.body, predicateSymbol, locals, vars) : "true",
-        "(not " + this.body(assertion.constraint, predicateSymbol, undefined, vars) + ")",
-      ]) +
-      ")";
+    let refute = "";
+    if (assertion) {
+      const vars = this.variables(
+        [...predicates(assertion.constraint), ...predicates(assertion.body)],
+        [...terms(assertion.constraint), ...terms(assertion.body)],
+      );
+      const locals = scopeNegations(assertion.body, assertion.constraint, vars);
+      for (const [v, t] of vars) this.declarations.set(symbol("v_" + v), sort(t));
+      refute =
+        "(assert " +
+        and([
+          assertion.body ? this.body(assertion.body, predicateSymbol, locals, vars) : "true",
+          "(not " + this.body(assertion.constraint, predicateSymbol, undefined, vars) + ")",
+        ]) +
+        ")";
+    }
     this.usedBases = new Set(
       [...this.base].filter(
         (k) =>

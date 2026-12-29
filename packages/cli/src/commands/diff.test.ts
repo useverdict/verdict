@@ -282,3 +282,36 @@ describe("verdict diff", () => {
     }
   }, 120000);
 });
+
+it.each([false, true])(
+  "rejects contradictory diff assumptions across files: %s",
+  async (split) => {
+    const positive = "assume owner(User:a, Document:d);";
+    const negative = "assume not owner(User:a, Document:d);";
+    const { dir, baseFile, headFile } = writePolicies(
+      basePolicy + positive + (split ? "" : negative),
+      basePolicy + (split ? negative : ""),
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { base: baseFile, head: headFile, json: true } } as never);
+      expect(process.exitCode).toBe(1);
+      const stderr = vi.spyOn(console, "error").mockImplementation(() => {});
+      process.exitCode = 0;
+      await command.run!({ args: { base: baseFile, head: headFile } } as never);
+      expect(process.exitCode).toBe(1);
+      expect(stderr.mock.calls.flat().join("\n")).toContain("contradictory");
+      const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(report).toMatchObject({
+        equivalent: false,
+        status: "unknown",
+        diagnostics: [{ message: expect.stringMatching(/contradictory/) }],
+      });
+      if (diffDefinition.result.kind !== "json-schema") throw Error("Expected JSON schema");
+      expect(new Ajv({ strict: true }).compile(diffDefinition.result.schema)(report)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+  30000,
+);

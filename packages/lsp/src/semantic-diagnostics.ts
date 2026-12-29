@@ -555,3 +555,44 @@ function makeDiagnostic(
     message,
   };
 }
+
+/** Check only assumption consistency, leaving assertion evaluation to verdict test. */
+export async function extractAssumptionDiagnostics(
+  source: string,
+  recursionBound?: number,
+): Promise<Diagnostic[]> {
+  const parsed = parseProgram(source);
+  if (!parsed.ok) return [];
+  const { program } = parsed;
+  const blocks = program.verifications?.filter(
+    (block) => program.assumptions?.length || block.statements.some((s) => s.kind === "assume"),
+  );
+  if (!blocks?.length) return [];
+  const { Z3Solver, checkAssumptions } = await import("@useverdict/verify");
+  const solver = new Z3Solver();
+  const diagnostics: Diagnostic[] = [];
+  try {
+    for (const block of blocks) {
+      const issue = await checkAssumptions(
+        program,
+        solver,
+        block.statements.filter((s) => s.kind === "assume"),
+        recursionBound,
+      );
+      if (!issue) continue;
+      const lines = source.slice(0, block.span.start).split("\n");
+      const start = { line: lines.length - 1, character: lines.at(-1)!.length };
+      diagnostics.push({
+        source: "verdict",
+        message: issue.error,
+        code:
+          issue.status === "fail" ? "contradictory-assumptions" : "unknown-assumption-consistency",
+        severity: issue.status === "fail" ? DiagnosticSeverity.Error : DiagnosticSeverity.Warning,
+        range: { start, end: { ...start, character: start.character + 6 } },
+      });
+    }
+  } finally {
+    await solver.close();
+  }
+  return diagnostics;
+}

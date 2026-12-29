@@ -268,7 +268,9 @@ export const diffDefinition = defineCommandDefinition({
           predicate,
           ...(recursionBound !== undefined ? { recursionBound } : {}),
         });
-        report = { ...diff, baseFile, headFile, diagnostics };
+        const { error, ...comparison } = diff;
+        if (error) diagnostics.push({ position: 0, message: error });
+        report = { ...comparison, baseFile, headFile, diagnostics };
       } catch (error) {
         diagnostics.push({ position: 0, message: String(error) });
       }

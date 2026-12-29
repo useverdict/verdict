@@ -496,3 +496,82 @@ it("withholds a widening while a fact is still propagating around a cycle", asyn
   );
   expect(report.status).toBe("unknown");
 });
+
+it.each([
+  ["one side", "assume p(User:a); assume not p(User:a);", ""],
+  ["both sides", "assume p(User:a);", "assume not p(User:a);"],
+])(
+  "rejects contradictory assumptions on %s",
+  async (_, base, head) => {
+    const policy = '@profile("general") declare p(User); q(x) if p(x);';
+    const report = await diffPrograms(parseValid(policy + base), parseValid(policy + head));
+    expect(report).toMatchObject({
+      equivalent: false,
+      status: "unknown",
+      error: expect.stringMatching(/contradictory/),
+      predicates: [
+        { status: "unknown", widened: { status: "unknown" }, narrowed: { status: "unknown" } },
+      ],
+    });
+  },
+  30000,
+);
+
+it("stops when diff assumption consistency is unknown", async () => {
+  const program = parseValid(
+    '@profile("general") declare p(User); q(x) if p(x); assume p(User:a);',
+  );
+  const report = await diffPrograms(program, program, {
+    solver: {
+      async solve() {
+        return { status: "unknown" };
+      },
+    },
+  });
+  expect(report).toMatchObject({
+    equivalent: false,
+    status: "unknown",
+    predicates: [{ status: "unknown" }],
+    error: expect.stringMatching(/assumptions/),
+  });
+});
+
+it("checks table exclusions across the two policies", async () => {
+  const policy = `@profile("general") @database("postgres")
+    @table("docs", id:"text", role:"text") @where(role == "public") declare p(Id, Role);
+    @table("docs", id:"text", role:"text") @where(role == "private") declare q(Id, Role);
+    visible(i,r) if p(i,r);`;
+  const report = await diffSources(
+    policy + "assume p(Id:a, Role:r);",
+    policy + "assume q(Id:a, Role:r);",
+  );
+  expect(report).toMatchObject({
+    equivalent: false,
+    status: "unknown",
+    error: expect.stringMatching(/contradictory/),
+  });
+}, 30000);
+
+it("qualifies recursive assumption consistency before comparing policies", async () => {
+  const program = parseValid(`@profile("general")
+declare seed(User);
+declare edge(User, User);
+reach(x) if seed(x);
+reach(y) if reach(x) and edge(x, y);
+assume reach(User:b);
+assume not seed(User:b);`);
+  const shallow = await diffPrograms(program, program, { predicate: "reach", recursionBound: 1 });
+  expect(shallow).toMatchObject({
+    equivalent: false,
+    status: "unknown",
+    error: expect.stringMatching(/depth 1/),
+    predicates: [{ status: "unknown", recursionBound: 1 }],
+  });
+  expect(shallow.error).not.toContain("contradictory");
+  const deeper = await diffPrograms(program, program, { predicate: "reach", recursionBound: 2 });
+  expect(deeper).toMatchObject({
+    equivalent: true,
+    status: "equivalent",
+    predicates: [{ recursionBound: 2 }],
+  });
+}, 30000);

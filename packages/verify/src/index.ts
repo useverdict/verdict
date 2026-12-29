@@ -2,6 +2,8 @@ import { parseProgram, validateProgramDeclarations } from "@useverdict/language"
 import type { ProgramNode, TermNode } from "@useverdict/language";
 import { Lowering, predicates, variable } from "./lowering.js";
 import { Z3Solver, type SmtSolver } from "./solver.js";
+import { checkAssumptions } from "./assumptions.js";
+export { checkAssumptions } from "./assumptions.js";
 export { Z3Solver, type SmtSolver } from "./solver.js";
 export { diffPrograms, diffSources } from "./diff.js";
 export type {
@@ -94,13 +96,25 @@ export async function verifyProgram(
     for (const block of program.verifications) {
       const start = performance.now();
       const assertions: AssertionResult[] = [];
-      let recursionBound: number | undefined;
+
+      const local = block.statements.filter((s) => s.kind === "assume");
+      const bound = options.recursionBound ?? 8;
+      const issue = await checkAssumptions(program, solver, local, bound);
+      let recursionBound = issue?.recursionBound;
       for (const assertion of block.statements.filter((s) => s.kind === "assert")) {
+        if (issue) {
+          assertions.push({
+            position: assertion.span.start,
+            durationMs: 0,
+            status: issue.status,
+            error: issue.error,
+          });
+          continue;
+        }
         const started = performance.now();
         try {
-          const bound = options.recursionBound ?? 8;
           const lowering = new Lowering(program, bound);
-          const statements = [...block.statements.filter((s) => s.kind === "assume"), assertion];
+          const statements = [...local, assertion];
           const result = await solver.solve(
             lowering.build(statements, assertion),
             lowering.declarations,

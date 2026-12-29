@@ -12,6 +12,7 @@ import type {
   ScalarDefinition,
   TermNode,
 } from "@useverdict/language";
+import { checkAssumptions } from "./assumptions.js";
 import { Lowering, variable } from "./lowering.js";
 import { Z3Solver, type SmtSolver } from "./solver.js";
 
@@ -86,6 +87,8 @@ export interface DiffReport {
   equivalent: boolean;
   status: DiffStatus;
   predicates: PredicateDiffResult[];
+  /** Why the combined assumptions prevented comparison. */
+  error?: string;
   /** Time spent initializing the bundled Z3 solver, omitted when no predicates run or a custom solver is supplied. */
   solverStartupMs?: number;
 }
@@ -779,6 +782,25 @@ export async function diffPrograms(
     if (owned) {
       await owned.ready();
       solverStartupMs = performance.now() - startup;
+    }
+    const issue = await checkAssumptions(combined.program, solver, [], bound, {
+      relations: combined.relations,
+    });
+    if (issue) {
+      const skipped = { status: "unknown", durationMs: 0 } as const;
+      return {
+        equivalent: false,
+        status: "unknown",
+        error: issue.error,
+        solverStartupMs,
+        predicates: targets.map((target) => ({
+          predicate: target.name + "/" + target.arity,
+          ...skipped,
+          ...(issue.recursionBound !== undefined ? { recursionBound: issue.recursionBound } : {}),
+          widened: skipped,
+          narrowed: skipped,
+        })),
+      };
     }
     const predicates: PredicateDiffResult[] = [];
     for (const target of targets)

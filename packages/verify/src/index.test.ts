@@ -327,3 +327,98 @@ it("excludes a matching row under a negated wildcard guard", async () => {
   `);
   expect(report.passed).toBe(true);
 });
+
+it.each([
+  ["global", "declare p(User); assume p(User:a); assume not p(User:a);", "", "p(User:a)"],
+  ["local", "declare p(User);", "assume p(User:a); assume not p(User:a);", "p(User:a)"],
+  ["mixed", "declare p(User); assume p(User:a);", "assume not p(User:a);", "p(User:a)"],
+  ["fact", "p(User:a); assume not p(User:a);", "", "p(User:a)"],
+  ["rule", "q(User:a); p(x) if q(x); assume not p(User:a);", "", "p(User:a)"],
+  [
+    "table filters",
+    `@database("postgres")
+    @table("docs", id:"text", role:"text") @where(role == "public") declare p(Id, Role);
+    @table("docs", id:"text", role:"text") @where(role == "private") declare q(Id, Role);
+    assume p(Id:a, Role:r); assume q(Id:a, Role:r);`,
+    "",
+    "p(Id:a, Role:r)",
+  ],
+])(
+  "rejects contradictory %s assumptions",
+  async (_, policy, local, assertion) => {
+    const report = await verifySource(
+      `@profile("general") ${policy} verify "scope" { ${local} assert ${assertion}; }`,
+    );
+    expect(report.passed).toBe(false);
+    expect(report.verifications[0]).toMatchObject({
+      status: "fail",
+      assertions: [{ status: "fail", error: expect.stringMatching(/contradictory/) }],
+    });
+  },
+  30000,
+);
+
+it("stops before refuting assertions when assumption consistency is unknown", async () => {
+  const report = await verifySource(
+    '@profile("general") declare p(User); assume p(User:a); verify "scope" { assert p(User:a); }',
+    {
+      solver: {
+        async solve() {
+          return { status: "unknown" };
+        },
+      },
+    },
+  );
+  expect(report.verifications[0].assertions[0]).toMatchObject({
+    status: "unknown",
+    error: expect.stringMatching(/assumptions/),
+  });
+});
+
+it("checks assumptions once per block and skips the check for an assumption-free block", async () => {
+  const queries: string[] = [];
+  const report = await verifySource(
+    `@profile("general") declare p(User);
+    verify "plain" { assert p(User:a); }
+    verify "constrained" { assume p(User:a); assert p(User:a); assert p(User:a); }`,
+    {
+      solver: {
+        async solve(input) {
+          queries.push(input);
+          return { status: queries.length === 2 ? "sat" : "unsat" };
+        },
+      },
+    },
+  );
+  expect(report.passed).toBe(true);
+  expect(queries).toHaveLength(4);
+});
+
+it("qualifies recursive assumption consistency at the requested depth", async () => {
+  const parsed = parseProgram(`@profile("general")
+declare seed(User);
+declare edge(User, User);
+reach(x) if seed(x);
+reach(y) if reach(x) and edge(x, y);
+assume reach(User:b);
+assume not seed(User:b);
+verify "reach" { assert reach(User:b); }`);
+  if (!parsed.ok) throw parsed.error;
+  const shallow = await verifyProgram(parsed.program, { recursionBound: 1 });
+  expect(shallow).toMatchObject({
+    passed: false,
+    verifications: [
+      {
+        status: "unknown",
+        recursionBound: 1,
+        assertions: [{ status: "unknown", error: expect.stringMatching(/depth 1/) }],
+      },
+    ],
+  });
+  expect(shallow.verifications[0].assertions[0].error).not.toContain("contradictory");
+  const deeper = await verifyProgram(parsed.program, { recursionBound: 2 });
+  expect(deeper).toMatchObject({
+    passed: true,
+    verifications: [{ status: "pass", recursionBound: 2 }],
+  });
+}, 30000);

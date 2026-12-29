@@ -571,3 +571,38 @@ describe("verify semantics", () => {
     expect(codes).toContain("unknown-type-qualifier");
   });
 });
+
+it("reports contradictory assumptions only on the affected verify block", async () => {
+  const { extractAssumptionDiagnostics } = await import("./semantic-diagnostics.js");
+  const source = `@profile("general") declare p(User); assume p(User:a);
+verify "valid" { assert p(User:a); }
+verify "invalid" { assume not p(User:a); assert p(User:a); }`;
+  expect(await extractAssumptionDiagnostics(source)).toMatchObject([
+    {
+      code: "contradictory-assumptions",
+      severity: DiagnosticSeverity.Error,
+      range: { start: { line: 2, character: 0 } },
+      message: expect.stringMatching(/contradictory/),
+    },
+  ]);
+}, 30000);
+
+it("warns about recursive assumption consistency only at insufficient depth", async () => {
+  const { extractAssumptionDiagnostics } = await import("./semantic-diagnostics.js");
+  const source = `@profile("general")
+declare seed(User);
+declare edge(User, User);
+reach(x) if seed(x);
+reach(y) if reach(x) and edge(x, y);
+assume reach(User:b);
+assume not seed(User:b);
+verify "reach" { assert reach(User:b); }`;
+  expect(await extractAssumptionDiagnostics(source, 1)).toMatchObject([
+    {
+      code: "unknown-assumption-consistency",
+      severity: DiagnosticSeverity.Warning,
+      message: expect.stringMatching(/depth 1/),
+    },
+  ]);
+  expect(await extractAssumptionDiagnostics(source, 2)).toEqual([]);
+}, 30000);
