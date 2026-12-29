@@ -2,13 +2,15 @@ export const COMMENT_MARKER: string;
 export const MAX_COMMENT_LENGTH: number;
 export type Target = {
   target: string;
-  baselineEntries: number;
+  knownCheckCount: number;
   suiteId: string;
   suiteLabel: string;
   requested: number;
   completed: number;
   passed: number;
-  failed: number;
+  partial: number;
+  knownFailed: number;
+  newFailed: number;
   skipped: number;
   signatures: Record<string, number>;
 };
@@ -25,9 +27,16 @@ export type Suite = {
   targets: Target[];
 };
 export type Baseline = {
-  totalBaselineEntries: number;
-  baselineChecks: { category: string; targets: string[]; entries: number }[];
+  totalKnownCheckFailures: number;
+  knownCheckFailures: Record<string, { count: number; targets: string[] }>;
 };
+export function classifySeeds(
+  score: { passed: number; partial?: number; failed: number; skipped?: number },
+  target: string,
+  evaluated: Set<string>,
+  entries: { seed_or_scenario: string; check_id: string }[],
+  issues: string[],
+): Pick<Target, "passed" | "partial" | "knownFailed" | "newFailed" | "skipped">;
 export function summarizeBaseline(
   suites: ReportInput["suites"],
   entries: { suite: string; target: string; check_id: string }[],
@@ -38,19 +47,24 @@ export type ReportInput = Partial<Baseline> & {
   prNumber?: number | null;
   elapsedMs: number;
   suites: (Omit<Suite, "targets"> & {
-    targets: (Omit<Target, "baselineEntries"> & { baselineEntries?: number })[];
+    targets: (Omit<Target, "knownCheckCount" | "partial" | "knownFailed"> &
+      Partial<Pick<Target, "knownCheckCount" | "partial" | "knownFailed">>)[];
   })[];
 };
 export type Report = ReportInput &
   Baseline & {
     suites: Suite[];
     schemaVersion: 1;
+    legacyScores: boolean;
+    legacyBaseline: boolean;
     headSha: string | null;
     prNumber: number | null;
     fatal: boolean;
     targets: Target[];
     totalPassed: number;
-    totalFailed: number;
+    totalPartial: number;
+    totalKnownFailed: number;
+    totalNewFailed: number;
     totalSkipped: number;
     signatures: Record<string, { count: number; targets: string[] }>;
   };
@@ -68,9 +82,11 @@ export function compareConformanceReports(
     suiteLabel?: string;
     current: Target | null;
     baseline: Target | null;
-    baselineEntriesDelta: number | null;
+    knownCheckFailuresDelta: number | null;
     passedDelta: number | null;
-    failedDelta: number | null;
+    partialDelta: number | null;
+    knownFailedDelta: number | null;
+    newFailedDelta: number | null;
     skippedDelta: number | null;
   }[];
   signatureDeltas: {
@@ -81,10 +97,10 @@ export function compareConformanceReports(
     delta: number | null;
     state: "active" | "new" | "resolved" | "regressed" | "improved" | "unchanged";
   }[];
-  baselineEntriesDelta: number | null;
+  knownCheckFailuresDelta: number | null;
   regressedFailureCount: number;
   resolvedFailureCount: number;
-  status: "regressed" | "improved" | "all-passing" | "unchanged-failing" | "failing-no-baseline";
+  status: "regressed" | "improved" | "all-passing" | "unchanged-failing";
 };
 export function renderConformanceComment(
   current: Report,
