@@ -1,5 +1,19 @@
 # @useverdict/runtime
 
+## 0.4.0-alpha.0
+
+### Minor Changes
+
+- 8197cc8: Report a warning when an inline test fixture violates a top-level verification `assume`. Each test reports an assumption at most once, including violations during fact or scalar changes. The CLI shows the source location and includes a `warnings` array in each JSON test result. Warnings preserve the test outcome and exit status.
+
+### Patch Changes
+
+- Updated dependencies [54b970d]
+- Updated dependencies [49dc4c6]
+- Updated dependencies [36681d4]
+  - @useverdict/engine@0.4.0-alpha.0
+  - @useverdict/language@0.5.0-alpha.0
+
 ## 0.3.2
 
 ### Patch Changes
