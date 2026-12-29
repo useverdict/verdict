@@ -1,3 +1,4 @@
+import { fixtureChecks } from "./assumptions.js";
 import { composeAuthorizationRules } from "@useverdict/language";
 import type { CompiledScript, CompiledAssertion, CompiledScriptQuery } from "@useverdict/language";
 import type {
@@ -33,6 +34,7 @@ export type TestResult = {
   passed: boolean;
   results: QueryResult[];
   assertions: AssertionResult[];
+  warnings: { position: number; message: string }[];
   diagnostics: { position: number; message: string }[];
 };
 export type TestReport = { passed: boolean; tests: TestResult[] };
@@ -74,6 +76,7 @@ export function executeTests(program: CompiledScript, createScope: () => Runtime
       passed: false,
       results: [],
       assertions: [],
+      warnings: [],
       diagnostics: [],
     };
     let scope: RuntimeScope | undefined;
@@ -85,7 +88,8 @@ export function executeTests(program: CompiledScript, createScope: () => Runtime
         ).values(),
       ];
       const promoted = { ...test.program, facts, rules: [...program.rules, ...test.program.rules] };
-      executeScope(promoted, scope.dependencies, record, false);
+      const checks = fixtureChecks(program.assumptions ?? [], record.warnings);
+      executeScope(promoted, scope.dependencies, record, false, [], undefined, checks);
     } catch (error) {
       record.diagnostics.push({
         position: error instanceof ProgramExecutionError ? error.position : test.span.start,
@@ -143,6 +147,7 @@ function executeScope(
   failFast: boolean,
   prefix: string[] = [],
   inheritedBindings?: Readonly<Record<string, GroundTerm>>,
+  checks?: ReturnType<typeof fixtureChecks>,
 ): void {
   const runtimeBindings: Record<string, GroundTerm> = Object.assign(
     Object.create(null),
@@ -152,8 +157,11 @@ function executeScope(
     program.profile === "authorization"
       ? composeAuthorizationRules(program.rules, "authorize")
       : program.rules;
-  const evaluation = dependencies.createProgram({ rules });
+  const evaluation = dependencies.createProgram({
+    rules: checks ? [...rules, ...checks.rules] : rules,
+  });
   dependencies.store.batch(program.facts, []);
+  checks?.evaluate(evaluation, runtimeBindings);
   let resultPosition = 0;
   const operations = [
     ...(program.scalarAssignments ?? []),
@@ -166,6 +174,7 @@ function executeScope(
     try {
       if ("value" in operation) {
         runtimeBindings[operation.name] = operation.value;
+        checks?.evaluate(evaluation, runtimeBindings);
         continue;
       }
       if ("inserts" in operation) {
@@ -173,6 +182,7 @@ function executeScope(
           operation.inserts.map((query) => bindFact(query, runtimeBindings)),
           operation.deletes.map((query) => bindFact(query, runtimeBindings)),
         );
+        checks?.evaluate(evaluation, runtimeBindings);
         continue;
       }
       if ("program" in operation) {
