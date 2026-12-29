@@ -1,9 +1,11 @@
+import { replaySeeds, scenarios } from "@useverdict/conformance";
 import { spawnSync, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  classifySeeds,
   buildConformanceReport,
   summarizeBaseline,
   shouldFailConformance,
@@ -81,8 +83,7 @@ function runSuite(id, label, requested, args, names, compileError) {
       Number.isSafeInteger(summary.aotRequested) &&
       (replay ? summary.aotRequested >= aotBudget : summary.aotRequested === aotBudget);
     if (
-      (requiresGates &&
-        (!Array.isArray(summary.issues) || (summary.issues.length && !summary.fatal))) ||
+      (requiresGates && !Array.isArray(summary.issues)) ||
       (requiresAot && !validAotCount) ||
       !Number.isSafeInteger(summary.completed) ||
       summary.completed < 0 ||
@@ -95,7 +96,7 @@ function runSuite(id, label, requested, args, names, compileError) {
             const score = summary.scores?.[name];
             return (
               score &&
-              [score.passed, score.failed, score.skipped ?? 0].every(
+              [score.passed, score.failed, score.partial ?? 0, score.skipped ?? 0].every(
                 (n) => Number.isSafeInteger(n) && n >= 0,
               )
             );
@@ -110,22 +111,45 @@ function runSuite(id, label, requested, args, names, compileError) {
       scores: Object.fromEntries(
         names.map((name) => [
           name,
-          { passed: 0, failed: 1, signatures: { "suite-execution-failed": 1 } },
+          { passed: 0, failed: 0, signatures: { "suite-execution-failed": 1 } },
         ]),
       ),
     };
   }
+  const suiteName = id.startsWith("level1") ? "level1" : id;
+  const scenarioIds = id.startsWith("scenarios")
+    ? scenarios(id.split("-")[1]).map((b) => b.seed)
+    : null;
   const targets = names.map((target) => {
     const score = summary.scores?.[target] ?? { passed: summary.completed, failed: 0 };
+    const aot = target.startsWith("postgres-aot-");
+    const budget = aot ? aotBudget : initialCount;
+    const prefix = id.split("-")[0] + (aot ? "-aot" : "");
+    const seeds = scenarioIds ?? Array.from({ length: budget }, (_, i) => prefix + "-" + i);
+    const group = names.filter((name) => name.startsWith("postgres-aot-") === aot);
+    const evaluated = new Set(replay ? replaySeeds(baseline, suiteName, group, seeds, aot) : seeds);
+    const entries = baseline.filter((e) => e.suite === suiteName && e.target === target);
+    const expected = aot ? summary.aotRequested : requested;
+    if (summary.completed === requested && evaluated.size !== expected)
+      throw new Error("Unexpected evaluated seed count for " + target);
+    const counts =
+      summary.completed !== requested || (aot && !summary.aotRequested)
+        ? {
+            passed: score.passed,
+            partial: score.partial ?? 0,
+            knownFailed: 0,
+            newFailed: score.failed,
+            skipped: score.skipped ?? 0,
+          }
+        : classifySeeds(score, target, evaluated, entries, summary.issues ?? []);
     return {
       target,
       suiteId: id,
       suiteLabel: label,
       requested,
-      completed: summary.completed,
-      passed: score.passed + (score.partial ?? 0),
-      failed: score.failed,
-      skipped: score.skipped ?? 0,
+      completed:
+        counts.passed + counts.partial + counts.knownFailed + counts.newFailed + counts.skipped,
+      ...counts,
       signatures: score.signatures ?? {},
     };
   });
@@ -136,7 +160,7 @@ function runSuite(id, label, requested, args, names, compileError) {
     requested,
     completed: summary.completed,
     elapsedMs: performance.now() - start,
-    fatal: summary.fatal || !!result.error || !!result.signal,
+    fatal: summary.fatal || !!summary.issues?.length || !!result.error || !!result.signal,
     exitCode: result.status ?? 1,
     diagnostics,
     targets,
@@ -145,7 +169,7 @@ function runSuite(id, label, requested, args, names, compileError) {
   console.log(`${label}: ${suite.completed}/${requested} completed`);
   for (const t of targets)
     console.log(
-      `  ${t.target}: ${t.passed} passed, ${t.failed} failed, ${t.skipped} skipped ${JSON.stringify(t.signatures)}`,
+      `  ${t.target}: ${t.passed} passed, ${t.partial} partial, ${t.knownFailed} known failed, ${t.newFailed} new failed, ${t.skipped} skipped ${JSON.stringify(t.signatures)}`,
     );
   if (!summary.aotRequested) return [suite];
   const aotTargets = targets.filter((t) => t.target.startsWith("postgres-aot-"));
@@ -153,7 +177,7 @@ function runSuite(id, label, requested, args, names, compileError) {
   const count = summary.aotRequested;
   const aotId = id + "-aot";
   const aotLabel = label + " AOT";
-  const completed = Math.min(...aotTargets.map((t) => t.passed + t.failed + t.skipped));
+  const completed = Math.min(...aotTargets.map((t) => t.completed));
   return [
     suite,
     {
@@ -168,7 +192,6 @@ function runSuite(id, label, requested, args, names, compileError) {
         suiteId: aotId,
         suiteLabel: aotLabel,
         requested: count,
-        completed,
       })),
     },
   ];
@@ -286,7 +309,7 @@ function runPass(pass, compileError) {
     );
   }
   console.log(
-    `\n${pass}: ${report.totalPassed} passed, ${report.totalFailed} failed, ${report.totalSkipped} skipped`,
+    `\n${pass}: ${report.totalPassed} passed, ${report.totalPartial} partial, ${report.totalKnownFailed} known failed, ${report.totalNewFailed} new failed, ${report.totalSkipped} skipped`,
   );
   return report;
 }
