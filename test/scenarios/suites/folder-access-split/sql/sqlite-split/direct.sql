@@ -1,30 +1,41 @@
-WITH RECURSIVE
-  "direct_reachability_walk" AS (
+WITH RECURSIVE -- Recursive predicate: has_access/2
+  "verdict_walk_0" (
+    "t0_typeCode",
+    "t0_value",
+    "t1_typeCode",
+    "t1_value"
+  ) AS (
     SELECT
-      1 AS "node_type",
-      ?1 AS "node_value"
+      "s1"."t1_type_code" AS "t0_typeCode",
+      "s1"."t1_val" AS "t0_value",
+      "s1"."t2_type_code" AS "t1_typeCode",
+      "s1"."t2_val" AS "t1_value"
+    FROM
+      "fact_grant_2" AS "s1"
+    WHERE
+      "s1"."t1_type_code" = 1
+      AND "s1"."t1_val" = ?1
     UNION
     SELECT
-      "edge"."t2_type_code",
-      "edge"."t2_val"
+      "r3"."t0_typeCode" AS "t0_typeCode",
+      "r3"."t0_value" AS "t0_value",
+      "s2"."t1_type_code" AS "t1_typeCode",
+      "s2"."t1_val" AS "t1_value"
     FROM
-      "direct_reachability_walk" AS "walk"
-      CROSS JOIN "fact_parent_2" AS "edge" ON "walk"."node_type" IS "edge"."t1_type_code"
-      AND "walk"."node_value" IS "edge"."t1_val"
+      "fact_parent_2" AS "s2"
+      CROSS JOIN "verdict_walk_0" AS "r3"
+    WHERE
+      "r3"."t1_typeCode" = "s2"."t2_type_code"
+      AND "r3"."t1_value" = "s2"."t2_val"
   )
 SELECT
-  1 AS "unit"
+  1
+FROM
+  "verdict_walk_0" AS "r4"
 WHERE
-  EXISTS (
-    SELECT
-      1
-    FROM
-      "direct_reachability_walk" AS "walk"
-      JOIN "fact_grant_2" AS "terminal" ON "walk"."node_type" IS "terminal"."t2_type_code"
-      AND "walk"."node_value" IS "terminal"."t2_val"
-    WHERE
-      "terminal"."t1_type_code" IS 1
-      AND "terminal"."t1_val" IS ?2
-  )
--- Parameters: ["root","alice"]
--- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"}]
+  "r4"."t0_typeCode" = 1
+  AND "r4"."t0_value" = ?1
+  AND "r4"."t1_typeCode" = 1
+  AND "r4"."t1_value" = ?2
+-- Parameters: ["alice","root"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"}]

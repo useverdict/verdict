@@ -3,48 +3,69 @@ SELECT DISTINCT
 FROM
   (
     WITH RECURSIVE
-      verdict_walk (node) AS (
-        SELECT
-          s."document_id"::text COLLATE "C"
-        FROM
-          "public"."direct_grants" AS s
-        WHERE
-          $2::text COLLATE "C" = $3::text
-          AND s."user_id" COLLATE "C" = $1::text
-          AND s."document_id" IS NOT NULL
+      "verdict_walk_0" ("t0_value", "t1_value") AS (
+        (
+          SELECT
+            "s1"."user_id" COLLATE "C" AS "t0_value",
+            "s1"."document_id" COLLATE "C" AS "t1_value"
+          FROM
+            "public"."direct_grants" AS "s1"
+          WHERE
+            "s1"."user_id" IS NOT NULL
+            AND "s1"."document_id" IS NOT NULL
+            AND "s1"."user_id" = $1::text
+          UNION
+          SELECT
+            "s2"."user_id" COLLATE "C" AS "t0_value",
+            "s2"."document_id" COLLATE "C" AS "t1_value"
+          FROM
+            "public"."shared_grants" AS "s2"
+          WHERE
+            "s2"."user_id" IS NOT NULL
+            AND "s2"."document_id" IS NOT NULL
+            AND "s2"."user_id" = $1::text
+        )
         UNION
         SELECT
-          s."document_id"::text COLLATE "C"
+          "hop6"."t0_value",
+          "hop6"."t1_value"
         FROM
-          "public"."shared_grants" AS s
-        WHERE
-          $2::text COLLATE "C" = $3::text
-          AND s."user_id" COLLATE "C" = $1::text
-          AND s."document_id" IS NOT NULL
-        UNION
-        SELECT
-          s."child" COLLATE "C"
-        FROM
-          verdict_walk AS path
-          JOIN "public"."parents" AS s ON s."parent" COLLATE "C" = path.node
-        WHERE
-          s."child" IS NOT NULL
+          "verdict_walk_0" AS "w5"
+          CROSS JOIN LATERAL (
+            SELECT
+              "w5"."t0_value" COLLATE "C" AS "t0_value",
+              "s3"."child" COLLATE "C" AS "t1_value"
+            FROM
+              "public"."parents" AS "s3"
+            WHERE
+              "s3"."child" IS NOT NULL
+              AND "s3"."parent" IS NOT NULL
+              AND "w5"."t1_value" = "s3"."parent"
+            OFFSET
+              0
+          ) AS "hop6"
       )
-    SELECT
-      E'identity:Document'::text AS t0_tag,
-      path.node AS t0_value
+    SELECT DISTINCT
+      'identity:Document' AS "t0_tag",
+      "r7"."t1_value" AS "t0_value"
     FROM
-      verdict_walk AS path
+      "verdict_walk_0" AS "r7"
     WHERE
-      NOT EXISTS (
-        SELECT
-          1
-        FROM
-          "public"."blocks" AS s
-        WHERE
-          $2::text COLLATE "C" = $4::text
-          AND s."user_id" COLLATE "C" = $1::text
-          AND s."document_id" COLLATE "C" = path.node
+      NOT (
+        EXISTS (
+          SELECT
+            1
+          FROM
+            "public"."blocks" AS "s8"
+          WHERE
+            "s8"."user_id" IS NOT NULL
+            AND "s8"."document_id" IS NOT NULL
+            AND "s8"."user_id" = "r7"."t0_value"
+            AND 'read' = 'read'
+            AND "s8"."document_id" = "r7"."t1_value"
+        )
       )
+      AND "r7"."t0_value" = $1::text
+      AND 'read' = 'read'
   ) AS "verdict_distinct_bindings"
--- Parameters: ["alice","read","read","read"]
+-- Parameters: ["alice"]

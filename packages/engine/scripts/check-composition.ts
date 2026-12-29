@@ -19,15 +19,10 @@ import {
   createMaintainedClosureAnalysis,
   deriveSemanticCacheIdentity,
   specializeSource,
-  specializeExecutionSource,
-  lowerRelationalBaseline,
-  flattenProgramImplications,
-  assembleRelationalExecutable,
-  renderSqlitePhysical,
-  createRelationalLowering,
+  createSqliteLowering,
+  withCompilerObserver,
   type SqlLowering,
   type DeriveSqlCacheIdentity,
-  type RelationalPlan,
 } from "@useverdict/engine/internal";
 import {
   createCheckPreparation,
@@ -43,7 +38,7 @@ import {
   type DecisionInput,
   createSqlitePreparationContext,
   sqlitePreparationBackend,
-  createSemanticPlanPreparation,
+  createPreparedQueryPreparation,
   createSemanticPreparation,
   createSqlLowering,
   createExecutablePreparation,
@@ -102,11 +97,10 @@ for (const cacheSemantic of [false, true]) {
       ) => {
         counts.specialization++;
         const source = selectSource(policy, input);
-        return source.kind === "ok" ? specializeExecutionSource(source.plan) : source;
+        return source;
       };
-      const originalIdentity = createRelationalLowering("B0", {
-        enumeration: "public-bag",
-      }).deriveSqlCacheIdentity;
+      const lowering = createSqliteLowering({ rules });
+      const originalIdentity = lowering.deriveSqlCacheIdentity;
       const deriveSqlCacheIdentity: DeriveSqlCacheIdentity = (plan, capabilities, codec) => {
         const result = originalIdentity(plan, capabilities, codec);
         return result.kind === "ok"
@@ -119,40 +113,33 @@ for (const cacheSemantic of [false, true]) {
             }
           : result;
       };
-      const insertedPass = (plan: RelationalPlan): RelationalPlan => {
-        counts.insertedPass++;
-        log.push("relational-pass");
-        return plan;
-      };
-      // This composition replaces physical optimization and inserts a relational pass.
       const lower: SqlLowering = (plan, capabilities, codec) => {
         counts.lowering++;
-        const baseline = lowerRelationalBaseline(plan, "public-bag");
-        const relational = insertedPass(
-          plan.proofSource ? baseline : flattenProgramImplications(baseline),
+        const result = withCompilerObserver(
+          {
+            enter(stage) {
+              if (stage === "lowering.sql-plan") {
+                counts.insertedPass++;
+                log.push("structured-plan");
+              }
+            },
+            exit() {},
+          },
+          () => lowering.lower(plan, capabilities, codec),
         );
-        const physical = {
-          relational,
-          root: relational.root,
-          omittedDefinition: null,
-          materializedDefinitions: new Set<string>(),
-        };
-        const rendered = renderSqlitePhysical(physical, capabilities, codec);
-        const result = deriveSqlCacheIdentity(plan, capabilities, codec);
         if (result.kind !== "ok") return result;
         return {
           kind: "ok",
-          executable: assembleRelationalExecutable(plan, relational, rendered, {
-            candidate: result.identity.candidate,
-            renderer: result.identity.renderer,
-            recursion: result.identity.recursion,
-            rewrites: result.identity.rewrites,
-            applications: [],
-            rejectedGuards: [],
-          }),
+          executable: {
+            ...result.executable,
+            strategy: {
+              ...result.executable.strategy,
+              renderer: result.executable.strategy.renderer + "/consumer-physical-v1",
+            },
+          },
         };
       };
-      const semanticProducer = createSemanticPlanPreparation({ specialize });
+      const semanticProducer = createPreparedQueryPreparation({ specialize });
       const semanticCache = createSemanticPreparationCache(semanticProducer);
       const semantic = createSemanticPreparation(
         { deriveSemanticCacheIdentity },
@@ -340,7 +327,7 @@ for (const cacheSemantic of [false, true]) {
         );
       }
       assert(
-        log.includes("relational-pass") && log.includes("sql"),
+        log.includes("structured-plan") && log.includes("sql"),
         "Decorators observe their selected stages",
       );
     } finally {
@@ -418,7 +405,7 @@ void checkPublicOperationTypes;
       compileProgram,
       specialize,
       deriveSemanticCacheIdentity,
-      ...createRelationalLowering("B0", { maintainedClosure: "persisted-witness-v1" }),
+      ...createSqliteLowering({ rules }),
     });
     const context = {
       policy,

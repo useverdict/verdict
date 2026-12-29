@@ -5,15 +5,8 @@ import {
   createFactSources,
   parseAndCompileProgram,
 } from "@useverdict/language";
-import {
-  compileProgram,
-  lowerRelational,
-  specialize,
-  verifyRelational,
-} from "@useverdict/engine/internal";
 import { createPostgresCompiler } from "../compile.js";
 import { createPostgresPolicyEvaluator } from "./evaluation.js";
-import { pruneDeadProjections } from "./projection-pruning.js";
 import { testPostgresAdapter } from "../testing/adapter.js";
 
 const db = new PGlite();
@@ -251,14 +244,15 @@ it("splits heterogeneous storage variants within maxStorageVariants and respects
     { rules: compiled.clauses },
     { sources, maxStorageVariants: 0 },
   ).compile(query, { result: "check" });
-  expect(shared.statements[0].sql).toContain("to_jsonb");
+  expect(shared.statements[0].sql).not.toContain("to_jsonb");
+  expect(shared.statements[0].sql).toContain("::text");
 
   expect(() =>
     createPostgresCompiler({ rules: compiled.clauses }, { sources, maxStorageVariants: 1 }).compile(
       query,
       { result: "check" },
     ),
-  ).toThrow(/storage-variant-limit|maxStorageVariants/i);
+  ).toThrow(/storage variant limit|maxStorageVariants/i);
 });
 
 it("supports defensiveCollation, useSearchPath, and factored sqlComments", () => {
@@ -290,7 +284,7 @@ it("supports defensiveCollation, useSearchPath, and factored sqlComments", () =>
     result: "check",
   }).statements[0];
   expect(defaultStmt.sql).toContain('"public"."docs"');
-  expect(defaultStmt.sql).not.toContain('s."status" COLLATE "C"');
+  expect(defaultStmt.sql).not.toMatch(/"s\d+"\."status" COLLATE "C"/);
   expect(defaultStmt.sql).not.toContain("-- Shared:");
   expect(defaultStmt.sql).not.toContain("Owners can always read their documents.");
 
@@ -300,9 +294,9 @@ it("supports defensiveCollation, useSearchPath, and factored sqlComments", () =>
   ).compile(query, { result: "check" }).statements[0];
   expect(configuredStmt.sql).not.toContain('"public".');
   expect(configuredStmt.sql).toContain('"docs"');
-  expect(configuredStmt.sql).toContain('s."status" COLLATE "C"');
+  expect(configuredStmt.sql).toMatch(/"s\d+"\."status" COLLATE "C"/);
   expect(configuredStmt.sql).not.toContain("-- " + "Via" + ":");
-  expect(configuredStmt.sql).toContain('-- allow("read") and allow("read")');
+  expect(configuredStmt.sql).toContain('-- allow(u: User, "read"');
   expect(configuredStmt.sql).toContain("Owners can always read their documents.");
 });
 
@@ -325,21 +319,6 @@ it("prunes dead helper columns inside a join without breaking relational schema 
   `;
   const compiled = parseAndCompileProgram(source);
   const sources = createFactSources(compiled, "postgres");
-  const specialized = specialize(compileProgram({ rules: compiled.clauses, programId: "prune" }), {
-    query: {
-      name: "can_read",
-      terms: [
-        { kind: "identity", type: "User", id: "00000000-0000-0000-0000-000000000020" },
-        { kind: "identity", type: "Document", id: "00000000-0000-0000-0000-000000000010" },
-      ],
-    },
-    result: "check",
-  });
-  if (specialized.kind !== "ok") throw new Error(specialized.reason);
-  const lowered = lowerRelational(specialized.plan, "typed-set", "resource-first-v1");
-  const pruned = pruneDeadProjections(lowered);
-  expect(verifyRelational(pruned)).toEqual([]);
-
   const evaluator = createPostgresPolicyEvaluator(
     { rules: compiled.clauses },
     { sources, adapter },

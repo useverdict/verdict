@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import { withCompilerObserver } from "./compiler-stages.js";
-import * as specialization from "./goal-ir/specialize.js";
-import { compileProgram } from "./goal-ir/compile-program.js";
-import { createRelationalLowering } from "./relational-lowering.js";
+import * as specialization from "./query.js";
+import { compileProgram } from "./query.js";
+import { createSqliteLowering } from "./sqlite-lowering.js";
 import type { StoreCapabilities } from "./contracts.js";
 import { c, v, pred, rule, and } from "../testing/ast.js";
 
@@ -22,60 +22,48 @@ const capabilities: StoreCapabilities = {
   limits: { maxParameters: 32766, maxCompoundTerms: 500, maxSqlBytes: 1_000_000 },
 };
 
-it("observes production and checked compiler passes without changing semantic plans or SQL", () => {
-  const events: string[] = [];
-  const compile = (verifyPlan?: true) => {
-    const policy = compileProgram({
-      programId: "profile-parity",
-      rules: [
-        rule(
-          { name: "allow", terms: [v("x")] },
-          and(pred("eq", v("x"), c(1)), pred("source", v("x"))),
-        ),
-      ],
-    });
-    const semantic = specialization.specialize(
+it("observes clause and SQL planning without changing the executable", () => {
+  const rules = [
+    rule({ name: "allow", terms: [v("x")] }, and(pred("eq", v("x"), c(1)), pred("source", v("x")))),
+  ];
+  const compile = () => {
+    const policy = compileProgram({ rules, programId: "profile-parity" });
+    const query = specialization.specialize(
       policy,
-      {
-        query: { name: "allow", terms: [c(1)] },
-        result: "check",
-      },
+      { query: { name: "allow", terms: [c(1)] }, result: "check" },
       capabilities,
     );
-    if (semantic.kind !== "ok") throw Error(semantic.reason);
-    const lowered = createRelationalLowering("B0", verifyPlan ? { verifyPlan } : {}).lower(
-      semantic.plan,
+    if (query.kind !== "ok") throw Error(query.reason);
+    const lowering = createSqliteLowering({ rules });
+    const codec = lowering.backend.prepareEncoding({
+      policy,
+      query: { name: "allow", terms: [c(1)] },
+      result: "check",
       capabilities,
-    );
+    });
+    if ("kind" in codec) throw Error(codec.reason);
+    const lowered = lowering.lower(query.plan, capabilities, codec);
     if (lowered.kind !== "ok") throw Error(lowered.reason);
-    return {
-      semantic: semantic.plan,
-      sql: lowered.executable.sql,
-      parameters: lowered.executable.parameters,
-    };
+    return { sql: lowered.executable.sql, parameters: lowered.executable.parameters };
   };
   const plain = compile();
+  const events: string[] = [];
   const profiled = withCompilerObserver(
     {
-      enter: (id) => events.push(`enter:${id}`),
-      exit: (id, status) => events.push(`exit:${id}:${status}`),
+      enter: (id) => events.push(id),
+      exit() {},
+      artifact(stage, value) {
+        if (stage === "lowering.clauses") expect(value).toMatchObject({ root: "allow/1" });
+        if (stage === "lowering.sql-plan") expect(value).toMatchObject({ body: { op: "select" } });
+      },
     },
     compile,
   );
   expect(profiled).toEqual(plain);
-  expect(events).toContain("enter:specialization.equality-normalization");
-  expect(events).toContain("exit:lowering.semantic-verification:reused");
-  expect(events).toContain("exit:lowering.sqlite-render:ran");
-  expect(events).toContain("exit:lowering.relational-verification:skipped");
-  events.length = 0;
-  const checked = withCompilerObserver(
-    {
-      enter: (id) => events.push(`enter:${id}`),
-      exit: (id, status) => events.push(`exit:${id}:${status}`),
-    },
-    () => compile(true),
-  );
-  expect(checked).toEqual(plain);
-  expect(events).toContain("exit:lowering.relational-verification:ran");
-  expect(events).toContain("exit:specialization.demand-sips:skipped");
+  expect(events).toEqual([
+    "policy.capture",
+    "lowering.clauses",
+    "lowering.sql-plan",
+    "lowering.sqlite-render",
+  ]);
 });

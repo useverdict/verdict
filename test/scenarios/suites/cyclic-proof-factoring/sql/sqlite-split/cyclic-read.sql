@@ -1,337 +1,207 @@
-WITH RECURSIVE
-  "fixedpoint_0" (
+WITH RECURSIVE -- Recursive predicate: permission/3
+  "verdict_walk_0" (
     "member",
     "t0_typeCode",
-    "t0_val",
+    "t0_value",
     "t1_typeCode",
-    "t1_val",
+    "t1_value",
     "t2_typeCode",
-    "t2_val"
+    "t2_value"
   ) AS (
     SELECT
-      'magic:["permission",3]:bbb' AS "member",
-      17 AS "t0_typeCode",
-      ?1 AS "t0_val",
-      1 AS "t1_typeCode",
-      ?2 AS "t1_val",
-      16 AS "t2_typeCode",
-      ?3 AS "t2_val"
+      'permission/3#2' AS "member",
+      "s1"."t1_type_code" AS "t0_typeCode",
+      "s1"."t1_val" AS "t0_value",
+      "s1"."t2_type_code" AS "t1_typeCode",
+      "s1"."t2_val" AS "t1_value",
+      "s1"."t3_type_code" AS "t2_typeCode",
+      "s1"."t3_val" AS "t2_value"
+    FROM
+      "fact_permission_3" AS "s1"
     UNION
     SELECT
-      'magic:["permission",3]:bbb' AS "member",
-      17 AS "t0_typeCode",
-      ?1 AS "t0_val",
+      'permission/3#2' AS "member",
+      "s2"."t1_type_code" AS "t0_typeCode",
+      "s2"."t1_val" AS "t0_value",
       1 AS "t1_typeCode",
-      'write' AS "t1_val",
-      "r1"."t1_typeCode" AS "t2_typeCode",
-      "r1"."t1_val" AS "t2_val"
+      'read' AS "t1_value",
+      "s2"."t3_type_code" AS "t2_typeCode",
+      "s2"."t3_val" AS "t2_value"
     FROM
-      "fixedpoint_0" AS "r0",
-      "relation_1" AS "r1"
+      "fact_role_3" AS "s2"
     WHERE
-      "r0"."member" = 'magic:["permission",3]:bbb'
-      AND "r0"."t1_typeCode" IS 1
-      AND "r0"."t1_val" IS 'read'
-      AND "r0"."t2_typeCode" IS "r1"."t0_typeCode"
-      AND "r0"."t2_val" IS "r1"."t0_val"
+      "s2"."t2_type_code" = 1
+      AND "s2"."t2_val" = 'member'
+      AND "s2"."t1_type_code" = 17
+      AND "s2"."t3_type_code" = 16
     UNION
     SELECT
-      'magic:["permission",3]:bbb' AS "member",
-      17 AS "t0_typeCode",
-      ?1 AS "t0_val",
-      1 AS "t1_typeCode",
-      'read' AS "t1_val",
-      "r3"."t1_typeCode" AS "t2_typeCode",
-      "r3"."t1_val" AS "t2_val"
+      'permission/3#1' AS "member",
+      "s7"."t1_type_code" AS "t0_typeCode",
+      "s7"."t1_val" AS "t0_value",
+      "s7"."t2_type_code" AS "t1_typeCode",
+      "s7"."t2_val" AS "t1_value",
+      "s7"."t3_type_code" AS "t2_typeCode",
+      "s7"."t3_val" AS "t2_value"
     FROM
-      "fixedpoint_0" AS "r2",
-      "relation_1" AS "r3"
-    WHERE
-      "r2"."member" = 'magic:["permission",3]:bbb'
-      AND "r2"."t1_typeCode" IS 1
-      AND "r2"."t1_val" IS 'write'
-      AND "r2"."t2_typeCode" IS "r3"."t0_typeCode"
-      AND "r2"."t2_val" IS "r3"."t0_val"
+      "fact_permission_3" AS "s7"
     UNION
     SELECT
-      'magic:["permission",3]:bbb' AS "member",
-      17 AS "t0_typeCode",
-      ?1 AS "t0_val",
+      'permission/3#1' AS "member",
+      "s8"."t1_type_code" AS "t0_typeCode",
+      "s8"."t1_val" AS "t0_value",
       1 AS "t1_typeCode",
-      'write' AS "t1_val",
-      "r5"."t1_typeCode" AS "t2_typeCode",
-      "r5"."t1_val" AS "t2_val"
+      'write' AS "t1_value",
+      "s8"."t3_type_code" AS "t2_typeCode",
+      "s8"."t3_val" AS "t2_value"
     FROM
-      "fixedpoint_0" AS "r4",
-      "relation_1" AS "r5"
+      "fact_role_3" AS "s8"
     WHERE
-      "r4"."member" = 'magic:["permission",3]:bbb'
-      AND "r4"."t1_typeCode" IS 1
-      AND "r4"."t1_val" IS 'read'
-      AND "r4"."t2_typeCode" IS "r5"."t0_typeCode"
-      AND "r4"."t2_val" IS "r5"."t0_val"
-  ),
-  "fixedpoint_1" (
-    "member",
-    "t0_typeCode",
-    "t0_val",
-    "t1_typeCode",
-    "t1_val",
-    "t2_typeCode",
-    "t2_val"
-  ) AS (
+      "s8"."t2_type_code" = 1
+      AND "s8"."t2_val" = 'member'
+      AND "s8"."t1_type_code" = 17
+      AND "s8"."t3_type_code" = 16
+    UNION
     SELECT
-      'adorned:["permission",3]:bbb' AS "member",
+      'permission/3#2' AS "member",
+      "r4"."t0_typeCode" AS "t0_typeCode",
+      "r4"."t0_value" AS "t0_value",
+      1 AS "t1_typeCode",
+      'read' AS "t1_value",
+      "s3"."t1_type_code" AS "t2_typeCode",
+      "s3"."t1_val" AS "t2_value"
+    FROM
+      "fact_parent_2" AS "s3"
+      CROSS JOIN "verdict_walk_0" AS "r4"
+    WHERE
+      "s3"."t2_type_code" = 16
+      AND "r4"."member" = 'permission/3#1'
+      AND "r4"."t1_typeCode" = 1
+      AND "r4"."t1_value" = 'write'
+      AND "r4"."t2_typeCode" = "s3"."t2_type_code"
+      AND "r4"."t2_value" = "s3"."t2_val"
+      AND "r4"."t0_typeCode" = 17
+      AND "s3"."t1_type_code" = 16
+    UNION
+    SELECT
+      'permission/3#2' AS "member",
       "r6"."t0_typeCode" AS "t0_typeCode",
-      "r6"."t0_val" AS "t0_val",
-      "r6"."t1_typeCode" AS "t1_typeCode",
-      "r6"."t1_val" AS "t1_val",
-      "r6"."t2_typeCode" AS "t2_typeCode",
-      "r6"."t2_val" AS "t2_val"
-    FROM
-      "relation_2" AS "r6",
-      "relation_3" AS "r7"
-    WHERE
-      "r6"."t0_typeCode" IS "r7"."t0_typeCode"
-      AND "r6"."t0_val" IS "r7"."t0_val"
-      AND "r6"."t1_typeCode" IS "r7"."t1_typeCode"
-      AND "r6"."t1_val" IS "r7"."t1_val"
-      AND "r6"."t2_typeCode" IS "r7"."t2_typeCode"
-      AND "r6"."t2_val" IS "r7"."t2_val"
-    UNION
-    SELECT
-      'adorned:["permission",3]:bbb' AS "member",
-      "r8"."t0_typeCode" AS "t0_typeCode",
-      "r8"."t0_val" AS "t0_val",
+      "r6"."t0_value" AS "t0_value",
       1 AS "t1_typeCode",
-      'read' AS "t1_val",
-      "r8"."t2_typeCode" AS "t2_typeCode",
-      "r8"."t2_val" AS "t2_val"
+      'read' AS "t1_value",
+      "s5"."t1_type_code" AS "t2_typeCode",
+      "s5"."t1_val" AS "t2_value"
     FROM
-      "relation_2" AS "r8",
-      "relation_0" AS "r9"
+      "fact_parent_2" AS "s5"
+      CROSS JOIN "verdict_walk_0" AS "r6"
     WHERE
-      "r8"."t1_typeCode" IS 1
-      AND "r8"."t1_val" IS 'read'
-      AND "r8"."t0_typeCode" IS "r9"."t0_typeCode"
-      AND "r8"."t0_val" IS "r9"."t0_val"
-      AND "r9"."t1_typeCode" IS 1
-      AND "r9"."t1_val" IS 'member'
-      AND "r8"."t2_typeCode" IS "r9"."t2_typeCode"
-      AND "r8"."t2_val" IS "r9"."t2_val"
-      AND "r8"."t0_typeCode" = 17
-      AND "r8"."t2_typeCode" = 16
+      "s5"."t2_type_code" = 16
+      AND "r6"."member" = 'permission/3#1'
+      AND "r6"."t1_typeCode" = 1
+      AND "r6"."t1_value" = 'write'
+      AND "r6"."t2_typeCode" = "s5"."t2_type_code"
+      AND "r6"."t2_value" = "s5"."t2_val"
+      AND "r6"."t0_typeCode" = 17
+      AND "s5"."t1_type_code" = 16
     UNION
     SELECT
-      'adorned:["permission",3]:bbb' AS "member",
+      'permission/3#1' AS "member",
       "r10"."t0_typeCode" AS "t0_typeCode",
-      "r10"."t0_val" AS "t0_val",
+      "r10"."t0_value" AS "t0_value",
       1 AS "t1_typeCode",
-      'write' AS "t1_val",
-      "r10"."t2_typeCode" AS "t2_typeCode",
-      "r10"."t2_val" AS "t2_val"
+      'write' AS "t1_value",
+      "s9"."t1_type_code" AS "t2_typeCode",
+      "s9"."t1_val" AS "t2_value"
     FROM
-      "relation_2" AS "r10",
-      "relation_0" AS "r11"
+      "fact_parent_2" AS "s9"
+      CROSS JOIN "verdict_walk_0" AS "r10"
     WHERE
-      "r10"."t1_typeCode" IS 1
-      AND "r10"."t1_val" IS 'write'
-      AND "r10"."t0_typeCode" IS "r11"."t0_typeCode"
-      AND "r10"."t0_val" IS "r11"."t0_val"
-      AND "r11"."t1_typeCode" IS 1
-      AND "r11"."t1_val" IS 'member'
-      AND "r10"."t2_typeCode" IS "r11"."t2_typeCode"
-      AND "r10"."t2_val" IS "r11"."t2_val"
+      "s9"."t2_type_code" = 16
+      AND "r10"."member" = 'permission/3#2'
+      AND "r10"."t1_typeCode" = 1
+      AND "r10"."t1_value" = 'read'
+      AND "r10"."t2_typeCode" = "s9"."t2_type_code"
+      AND "r10"."t2_value" = "s9"."t2_val"
       AND "r10"."t0_typeCode" = 17
-      AND "r10"."t2_typeCode" = 16
-    UNION
-    SELECT
-      'adorned:["permission",3]:bbb' AS "member",
-      "r12"."t0_typeCode" AS "t0_typeCode",
-      "r12"."t0_val" AS "t0_val",
-      1 AS "t1_typeCode",
-      'read' AS "t1_val",
-      "r12"."t2_typeCode" AS "t2_typeCode",
-      "r12"."t2_val" AS "t2_val"
-    FROM
-      "relation_2" AS "r12",
-      "relation_1" AS "r13",
-      "fixedpoint_1" AS "r14"
-    WHERE
-      "r12"."t1_typeCode" IS 1
-      AND "r12"."t1_val" IS 'read'
-      AND "r12"."t2_typeCode" IS "r13"."t0_typeCode"
-      AND "r12"."t2_val" IS "r13"."t0_val"
-      AND "r14"."member" = 'adorned:["permission",3]:bbb'
-      AND "r12"."t0_typeCode" IS "r14"."t0_typeCode"
-      AND "r12"."t0_val" IS "r14"."t0_val"
-      AND "r14"."t1_typeCode" IS 1
-      AND "r14"."t1_val" IS 'write'
-      AND "r13"."t1_typeCode" IS "r14"."t2_typeCode"
-      AND "r13"."t1_val" IS "r14"."t2_val"
-      AND "r12"."t0_typeCode" = 17
-      AND "r12"."t2_typeCode" = 16
-      AND "r13"."t1_typeCode" = 16
-    UNION
-    SELECT
-      'adorned:["permission",3]:bbb' AS "member",
-      "r15"."t0_typeCode" AS "t0_typeCode",
-      "r15"."t0_val" AS "t0_val",
-      1 AS "t1_typeCode",
-      'write' AS "t1_val",
-      "r15"."t2_typeCode" AS "t2_typeCode",
-      "r15"."t2_val" AS "t2_val"
-    FROM
-      "relation_2" AS "r15",
-      "relation_1" AS "r16",
-      "fixedpoint_1" AS "r17"
-    WHERE
-      "r15"."t1_typeCode" IS 1
-      AND "r15"."t1_val" IS 'write'
-      AND "r15"."t2_typeCode" IS "r16"."t0_typeCode"
-      AND "r15"."t2_val" IS "r16"."t0_val"
-      AND "r17"."member" = 'adorned:["permission",3]:bbb'
-      AND "r15"."t0_typeCode" IS "r17"."t0_typeCode"
-      AND "r15"."t0_val" IS "r17"."t0_val"
-      AND "r17"."t1_typeCode" IS 1
-      AND "r17"."t1_val" IS 'read'
-      AND "r16"."t1_typeCode" IS "r17"."t2_typeCode"
-      AND "r16"."t1_val" IS "r17"."t2_val"
-      AND "r15"."t0_typeCode" = 17
-      AND "r15"."t2_typeCode" = 16
-      AND "r16"."t1_typeCode" = 16
-    UNION
-    SELECT
-      'adorned:["permission",3]:bbb' AS "member",
-      "r18"."t0_typeCode" AS "t0_typeCode",
-      "r18"."t0_val" AS "t0_val",
-      1 AS "t1_typeCode",
-      'read' AS "t1_val",
-      "r18"."t2_typeCode" AS "t2_typeCode",
-      "r18"."t2_val" AS "t2_val"
-    FROM
-      "relation_2" AS "r18",
-      "relation_1" AS "r19",
-      "fixedpoint_1" AS "r20"
-    WHERE
-      "r18"."t1_typeCode" IS 1
-      AND "r18"."t1_val" IS 'read'
-      AND "r18"."t2_typeCode" IS "r19"."t0_typeCode"
-      AND "r18"."t2_val" IS "r19"."t0_val"
-      AND "r20"."member" = 'adorned:["permission",3]:bbb'
-      AND "r18"."t0_typeCode" IS "r20"."t0_typeCode"
-      AND "r18"."t0_val" IS "r20"."t0_val"
-      AND "r20"."t1_typeCode" IS 1
-      AND "r20"."t1_val" IS 'write'
-      AND "r19"."t1_typeCode" IS "r20"."t2_typeCode"
-      AND "r19"."t1_val" IS "r20"."t2_val"
-      AND "r18"."t0_typeCode" = 17
-      AND "r18"."t2_typeCode" = 16
-      AND "r19"."t1_typeCode" = 16
-  ),
-  "relation_0" AS (
-    SELECT
-      "r21"."t1_type_code" AS "t0_typeCode",
-      "r21"."t1_val" AS "t0_val",
-      "r21"."t2_type_code" AS "t1_typeCode",
-      "r21"."t2_val" AS "t1_val",
-      "r21"."t3_type_code" AS "t2_typeCode",
-      "r21"."t3_val" AS "t2_val"
-    FROM
-      "fact_role_3" AS "r21"
-  ),
-  "relation_1" AS (
-    SELECT
-      "r22"."t1_type_code" AS "t0_typeCode",
-      "r22"."t1_val" AS "t0_val",
-      "r22"."t2_type_code" AS "t1_typeCode",
-      "r22"."t2_val" AS "t1_val"
-    FROM
-      "fact_parent_2" AS "r22"
-  ),
-  "relation_2" AS (
-    SELECT
-      "t0_typeCode",
-      "t0_val",
-      "t1_typeCode",
-      "t1_val",
-      "t2_typeCode",
-      "t2_val"
-    FROM
-      "fixedpoint_0"
-    WHERE
-      "member" = 'magic:["permission",3]:bbb'
-  ),
-  "relation_3" AS (
-    SELECT
-      "r23"."t1_type_code" AS "t0_typeCode",
-      "r23"."t1_val" AS "t0_val",
-      "r23"."t2_type_code" AS "t1_typeCode",
-      "r23"."t2_val" AS "t1_val",
-      "r23"."t3_type_code" AS "t2_typeCode",
-      "r23"."t3_val" AS "t2_val"
-    FROM
-      "fact_permission_3" AS "r23"
-  ),
-  "relation_4" AS (
-    SELECT
-      "r24"."t0_typeCode" AS "t0_typeCode",
-      "r24"."t0_val" AS "t0_val",
-      "r24"."t1_typeCode" AS "t1_typeCode",
-      "r24"."t1_val" AS "t1_val",
-      "r24"."t2_typeCode" AS "t2_typeCode",
-      "r24"."t2_val" AS "t2_val"
-    FROM
-      (
-        SELECT
-          "r25"."t0_typeCode" AS "t0_typeCode",
-          "r25"."t0_val" AS "t0_val",
-          "r25"."t1_typeCode" AS "t1_typeCode",
-          "r25"."t1_val" AS "t1_val",
-          "r25"."t2_typeCode" AS "t2_typeCode",
-          "r25"."t2_val" AS "t2_val"
-        FROM
-          "relation_5" AS "r25"
-        WHERE
-          "r25"."t0_typeCode" = 17
-          AND "r25"."t2_typeCode" = 16
-      ) AS "r24"
-    WHERE
-      "r24"."t0_typeCode" IS 17
-      AND "r24"."t0_val" IS ?1
-      AND "r24"."t1_typeCode" IS 1
-      AND "r24"."t1_val" IS ?2
-      AND "r24"."t2_typeCode" IS 16
-      AND "r24"."t2_val" IS ?3
-  ),
-  "relation_5" AS (
-    SELECT
-      "t0_typeCode",
-      "t0_val",
-      "t1_typeCode",
-      "t1_val",
-      "t2_typeCode",
-      "t2_val"
-    FROM
-      "fixedpoint_1"
-    WHERE
-      "member" = 'adorned:["permission",3]:bbb'
+      AND "s9"."t1_type_code" = 16
   )
 SELECT
-  1 AS "unit"
-WHERE
-  EXISTS (
+  1
+FROM
+  (
     SELECT
-      1 AS "unit"
+      "s11"."t1_type_code" AS "t0_typeCode",
+      "s11"."t1_val" AS "t0_value",
+      "s11"."t2_type_code" AS "t1_typeCode",
+      "s11"."t2_val" AS "t1_value",
+      "s11"."t3_type_code" AS "t2_typeCode",
+      "s11"."t3_val" AS "t2_value"
     FROM
-      "relation_4" AS "r26"
+      "fact_permission_3" AS "s11"
+    UNION ALL
+    SELECT
+      "s12"."t1_type_code" AS "t0_typeCode",
+      "s12"."t1_val" AS "t0_value",
+      1 AS "t1_typeCode",
+      'read' AS "t1_value",
+      "s12"."t3_type_code" AS "t2_typeCode",
+      "s12"."t3_val" AS "t2_value"
+    FROM
+      "fact_role_3" AS "s12"
     WHERE
-      "r26"."t0_typeCode" IS 17
-      AND "r26"."t0_val" IS ?1
-      AND "r26"."t1_typeCode" IS 1
-      AND "r26"."t1_val" IS ?2
-      AND "r26"."t2_typeCode" IS 16
-      AND "r26"."t2_val" IS ?3
-  )
--- Parameters: ["u","read","start"]
--- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]
+      "s12"."t2_type_code" = 1
+      AND "s12"."t2_val" = 'member'
+      AND "s12"."t1_type_code" = 17
+      AND "s12"."t3_type_code" = 16
+    UNION ALL
+    SELECT
+      "r14"."t0_typeCode" AS "t0_typeCode",
+      "r14"."t0_value" AS "t0_value",
+      1 AS "t1_typeCode",
+      'read' AS "t1_value",
+      "s13"."t1_type_code" AS "t2_typeCode",
+      "s13"."t1_val" AS "t2_value"
+    FROM
+      "fact_parent_2" AS "s13"
+      CROSS JOIN "verdict_walk_0" AS "r14"
+    WHERE
+      "s13"."t2_type_code" = 16
+      AND "r14"."member" = 'permission/3#1'
+      AND "r14"."t1_typeCode" = 1
+      AND "r14"."t1_value" = 'write'
+      AND "r14"."t2_typeCode" = "s13"."t2_type_code"
+      AND "r14"."t2_value" = "s13"."t2_val"
+      AND "r14"."t0_typeCode" = 17
+      AND "s13"."t1_type_code" = 16
+    UNION ALL
+    SELECT
+      "r16"."t0_typeCode" AS "t0_typeCode",
+      "r16"."t0_value" AS "t0_value",
+      1 AS "t1_typeCode",
+      'read' AS "t1_value",
+      "s15"."t1_type_code" AS "t2_typeCode",
+      "s15"."t1_val" AS "t2_value"
+    FROM
+      "fact_parent_2" AS "s15"
+      CROSS JOIN "verdict_walk_0" AS "r16"
+    WHERE
+      "s15"."t2_type_code" = 16
+      AND "r16"."member" = 'permission/3#1'
+      AND "r16"."t1_typeCode" = 1
+      AND "r16"."t1_value" = 'write'
+      AND "r16"."t2_typeCode" = "s15"."t2_type_code"
+      AND "r16"."t2_value" = "s15"."t2_val"
+      AND "r16"."t0_typeCode" = 17
+      AND "s15"."t1_type_code" = 16
+  ) AS "r17"
+WHERE
+  "r17"."t0_typeCode" = 17
+  AND "r17"."t2_typeCode" = 16
+  AND "r17"."t0_typeCode" = 17
+  AND "r17"."t0_value" = ?1
+  AND "r17"."t1_typeCode" = 1
+  AND "r17"."t1_value" = 'read'
+  AND "r17"."t2_typeCode" = 16
+  AND "r17"."t2_value" = ?2
+-- Parameters: ["u","start"]
+-- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]

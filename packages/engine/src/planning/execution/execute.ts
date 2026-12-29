@@ -27,12 +27,12 @@ import type {
   GroundType,
   Immutable,
   PlanOutcome,
-  ProgramPlan,
+  ClauseProgram,
   QuerySlot,
   QuerySlotValues,
-  SemanticPlan,
+  PreparedQuery,
   SpecializeInput,
-} from "../goal-ir/types.js";
+} from "../query-types.js";
 
 const utf8 = new TextEncoder();
 
@@ -55,7 +55,7 @@ export function createExperimentalRuntime<B extends SqlBackendTypes = SqliteBack
 }
 
 export type SqlRuntimeInput<B extends SqlBackendTypes = SqliteBackendTypes> = {
-  readonly policy: ProgramPlan;
+  readonly policy: ClauseProgram;
   readonly query: Immutable<Query>;
   readonly result: SpecializeInput["result"];
   readonly parameterizedPositions?: readonly number[];
@@ -185,7 +185,7 @@ export function createSqlPreparationStages<B extends SqlBackendTypes = SqliteBac
   options?: SqlPreparationOptions,
 ): SqlPreparationStages<B> {
   const limits = normalizeCacheLimits(options?.cache);
-  const planPreparation = createSemanticPlanPreparation(dependencies);
+  const planPreparation = createPreparedQueryPreparation(dependencies);
   const sqlLowering = createSqlLowering(dependencies);
   const semanticCache = createSemanticPreparationCache(planPreparation, limits.maxSemanticEntries);
   const sqlCache = createSqlLoweringCache(sqlLowering, limits.maxSqlEntries, limits.maxSqlBytes);
@@ -233,7 +233,7 @@ export type SemanticPreparationInput<B extends SqlBackendTypes = SqliteBackendTy
 };
 export type SemanticPrepared<B extends SqlBackendTypes = SqliteBackendTypes> =
   SqlPreparationContext<B> & {
-    readonly plan: SemanticPlan;
+    readonly plan: PreparedQuery;
     readonly values: QuerySlotValues;
   };
 export type SqlLoweringInput<B extends SqlBackendTypes = SqliteBackendTypes> = {
@@ -242,9 +242,9 @@ export type SqlLoweringInput<B extends SqlBackendTypes = SqliteBackendTypes> = {
 };
 export type ExecutablePrepared<B extends SqlBackendTypes = SqliteBackendTypes> =
   SemanticPrepared<B> & { readonly executable: Executable<B> };
-export type SemanticPlanPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = (
+export type PreparedQueryPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = (
   input: SemanticPreparationInput<B>,
-) => SemanticPlan | Failure;
+) => PreparedQuery | Failure;
 export type SemanticPreparationStage<B extends SqlBackendTypes = SqliteBackendTypes> = (
   context: SqlPreparationContext<B>,
 ) => SemanticPrepared<B> | Failure;
@@ -283,14 +283,15 @@ function specializationInput<B extends SqlBackendTypes>(
     query,
     result: input.result,
     parameterizedPositions: input.parameterizedPositions,
+    ...(input.distinctLimit !== undefined ? { setOutput: true } : {}),
     ...(shape?.kind === "exists" ? { correlatedArgument: shape.position } : {}),
   };
 }
 
 /** Specializes without caching and validates the producer's declared semantic identity. */
-export function createSemanticPlanPreparation<B extends SqlBackendTypes = SqliteBackendTypes>(
+export function createPreparedQueryPreparation<B extends SqlBackendTypes = SqliteBackendTypes>(
   dependencies: Pick<RuntimeDependencies<B>, "specialize">,
-): SemanticPlanPreparation<B> {
+): PreparedQueryPreparation<B> {
   return ({ context: { input }, identity }) => {
     const specialization = invoke(() =>
       dependencies.specialize(input.policy, specializationInput(input), input.capabilities),
@@ -312,7 +313,7 @@ export function createSemanticPlanPreparation<B extends SqlBackendTypes = Sqlite
 /** Captures slot values after specialization and validates assumptions before SQL callbacks. */
 export function createSemanticPreparation<B extends SqlBackendTypes = SqliteBackendTypes>(
   dependencies: Pick<RuntimeDependencies<B>, "deriveSemanticCacheIdentity">,
-  preparePlan: SemanticPlanPreparation<B>,
+  preparePlan: PreparedQueryPreparation<B>,
 ): SemanticPreparationStage<B> {
   return (context) => {
     const { input } = context;
@@ -527,7 +528,7 @@ function usesSqlCache(mode: CacheMode): boolean {
 }
 
 /** Converts a specialized plan into the identity that a producer must declare before a cache lookup. */
-function actualSemanticIdentity(plan: SemanticPlan): SemanticCacheIdentity {
+function actualSemanticIdentity(plan: PreparedQuery): SemanticCacheIdentity {
   return {
     contractVersion: plan.version,
     producerVersion: plan.producerVersion,
@@ -537,7 +538,7 @@ function actualSemanticIdentity(plan: SemanticPlan): SemanticCacheIdentity {
 }
 
 /** Reclassify a predicate query from captured slots without rereading mutable source terms. */
-function otherValueQuery(plan: SemanticPlan, values: QuerySlotValues, slot: string): Query | null {
+function otherValueQuery(plan: PreparedQuery, values: QuerySlotValues, slot: string): Query | null {
   const identity = plan.specialization;
   const selected = plan.parameters.find((parameter) => parameter.id === slot);
   if (
@@ -594,7 +595,7 @@ function otherValueQuery(plan: SemanticPlan, values: QuerySlotValues, slot: stri
 
 /** Converts a lowered executable into the identity that a candidate must declare before a cache lookup. */
 function actualSqlIdentity<B extends SqlBackendTypes = SqliteBackendTypes>(
-  plan: SemanticPlan,
+  plan: PreparedQuery,
   executable: Executable<B>,
   capabilities: B["capabilities"],
   encodingKey: string | undefined,
@@ -695,7 +696,7 @@ function bindParameters<B extends SqlBackendTypes = SqliteBackendTypes>(
           "unsupported-context-array",
           "The backend cannot encode context arrays.",
         );
-      const encoded = invoke(() => backend.encodeContextArray!(reference, capabilities));
+      const encoded = invoke(() => backend.encodeContextArray!(reference, capabilities, encoding));
       if (isFailure(encoded)) return encoded;
       parameters.push(encoded.value);
       continue;

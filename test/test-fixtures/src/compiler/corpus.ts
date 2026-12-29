@@ -16,7 +16,7 @@ import type {
   StoreCapabilities,
   TraceEvidence,
 } from "../../../../packages/engine/src/planning/contracts.js";
-import type { Immutable } from "../../../../packages/engine/src/planning/goal-ir/types.js";
+import type { Immutable } from "../../../../packages/engine/src/planning/query-types.js";
 
 export type { CorpusCase } from "../../../../packages/engine/src/planning/contracts.js";
 export const CORPUS_VERSION = "finite-ast-corpus-v1";

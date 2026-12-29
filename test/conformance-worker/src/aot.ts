@@ -117,6 +117,12 @@ export async function runAotBatch(postgresUrl?: string) {
   process.stdout.write(JSON.stringify(results) + "\n");
 }
 
+function hasGlobal(body: NonNullable<SemanticBundle["rules"]["allows"][number]["body"]>): boolean {
+  if ("items" in body) return body.items.some(hasGlobal);
+  const terms = body.kind === "cmp" ? [body.left, body.right] : body.terms;
+  return terms.some((term) => term.kind === "global");
+}
+
 function configuration(bundle: SemanticBundle, mode: Mode) {
   const operations = bundle.requests.flatMap((r) => r.operations);
   const resources = new Set(
@@ -136,11 +142,19 @@ function configuration(bundle: SemanticBundle, mode: Mode) {
   );
   if (allowedTypes.size)
     for (const type of resources) if (!allowedTypes.has(type)) resources.delete(type);
+  // Open action domains (e.g. runtime action bindings) require explicit
+  // actions in the generation config. Use the workload's requested domain.
+  const requestedActions = [
+    ...new Set(operations.flatMap((op) => ("action" in op ? [op.action] : []))),
+  ];
+  const open = bundle.rules.allows.some(
+    (rule) => rule.head.terms[1]?.kind === "var" && rule.body && hasGlobal(rule.body),
+  );
   const authorize = Object.fromEntries(
     [...resources].map((type) => [
       type,
       {
-        actions: "*",
+        actions: open ? requestedActions : "*",
         operations: ["authorize", "filter", "enumerate", "sql.is_authorized", "sql.authorized_ids"],
       },
     ]),
@@ -218,7 +232,9 @@ async function execute(
     entityType: type,
     id,
   });
-  const unavailable = { kind: "unsupported" as const, reason: "aot-resource-unsupported" };
+  // The generated resource surface is finite. A type outside that domain
+  // has an empty authorization relation, even when it appears in a batch.
+  const unavailable = { kind: "values" as const, values: [] };
   const actor =
     bundle.declarations.entities.filter((type) =>
       bundle.rules.allows.some(
@@ -269,7 +285,7 @@ async function execute(
   }
   const type = op.kind === "authorize" ? groundValueType(op.resource) : op.resourceType;
   const resource = resourceFor(type);
-  if (!resource) return unavailable;
+  if (!resource) return op.kind === "authorize" ? { kind: "boolean", value: false } : unavailable;
   switch (op.kind) {
     case "authorize":
       return {

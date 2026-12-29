@@ -1,50 +1,53 @@
 SELECT
-  E'identity:Document'::text AS t0_tag,
-  g0."document_id" AS t0_value
+  'identity:Document' AS "t0_tag",
+  "r2"."t0_value" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "document_id",
-      "project_id"
+      "s1"."document_id" AS "t0_value",
+      "s1"."project_id" AS "t1_value"
     FROM
-      "public"."project_documents"
+      "public"."project_documents" AS "s1"
     WHERE
-      "document_id" IS NOT NULL
-      AND "project_id" IS NOT NULL
-  ) AS g0
+      "s1"."document_id" IS NOT NULL
+      AND "s1"."project_id" IS NOT NULL
+  ) AS "r2"
   CROSS JOIN (
-    SELECT
-      arm."actor_id" AS c0,
-      arm."project_id" AS c1
+    SELECT DISTINCT
+      "s3"."actor_id" AS "t0_value",
+      "s3"."project_id" AS "t1_value",
+      "s3"."role" AS "t2_value"
     FROM
-      (
-        SELECT DISTINCT
-          "actor_id",
-          "project_id",
-          "role"
-        FROM
-          "public"."project_roles"
-        WHERE
-          "actor_id" IS NOT NULL
-          AND "project_id" IS NOT NULL
-          AND "role" IS NOT NULL
-      ) AS arm
+      "public"."project_roles" AS "s3"
     WHERE
-      arm."role" IN ('viewer'::text, 'editor'::text)
-  ) AS g1
+      "s3"."actor_id" IS NOT NULL
+      AND "s3"."project_id" IS NOT NULL
+      AND "s3"."role" IS NOT NULL
+  ) AS "r4"
 WHERE
-  g1.c0 = $1::text
-  AND g1.c1 = g0."project_id"
-  AND NOT EXISTS (
-    SELECT
-      1
-    FROM
-      "public"."document_blocks" AS g2
-    WHERE
-      g2."actor_id" IS NOT NULL
-      AND g2."document_id" IS NOT NULL
-      AND g2."actor_id" = $1::text
-      AND g2."document_id" = g0."document_id"
+  "r4"."t2_value" IN ('viewer'::text, 'editor'::text)
+  AND "r4"."t1_value" = "r2"."t1_value"
+  AND NOT (
+    EXISTS (
+      SELECT
+        1
+      FROM
+        (
+          SELECT DISTINCT
+            "s5"."actor_id" AS "t0_value",
+            "s5"."document_id" AS "t1_value"
+          FROM
+            "public"."document_blocks" AS "s5"
+          WHERE
+            "s5"."actor_id" IS NOT NULL
+            AND "s5"."document_id" IS NOT NULL
+        ) AS "r6"
+      WHERE
+        "r6"."t0_value" = "r4"."t0_value"
+        AND "r6"."t1_value" = "r2"."t0_value"
+    )
   )
+  AND "r4"."t0_value" = $1::text
+  AND 'read' = 'read'
 -- Parameters: ["bob"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"}]

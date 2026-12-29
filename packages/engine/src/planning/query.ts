@@ -1,0 +1,427 @@
+import { stringifyValues, isIntegerValue } from "@useverdict/values";
+import { validateConstantValue } from "../types.js";
+import { validateGroundTerm } from "../store/encoding.js";
+import type { GroundTerm, Rule, Term } from "../types.js";
+import { expandRuntimeRules } from "../runtime-context.js";
+import { qualifierType, sameTermType, validateIdentityType } from "../type-symbols.js";
+import { specializeClauses } from "./clause-ir/specialize.js";
+import { planArguments } from "./arguments.js";
+import { isComparisonPredicate } from "./comparisons.js";
+import { buildDefinitions } from "./clause-ir/definitions.js";
+import { compilerStage } from "./compiler-stages.js";
+import { diagnoseRuleHead } from "./input-validation.js";
+import type { BackendCapabilities, DeriveSemanticCacheIdentity } from "./contracts.js";
+import type {
+  CompileProgram,
+  ClauseProgram,
+  Diagnostic,
+  GroundType,
+  Immutable,
+  PlanOutcome,
+  PreparedQuery,
+  ProgramLiteral,
+  QuerySlot,
+  ResultRequirements,
+  SlotTerm,
+  SpecializationIdentity,
+  SpecializeInput,
+  Variable,
+} from "./query-types.js";
+
+const owned = new WeakSet<ClauseProgram>();
+export const compileProgram: CompileProgram = ({ rules, programId }) =>
+  compilerStage("policy.capture", () => {
+    const diagnostics: Diagnostic[] = [];
+    const literals: ProgramLiteral[] = [];
+    const captured = structuredClone(expandRuntimeRules(rules)) as Rule[];
+    const definitions = buildDefinitions({ rules: captured, unrestrictedArity: true });
+    for (const [index, rule] of captured.entries()) {
+      diagnoseRuleHead(rule.head.name, index, diagnostics);
+      for (const term of rule.head.terms) validateTerm(term);
+    }
+    for (const def of definitions.values())
+      for (const clause of def.clauses) {
+        for (const input of [...clause.joins, ...clause.tests]) {
+          for (const term of input.predicate.terms) validateTerm(term);
+        }
+      }
+    function validateTerm(term: Term): void {
+      if (term.kind === "constant" || term.kind === "identity") {
+        validateGroundTerm(term);
+        literals.push({ id: `literal:${literals.length}`, value: term });
+      } else if (term.kind === "variable") qualifierType(term.qualifier);
+    }
+    for (const [id, def] of definitions) {
+      if (
+        !def.clauses.some((c) =>
+          c.tests.some((t) => t.negated && !isComparisonPredicate(t.predicate.name)),
+        )
+      )
+        continue;
+      const selected = specializeClauses(definitions, id, []);
+      for (const clause of selected.definitions.get(id)!.clauses) {
+        if (
+          clause.tests.some(
+            (t) =>
+              t.relation &&
+              (t.relation === id || selected.components.get(id)?.includes(t.relation)),
+          )
+        )
+          diagnostics.push({
+            code: "unstratified-negation",
+            reason: "Negation requires a completed dependency stratum.",
+            nodeIds: [id],
+          });
+      }
+    }
+    const policy: ClauseProgram = {
+      version: 1,
+      producerVersion: "clauses-v1",
+      programId,
+      rules: captured,
+      definitions: [...definitions.values()],
+      literals,
+      diagnostics,
+    };
+    owned.add(policy);
+    return policy;
+  });
+export function isOwnedProgram(policy: ClauseProgram): boolean {
+  return owned.has(policy);
+}
+
+export function specialize(
+  policy: ClauseProgram,
+  input: SpecializeInput,
+  _capabilities?: BackendCapabilities,
+  sourceOnly = false,
+): PlanOutcome {
+  const identity = deriveSemanticCacheIdentity(policy, input);
+  if (identity.kind !== "ok") return { ...identity, nodeIds: [] };
+  const shape = identity.identity.specialization;
+  const root = `${shape.query.name}/${shape.query.arity}`;
+  const definitions = new Map(policy.definitions.map((d) => [`${d.name}/${d.arity}`, d]));
+  const clauses = definitions.has(root)
+    ? specializeClauses(definitions, root, planArguments(shape))
+    : undefined;
+  const output = clauses?.definitions.get(root);
+  if (!sourceOnly)
+    for (const def of clauses?.order ?? []) {
+      const demand = clauses!.demands.get(def.id!)!;
+      for (const c of def.clauses) {
+        if (
+          (def.id === root ||
+            (input.result === "bindings" &&
+              def.clauses.some((c) => c.unbound.length) &&
+              !def.clauses.some((c) => c.tests.some((t) => t.predicate.name === "eq")))) &&
+          c.unbound.some(
+            (i) =>
+              !demand[i]?.literal &&
+              demand[i]?.slot === undefined &&
+              !demand[i]?.outer &&
+              input.correlatedArgument !== i &&
+              !def.name.startsWith("_vd_or_") &&
+              !def.name.startsWith("__verdict") &&
+              !c.head.terms.some((t) => t.kind === "variable" && t.name.startsWith("#")),
+          )
+        )
+          return {
+            kind: "invalid",
+            code: "unbound-output",
+            reason: "A rule requires a bound argument.",
+            nodeIds: [],
+          };
+        if (
+          def.id === root &&
+          c.tests.some(
+            (t) =>
+              !t.negated &&
+              t.predicate.name !== "eq" &&
+              isComparisonPredicate(t.predicate.name) &&
+              t.predicate.terms.some(
+                (term) =>
+                  term.kind === "variable" &&
+                  !c.joins.some((j) =>
+                    j.predicate.terms.some((v) => v.kind === "variable" && v.name === term.name),
+                  ) &&
+                  !c.equalities.some((a) => a.name === term.name) &&
+                  !c.head.terms.some((x) => x.kind === "variable" && x.name === term.name),
+              ),
+          )
+        )
+          return {
+            kind: "invalid",
+            code: "unbound-comparison",
+            reason: "Comparison requires bound operands.",
+            nodeIds: [],
+          };
+      }
+    }
+  if (
+    isComparisonPredicate(shape.query.name) &&
+    shape.query.name !== "eq" &&
+    shape.arguments.some((a) => a.kind === "variable")
+  )
+    return {
+      kind: "invalid",
+      code: "unbound-comparison",
+      reason: "Comparison requires bound operands.",
+      nodeIds: [],
+    };
+  if (
+    isComparisonPredicate(shape.query.name) &&
+    !["eq", "neq"].includes(shape.query.name) &&
+    shape.slots.some((s) => s.type.kind === "identity")
+  )
+    return {
+      kind: "invalid",
+      code: "identity-comparison",
+      reason: "Identity terms cannot be compared as constants.",
+      nodeIds: [],
+    };
+  if (
+    !sourceOnly &&
+    input.result === "bindings" &&
+    output?.clauses.some(
+      (c) =>
+        c.unbound.some((i) => shape.arguments[i]?.kind === "variable") ||
+        c.joins.some((join, index) => {
+          const helper = clauses?.definitions.get(join.relation!);
+          if (
+            !helper?.clauses.some(
+              (entry) => entry.unbound.length && entry.tests.some((t) => t.predicate.name === "eq"),
+            )
+          )
+            return false;
+          if (
+            c.tests.some(
+              (t) =>
+                t.index < join.index &&
+                t.predicate.name === "eq" &&
+                t.predicate.terms.some((v) => v.kind !== "variable"),
+            )
+          )
+            return false;
+          return join.predicate.terms.every(
+            (t) =>
+              t.kind === "variable" &&
+              !c.joins
+                .slice(0, index)
+                .some((j) =>
+                  j.predicate.terms.some((v) => v.kind === "variable" && v.name === t.name),
+                ) &&
+              !c.equalities.some((a) => a.name === t.name),
+          );
+        }),
+    )
+  )
+    return {
+      kind: "invalid",
+      code: "unbound-output",
+      reason: "A query output must be supplied by a rule or a bound argument.",
+      nodeIds: [],
+    };
+  const plan: PreparedQuery = {
+    ...policy,
+    clauses,
+    root: `${shape.query.name}/${shape.query.arity}`,
+    parameters: shape.slots,
+    specialization: shape,
+    specializationKey: shape.key,
+    result: shape.result,
+  };
+  return { kind: "ok", plan };
+}
+
+/** Dependency analysis can inspect rules before the caller binds all inputs. */
+export const specializeSource: typeof specialize = (policy, input, capabilities) =>
+  specialize(policy, input, capabilities, true);
+export function rebindSourcePlan(
+  plan: PreparedQuery,
+  shape: SpecializationIdentity,
+  _input: SpecializeInput,
+): PreparedQuery {
+  return {
+    ...plan,
+    specialization: shape,
+    specializationKey: shape.key,
+    parameters: shape.slots,
+    result: shape.result,
+  };
+}
+
+export function groundType(term: Immutable<GroundTerm>): GroundType {
+  if (term.kind === "identity") validateIdentityType(term.type);
+  return term.kind === "identity"
+    ? { kind: "identity", type: term.type }
+    : {
+        kind: "constant",
+        valueType: (isIntegerValue(term.value) ? "number" : typeof term.value) as
+          | "string"
+          | "number"
+          | "boolean",
+      };
+}
+
+export function deriveSemanticCacheIdentity(
+  policy: ClauseProgram,
+  input: SpecializeInput,
+  _capabilities?: BackendCapabilities,
+): ReturnType<DeriveSemanticCacheIdentity> {
+  if (policy.diagnostics.length) {
+    const diagnostic = policy.diagnostics[0];
+    return {
+      kind: "invalid",
+      code: diagnostic.code,
+      reason: diagnostic.reason,
+      diagnostics: policy.diagnostics,
+    };
+  }
+  try {
+    const specialization = queryIdentity(policy, input);
+    return {
+      kind: "ok",
+      identity: {
+        contractVersion: policy.version,
+        producerVersion: policy.producerVersion,
+        programId: policy.programId,
+        specialization,
+      },
+    };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    return {
+      kind: "invalid",
+      code: "invalid-query",
+      reason,
+      diagnostics: [{ code: "invalid-query", reason, nodeIds: [] }],
+    };
+  }
+}
+
+/** Name slots by position and variables by scoped query identity, never by raw values. */
+function queryIdentity(policy: ClauseProgram, input: SpecializeInput): SpecializationIdentity {
+  const slots: QuerySlot[] = [];
+  const names = new Map<string, Variable>();
+  const args: SlotTerm[] = Array.from(input.query.terms, (term, position) => {
+    if (term.kind === "runtime")
+      throw Error("Runtime terms belong in policy rules, not query arguments.");
+    if (term.kind !== "variable") {
+      if (term.kind === "constant") validateConstantValue(term.value);
+      const id = `query-slot:${position}`;
+      slots.push({ id, argumentPosition: position, type: groundType(term) });
+      return { kind: "query-slot", slot: id };
+    }
+    const type = qualifierType(term.qualifier);
+    const existing = names.get(term.name);
+    if (existing) {
+      if (type.kind !== "any" && existing.type.kind !== "any" && !sameTermType(existing.type, type))
+        throw new Error("Repeated query variable has incompatible qualifiers");
+      if (term.qualifier && existing.type.kind === "any")
+        names.set(term.name, { ...existing, type });
+      return { kind: "variable", variable: existing.id };
+    }
+    const variable: Variable = {
+      id: `scope:query:v${names.size}`,
+      scope: "scope:query",
+      type,
+    };
+    names.set(term.name, variable);
+    return { kind: "variable", variable: variable.id };
+  });
+  const outputs = [...names].map(([name, variable]) => ({
+    name,
+    value: { kind: "variable" as const, variable: variable.id },
+    type: variable.type,
+  }));
+  const result: ResultRequirements =
+    input.result === "check"
+      ? { kind: "check" }
+      : input.result === "bindings"
+        ? { kind: "bindings", outputs }
+        : {
+            kind: "proof",
+            outputs,
+            evidence: "finite-success-or-coarse-denial",
+            recursion: "finite-route",
+          };
+  const action = input.query.terms[1];
+  const actionClass =
+    args.length === 3 &&
+    policy.definitions.some(
+      (d) =>
+        ["allow", "deny", "authorize"].includes(d.name) &&
+        d.clauses.some((c) => c.head.terms[1]?.kind === "constant"),
+    ) &&
+    (["authorize", "allow", "deny"].includes(input.query.name) ||
+      input.query.name.startsWith("__verdict_filter_result") ||
+      input.query.name.startsWith("verdict_aot_filter")) &&
+    action?.kind === "constant" &&
+    typeof action.value === "string" &&
+    (!input.parameterizedPositions?.includes(1) ||
+      !policy.literals.some((l) => l.value.kind === "constant" && l.value.value === action.value))
+      ? policy.literals.some((l) => l.value.kind === "constant" && l.value.value === action.value)
+        ? action.value
+        : null
+      : undefined;
+  const shape = {
+    ...(actionClass !== undefined ? { actionClass } : {}),
+    query: { name: input.query.name, arity: args.length },
+    ...(input.setOutput ? { setOutput: true } : {}),
+    arguments: args,
+    variables: [...names.values()],
+    slots,
+    assumptions: literalAssumptions(policy, input, slots),
+    result,
+    capabilityKey: null,
+  };
+  return { key: stringifyValues(shape), ...shape };
+}
+
+/** Only policy-owned literals may create a value class. All other values stay in slots. */
+function literalAssumptions(
+  policy: ClauseProgram,
+  input: SpecializeInput,
+  slots: QuerySlot[],
+): SpecializationIdentity["assumptions"] {
+  const definitions = new Map(policy.definitions.map((d) => [`${d.name}/${d.arity}`, d]));
+  const root = definitions.get(`${input.query.name}/${input.query.terms.length}`);
+  if (!root) return [];
+  for (const slot of slots) {
+    const i = slot.argumentPosition;
+    if (input.correlatedArgument === i || input.parameterizedPositions?.includes(i)) continue;
+    const arg = input.query.terms[i];
+    if (arg.kind !== "constant") continue;
+    const seen = new Set<string>();
+    const literals: GroundTerm[] = [];
+    let open = false;
+    function collect(id: string, position: number): void {
+      const key = `${id}:${position}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      const clauses = definitions.get(id)?.clauses ?? [];
+      if (
+        clauses.some((c) => c.head.terms[position].kind === "constant") &&
+        clauses.some((c) => c.head.terms[position].kind === "variable" && c.equalities.length > 0)
+      )
+        open = true;
+      for (const clause of clauses) {
+        const term = clause.head.terms[position];
+        if (term.kind === "constant") literals.push(term);
+        if (term.kind !== "variable") continue;
+        for (const join of clause.joins)
+          for (const [j, t] of join.predicate.terms.entries()) {
+            if (t.kind === "variable" && t.name === term.name)
+              collect(`${join.predicate.name}/${join.predicate.terms.length}`, j);
+          }
+      }
+    }
+    collect(`${root.name}/${root.arity}`, i);
+    if (!literals.length || open) continue;
+    const known = literals.find((t) => t.kind === "constant" && t.value === arg.value);
+    return known
+      ? [{ kind: "slot-value", slot: slot.id, value: known }]
+      : [{ kind: "slot-other-value", slot: slot.id }];
+  }
+  return [];
+}

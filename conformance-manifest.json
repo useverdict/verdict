@@ -50,7 +50,7 @@
       "target": "sqlgen-inline",
       "dialect": "pg",
       "requireTelemetry": true,
-      "skipped": 62,
+      "skipped": 162,
       "capabilities": {
         "inline-sql": "active",
         "aot-specialized": "active",

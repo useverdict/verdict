@@ -241,14 +241,36 @@ export function authorizationMethods<P extends VerdictProgram>(
         structuredClone(options?.mapResource ? options.mapResource(item) : (item as GroundTerm)),
       );
       const keys = mapped.map(key);
-      const candidates = [...new Map(mapped.map((term, i) => [keys[i], term])).values()];
+      const unique = [...new Map(mapped.map((term, i) => [keys[i], term])).values()];
+      // Keep each array scan homogeneous while retaining the caller's original
+      // order and duplicates when constructing the returned items.
+      const groups = new Map<string, GroundTerm[]>();
+      for (const term of unique) {
+        const type = term.kind === "identity" ? `identity:${term.type}` : typeof term.value;
+        const group = groups.get(type) ?? [];
+        group.push(term);
+        groups.set(type, group);
+      }
+      const candidates = [...groups.values()].flat();
       const run = (snapshotOptions?: Record<string, unknown>) => {
         const allowed = new Set<string>();
         const next = (initialOffset: number, initialSize: number): T[] | Promise<T[]> => {
           let offset = initialOffset;
           let chunkSize = initialSize;
           while (offset < candidates.length) {
+            const firstCandidate = candidates[offset];
             const chunk = candidates.slice(offset, offset + chunkSize);
+            const boundary = chunk.findIndex(
+              (term) =>
+                term.kind !== firstCandidate.kind ||
+                (term.kind === "identity" &&
+                  firstCandidate.kind === "identity" &&
+                  term.type !== firstCandidate.type) ||
+                (term.kind === "constant" &&
+                  firstCandidate.kind === "constant" &&
+                  typeof term.value !== typeof firstCandidate.value),
+            );
+            if (boundary > 0) chunk.length = boundary;
             const first = chunk[0];
             const qualifier =
               first.kind === "identity" &&
@@ -275,7 +297,7 @@ export function authorizationMethods<P extends VerdictProgram>(
                   ...options,
                   ...snapshotOptions,
                   ...request,
-                  distinctLimit: undefined,
+                  distinctLimit: 0,
                   contextFacts: [
                     ...request.contextFacts,
                     ...chunk.map((term) => ({ name: candidateName, terms: [term] }) as Fact),

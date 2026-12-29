@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { compileProgram, deriveSemanticCacheIdentity, specialize } from "../goal-ir/index.js";
+import { compileProgram, deriveSemanticCacheIdentity, specialize } from "../query.js";
 import { createSqlPreparation, createPreparedRuntimeAsync } from "./execute.js";
 import type {
   BackendCapabilities,

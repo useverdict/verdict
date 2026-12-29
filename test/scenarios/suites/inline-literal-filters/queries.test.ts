@@ -37,7 +37,7 @@ function expectFold(statements: readonly Statement[]) {
   expect(sql.match(/"project_roles"/g)).toHaveLength(1);
   expect(sql.match(/"project_documents"/g)).toHaveLength(1);
   expect(sql).not.toMatch(/UNION ALL|OR EXISTS/);
-  if (sql.includes("unnest(")) expect(sql.match(/pg_def_\d+ AS \(/g)).toHaveLength(1);
+  if (sql.includes("unnest(")) expect(sql).not.toContain("WITH");
   else expect(sql).not.toContain("WITH");
 }
 
@@ -68,10 +68,8 @@ test("executes authorization and composed SQL over the same role alternatives", 
       { name: "readable_document", terms: [user, documents[0]] },
       { result: "check" },
     ).statements;
-    expect(mapped.sql).toContain(
-      `arm."role" COLLATE "C" IN ('admin'::text COLLATE "C", 'editor''s'::text COLLATE "C")`,
-    );
-    expect(mapped.sql).toContain('arm."role" IS NOT NULL');
+    expect(mapped.sql).toContain(`"role" COLLATE "C" IN ('admin'::text, 'editor''s'::text)`);
+    expect(mapped.sql).toContain('"role" IS NOT NULL');
     expect((await db.query(mapped.sql, [...mapped.parameters])).rows).toEqual([{ result: true }]);
     await snapshot("mapped-check", [mapped]);
 
@@ -162,7 +160,7 @@ test("retains distinct mapped role matches after projecting away the role", asyn
     result: "bindings",
   });
   expect(runtimeMatch).toBe(true);
-  expect(statements[0].sql).toContain(`arm."role" IN ('admin'::text, 'editor''s'::text)`);
+  expect(statements[0].sql).toContain(`IN ('admin'::text, 'editor''s'::text)`);
   expect(statements[0].sql).not.toContain("UNION ALL");
   await snapshot("mapped-bindings", statements);
 });

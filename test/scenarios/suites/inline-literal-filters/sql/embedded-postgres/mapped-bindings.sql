@@ -1,39 +1,32 @@
 SELECT
-  E'identity:Document'::text AS t0_tag,
-  g0."document_id" AS t0_value
+  'identity:Document' AS "t0_tag",
+  "r2"."t0_value" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "document_id",
-      "project_id"
+      "s1"."document_id" AS "t0_value",
+      "s1"."project_id" AS "t1_value"
     FROM
-      "public"."project_documents"
+      "public"."project_documents" AS "s1"
     WHERE
-      "document_id" IS NOT NULL
-      AND "project_id" IS NOT NULL
-  ) AS g0
+      "s1"."document_id" IS NOT NULL
+      AND "s1"."project_id" IS NOT NULL
+  ) AS "r2"
   CROSS JOIN (
-    SELECT
-      arm."actor_id" AS c0,
-      arm."project_id" AS c1
+    SELECT DISTINCT
+      "s3"."actor_id" AS "t0_value",
+      "s3"."role" AS "t1_value",
+      "s3"."project_id" AS "t2_value"
     FROM
-      (
-        SELECT DISTINCT
-          "actor_id",
-          "role",
-          "project_id"
-        FROM
-          "public"."project_roles"
-        WHERE
-          "actor_id" IS NOT NULL
-          AND "role" IS NOT NULL
-          AND "project_id" IS NOT NULL
-      ) AS arm
+      "public"."project_roles" AS "s3"
     WHERE
-      arm."role" IN ('admin'::text, 'editor''s'::text)
-  ) AS g1
+      "s3"."actor_id" IS NOT NULL
+      AND "s3"."role" IS NOT NULL
+      AND "s3"."project_id" IS NOT NULL
+  ) AS "r4"
 WHERE
-  g1.c0 = $1::text
-  AND g1.c1 = g0."project_id"
+  "r4"."t1_value" IN ('admin'::text, 'editor''s'::text)
+  AND "r4"."t2_value" = "r2"."t1_value"
+  AND "r4"."t0_value" = $1::text
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"}]

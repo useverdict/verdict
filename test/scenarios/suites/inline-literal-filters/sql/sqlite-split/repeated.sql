@@ -1,48 +1,49 @@
 SELECT
-  "r12"."t1_typeCode" AS "t0_typeCode",
+  "s1"."t1_type_code" AS "t0_typeCode",
   CASE
-    WHEN "r12"."t1_typeCode" = 3 THEN CAST(CAST("r12"."t1_val" AS INTEGER) AS TEXT)
-    ELSE "r12"."t1_val"
+    WHEN "s1"."t1_type_code" = 3 THEN printf('%lld', "s1"."t1_val")
+    ELSE "s1"."t1_val"
   END AS "t0_val"
 FROM
-  (
+  "fact_belongs_to_2" AS "s1"
+  CROSS JOIN (
     SELECT
-      "r14"."t0_typeCode" AS "t0_typeCode",
-      "r14"."t0_val" AS "t0_val",
-      "r13"."t1_type_code" AS "t1_typeCode",
-      "r13"."t1_val" AS "t1_val"
+      "s2"."t1_type_code" AS "t0_typeCode",
+      "s2"."t1_val" AS "t0_value",
+      "s2"."t3_type_code" AS "t1_typeCode",
+      "s2"."t3_val" AS "t1_value"
     FROM
-      "fact_belongs_to_2" AS "r13",
-      (
-        SELECT
-          "r17"."t1_type_code" AS "t0_typeCode",
-          "r17"."t1_val" AS "t0_val",
-          "r17"."t3_type_code" AS "t1_typeCode",
-          "r17"."t3_val" AS "t1_val"
-        FROM
-          (
-            SELECT
-              "r16"."column1" AS "t0_typeCode",
-              "r16"."column2" AS "t0_val"
-            FROM
-              (
-                VALUES
-                  (1, 'admin'),
-                  (1, 'admin'),
-                  (1, 'editor')
-              ) AS "r16"
-          ) AS "r15",
-          "fact_role_3" AS "r17"
-        WHERE
-          "r17"."t1_type_code" IS 18
-          AND "r17"."t1_val" IS ?1
-          AND "r15"."t0_typeCode" IS "r17"."t2_type_code"
-          AND "r15"."t0_val" IS "r17"."t2_val"
-          AND 1
-      ) AS "r14"
+      "fact_role_3" AS "s2"
     WHERE
-      "r13"."t2_type_code" IS "r14"."t1_typeCode"
-      AND "r13"."t2_val" IS "r14"."t1_val"
-  ) AS "r12"
+      "s2"."t2_type_code" = 1
+      AND "s2"."t2_val" = 'admin'
+    UNION ALL
+    SELECT
+      "s3"."t1_type_code" AS "t0_typeCode",
+      "s3"."t1_val" AS "t0_value",
+      "s3"."t3_type_code" AS "t1_typeCode",
+      "s3"."t3_val" AS "t1_value"
+    FROM
+      "fact_role_3" AS "s3"
+    WHERE
+      "s3"."t2_type_code" = 1
+      AND "s3"."t2_val" = 'admin'
+    UNION ALL
+    SELECT
+      "s4"."t1_type_code" AS "t0_typeCode",
+      "s4"."t1_val" AS "t0_value",
+      "s4"."t3_type_code" AS "t1_typeCode",
+      "s4"."t3_val" AS "t1_value"
+    FROM
+      "fact_role_3" AS "s4"
+    WHERE
+      "s4"."t2_type_code" = 1
+      AND "s4"."t2_val" = 'editor'
+  ) AS "r5"
+WHERE
+  "r5"."t1_typeCode" = "s1"."t2_type_code"
+  AND "r5"."t1_value" = "s1"."t2_val"
+  AND "r5"."t0_typeCode" = 18
+  AND "r5"."t0_value" = ?1
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

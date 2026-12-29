@@ -2,12 +2,12 @@ import { createEvaluationTermCodec } from "./identity-codec.js";
 import { qualifierType } from "../type-symbols.js";
 import { normalizeInteger } from "@useverdict/values";
 import { createPreparationContext } from "../planning/execution/execute.js";
-import { isOwnedProgram } from "../planning/goal-ir/compile-program.js";
+import { isOwnedProgram } from "../planning/query.js";
 import type { SqlBackend, Failure } from "../planning/contracts.js";
 import type { SqlPreparationContext, SqlRuntimeInput } from "../planning/execution/execute.js";
-import type { ProgramPlan } from "../planning/goal-ir/types.js";
+import type { ClauseProgram } from "../planning/query-types.js";
 
-const policyIdentityNames = new WeakMap<ProgramPlan, ReadonlySet<string>>();
+const policyIdentityNames = new WeakMap<ClauseProgram, ReadonlySet<string>>();
 
 /** SQLite owns compact encoding and the lifetime of maintained-closure templates. */
 export const sqlitePreparationBackend: SqlBackend = {
@@ -31,6 +31,19 @@ export const sqlitePreparationBackend: SqlBackend = {
     return createEvaluationTermCodec(snapshot, names);
   },
   encodingKey: (encoding) => encoding.key,
+  encodeContextArray(reference, capabilities, codec) {
+    const facts = capabilities.contextFacts ?? [];
+
+    const rows = facts
+      .filter((f) => f.name === reference.predicate && f.terms.length === reference.tags.length)
+      .map((f) =>
+        f.terms.flatMap((t) => {
+          const value = codec.encode(t);
+          return [value.typeCode, value.val];
+        }),
+      );
+    return { kind: "ok", value: JSON.stringify(rows) };
+  },
   cacheScope: (capabilities) => capabilities.maintainedClosures ?? [],
   encodeComponent(term, component, encoding) {
     if (component === "typeCode") return { kind: "ok", value: encoding.encode(term).typeCode };

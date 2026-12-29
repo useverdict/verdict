@@ -5,8 +5,8 @@ import type {
   SqlBackendTypes,
   SqliteBackendTypes,
 } from "../contracts.js";
-import type { SemanticPlan } from "../goal-ir/types.js";
-import type { SemanticPlanPreparation, SqlLoweringStage, SqlLowered } from "./execute.js";
+import type { PreparedQuery } from "../query-types.js";
+import type { PreparedQueryPreparation, SqlLoweringStage, SqlLowered } from "./execute.js";
 
 export type PreparationCache<Prepare> = {
   readonly prepare: Prepare;
@@ -15,11 +15,11 @@ export type PreparationCache<Prepare> = {
 
 /** Caches successful semantic plans within this decorator's producer and state lifetime. */
 export function createSemanticPreparationCache<B extends SqlBackendTypes = SqliteBackendTypes>(
-  prepare: SemanticPlanPreparation<B>,
+  prepare: PreparedQueryPreparation<B>,
   maxEntries = 64,
-): PreparationCache<SemanticPlanPreparation<B>> {
+): PreparationCache<PreparedQueryPreparation<B>> {
   validateLimit("maxEntries", maxEntries);
-  const cache = new BoundedLru<SemanticPlan>(maxEntries);
+  const cache = new BoundedLru<PreparedQuery>(maxEntries);
   return {
     prepare(input) {
       const key = cacheKey("semantic", input.identity);

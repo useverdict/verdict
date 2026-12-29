@@ -17,7 +17,7 @@ import {
   type MaintainedClosureBuildBudget,
   type MaintainedClosureCapability,
 } from "./maintained-closure.js";
-import type { MaintainedClosureGraph } from "../planning/goal-ir/maintained-closure.js";
+import type { MaintainedClosureGraph } from "../planning/maintained-closure.js";
 import { createEvaluationTermCodec } from "./identity-codec.js";
 import {
   initializeCompact,
@@ -93,7 +93,7 @@ export class SqliteSplitFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter>
 
   getCapabilities(): LiveSqliteCapabilities {
     if (this.compactCapabilities) return this.compactCapabilities;
-    const layout = this.run(compactLayout("split-table"));
+    const layout = this.run(compactLayout("split-table", this.capabilities?.layout));
     const key = JSON.stringify(layout);
     if (!this.capabilities || this.layoutKey !== key) {
       this.capabilities = readSqliteCapabilities(this.adapter, layout);

@@ -1,6 +1,6 @@
 import { EngineError } from "./errors.js";
 import type { Condition, Rule, Term } from "./types.js";
-import type { Immutable } from "./planning/goal-ir/types.js";
+import type { Immutable } from "./planning/query-types.js";
 
 export const RUNTIME_PREDICATE_PREFIX = "verdict_runtime_";
 

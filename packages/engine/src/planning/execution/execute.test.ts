@@ -6,8 +6,8 @@ import {
   compileProgram as compileActions,
   deriveSemanticCacheIdentity as deriveActions,
   specialize as specializeActions,
-} from "../goal-ir/index.js";
-import { createRelationalLowering } from "../relational-lowering.js";
+} from "../query.js";
+import { createSqliteLowering } from "../sqlite-lowering.js";
 import { c, v, p, f, rule, pred, identity } from "../../testing/ast.js";
 
 import type { Query } from "../../types.js";
@@ -18,7 +18,7 @@ import type {
   StoreCapabilities,
 } from "../contracts.js";
 import { createExperimentalRuntime, createSqlPreparation, decodePrepared } from "./execute.js";
-import type { ProgramPlan, SemanticPlan, SpecializeInput } from "../goal-ir/types.js";
+import type { ClauseProgram, PreparedQuery, SpecializeInput } from "../query-types.js";
 
 const fixtureRegistry = {
   encoding: "compact-v1" as const,
@@ -67,7 +67,7 @@ const policy = {
   definitions: [],
   regions: [],
   provenance: [],
-} as unknown as ProgramPlan;
+} as unknown as ClauseProgram;
 
 const successfulOutcome: ExecutionOutcome = {
   kind: "success",
@@ -146,7 +146,7 @@ describe("createExperimentalRuntime", () => {
         },
       };
       const specialize = vi.fn(specializeActions),
-        lowering = createRelationalLowering("B0", { verifyPlan: true });
+        lowering = createSqliteLowering({ rules });
       const lower = vi.fn(lowering.lower);
       const runtime = createExperimentalRuntime({
         compileProgram: compileActions,
@@ -310,12 +310,12 @@ describe("createExperimentalRuntime", () => {
         })),
       },
     };
-    const lowering = createRelationalLowering("B0", { verifyPlan: true });
+    const lowering = createSqliteLowering({ rules: policy.rules });
     let armed = false,
       calls = 0;
     const deriveSqlCacheIdentity = vi.fn(
       (
-        plan: SemanticPlan,
+        plan: PreparedQuery,
         caps: StoreCapabilities,
         codec?: import("../../store/identity-codec.js").EvaluationTermCodec,
       ) => {
@@ -475,7 +475,7 @@ describe("createExperimentalRuntime", () => {
   it("separates cache entries by result mode, equality shape, policy, and capability", () => {
     const specialize = vi.fn(
       (
-        specializedPolicy: ProgramPlan,
+        specializedPolicy: ClauseProgram,
         input: SpecializeInput,
         specializedCapabilities: StoreCapabilities,
       ) => ({
@@ -483,7 +483,7 @@ describe("createExperimentalRuntime", () => {
         plan: semanticPlan(specializedPolicy, input, specializedCapabilities),
       }),
     );
-    const lower = vi.fn((plan: SemanticPlan) => ({
+    const lower = vi.fn((plan: PreparedQuery) => ({
       kind: "ok" as const,
       executable: executable({ output: outputFor(plan.result) }),
     }));
@@ -552,7 +552,7 @@ describe("createExperimentalRuntime", () => {
     (_layer, cacheMode, expectedSpecializations, expectedLowerings) => {
       const specialize = vi.fn(
         (
-          specializedPolicy: ProgramPlan,
+          specializedPolicy: ClauseProgram,
           input: SpecializeInput,
           specializedCapabilities: StoreCapabilities,
         ) => ({
@@ -560,7 +560,7 @@ describe("createExperimentalRuntime", () => {
           plan: semanticPlan(specializedPolicy, input, specializedCapabilities),
         }),
       );
-      const lower = vi.fn((plan: SemanticPlan) => ({
+      const lower = vi.fn((plan: PreparedQuery) => ({
         kind: "ok" as const,
         executable: executable({ sql: `SELECT '${plan.specialization.query.name}'` }),
       }));
@@ -590,7 +590,7 @@ describe("createExperimentalRuntime", () => {
   );
 
   it("evicts SQL entries by retained UTF-8 SQL and cache-key bytes", () => {
-    const lower = vi.fn((plan: SemanticPlan) => ({
+    const lower = vi.fn((plan: PreparedQuery) => ({
       kind: "ok" as const,
       executable: executable({
         sql: `SELECT '${plan.specialization.query.name}' /* ${"é".repeat(10_000)} */`,
@@ -675,7 +675,7 @@ describe("createExperimentalRuntime", () => {
     (_layer, cache, specializations, lowerings) => {
       const specialize = vi.fn(
         (
-          specializedPolicy: ProgramPlan,
+          specializedPolicy: ClauseProgram,
           input: SpecializeInput,
           specializedCapabilities: StoreCapabilities,
         ) => ({
@@ -725,7 +725,7 @@ describe("createExperimentalRuntime", () => {
   it("bounds capability-specific SQL entries without evicting the shared semantic plan", () => {
     const specialize = vi.fn(
       (
-        specializedPolicy: ProgramPlan,
+        specializedPolicy: ClauseProgram,
         input: SpecializeInput,
         specializedCapabilities: StoreCapabilities,
       ) => ({
@@ -760,7 +760,7 @@ describe("createExperimentalRuntime", () => {
   it("clears Semantic and SQL caches independently", () => {
     const specialize = vi.fn(
       (
-        specializedPolicy: ProgramPlan,
+        specializedPolicy: ClauseProgram,
         input: SpecializeInput,
         specializedCapabilities: StoreCapabilities,
       ) => ({
@@ -1059,24 +1059,24 @@ function runtimeInput(name = "can_read") {
 const identityDependencies = {
   backend: sqlitePreparationBackend,
   deriveSemanticCacheIdentity: (
-    inputPolicy: ProgramPlan,
+    inputPolicy: ClauseProgram,
     input: SpecializeInput,
     inputCapabilities: StoreCapabilities,
   ) => ({
     kind: "ok" as const,
     identity: semanticCacheIdentity(inputPolicy, input, inputCapabilities),
   }),
-  deriveSqlCacheIdentity: (plan: SemanticPlan, inputCapabilities: StoreCapabilities) => ({
+  deriveSqlCacheIdentity: (plan: PreparedQuery, inputCapabilities: StoreCapabilities) => ({
     kind: "ok" as const,
     identity: sqlCacheIdentity(plan, inputCapabilities),
   }),
 };
 
 function semanticPlan(
-  inputPolicy: ProgramPlan,
+  inputPolicy: ClauseProgram,
   input: SpecializeInput,
   inputCapabilities: StoreCapabilities,
-): SemanticPlan {
+): PreparedQuery {
   const identity = semanticCacheIdentity(inputPolicy, input, inputCapabilities);
   return {
     ...inputPolicy,
@@ -1086,11 +1086,11 @@ function semanticPlan(
     result: identity.specialization.result,
     specializationKey: identity.specialization.key,
     specialization: identity.specialization,
-  } as SemanticPlan;
+  } as PreparedQuery;
 }
 
 function semanticCacheIdentity(
-  inputPolicy: ProgramPlan,
+  inputPolicy: ClauseProgram,
   input: SpecializeInput,
   inputCapabilities: StoreCapabilities,
 ) {
@@ -1131,7 +1131,7 @@ function semanticCacheIdentity(
   };
 }
 
-function sqlCacheIdentity(plan: SemanticPlan, inputCapabilities: StoreCapabilities) {
+function sqlCacheIdentity(plan: PreparedQuery, inputCapabilities: StoreCapabilities) {
   return {
     contractVersion: plan.version,
     producerVersion: plan.producerVersion,

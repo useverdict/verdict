@@ -1,4 +1,4 @@
-import { validateWhere, renderWhere } from "@useverdict/engine/internal";
+import { validateWhere } from "@useverdict/engine/internal";
 import { validateIdentityType } from "@useverdict/engine";
 import type { FactSourceTerm, FactSourcePhysicalTypes, PolicyFactSource } from "@useverdict/engine";
 import type { GroundType } from "@useverdict/engine/internal";
@@ -81,10 +81,6 @@ export function relationName(source: Pick<PostgresFactSource, "schema" | "table"
     : identifier(source.table);
 }
 
-/** Quotes renderer-owned text constants; caller values use query parameters. */
-export function literal(value: string): string {
-  return "'" + value.replaceAll("'", "''") + "'";
-}
 /** Stable tags are transport metadata supplied by the table mappings, never stored row codecs. */
 export function typeTag(type: GroundType): string {
   return type.kind === "identity"
@@ -92,16 +88,4 @@ export function typeTag(type: GroundType): string {
     : type.valueType === "number"
       ? "integer"
       : type.valueType;
-}
-
-/** Keep the row filter inside the relation used by every scan, join, and recursive step. */
-export function sourceRelation(
-  source: PostgresFactSource,
-  defensiveCollation = false,
-  alias = "s",
-): string {
-  const table = relationName(source);
-  if (!source.where) return table;
-  const columns = [...new Set(source.terms.map((term) => identifier(term.column)))];
-  return `(SELECT ${columns.join(", ") || "1"} FROM ${table} AS ${alias} WHERE ${renderWhere(source.where, "postgres", alias, defensiveCollation)})`;
 }

@@ -2,7 +2,7 @@ import { EngineError } from "./errors.js";
 import type { Fact, Rule } from "./types.js";
 import type { ProgramDefinition } from "./public-contract.js";
 import { buildFactKey } from "./evaluation/cache-key.js";
-import { compileProgram } from "./planning/goal-ir/compile-program.js";
+import { compileProgram } from "./planning/query.js";
 
 /**
  * Validates a complete program without removing or persisting unconditional facts.

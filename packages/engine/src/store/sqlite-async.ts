@@ -12,7 +12,7 @@ import {
   type MaintainedClosureBuildBudget,
   type MaintainedClosureCapability,
 } from "./maintained-closure.js";
-import type { MaintainedClosureGraph } from "../planning/goal-ir/maintained-closure.js";
+import type { MaintainedClosureGraph } from "../planning/maintained-closure.js";
 import { createEvaluationTermCodec } from "./identity-codec.js";
 import type { SplitProgram } from "./sqlite-program.js";
 import {

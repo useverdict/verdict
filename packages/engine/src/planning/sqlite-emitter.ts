@@ -1,0 +1,216 @@
+import type { EvaluationTermCodec } from "../store/identity-codec.js";
+import type {
+  CompoundArm,
+  CTE,
+  DialectProfile,
+  Expr,
+  ProofTerm,
+  SelectBlock,
+  SqlPlan,
+} from "./sql-plan.js";
+
+export const sqliteProfile: DialectProfile = {
+  nativeTypes: new Set(["text", "integer", "bigint", "boolean"]),
+  storageEncoding: "mapped",
+  caseInsensitiveNames: true,
+  checkStorage: true,
+  preserveTextCollation: true,
+  nativeRangeScans: true,
+  useNativeLayouts: true,
+  pruneEmpty: true,
+  candidateMembership: true,
+  booleanTextOutput: true,
+  mutualRecursion: false,
+  lateralInRecursiveStep: false,
+  arrayUnnest: false,
+  materializationHints: false,
+  maxCompoundTerms: 500,
+};
+
+const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
+const text = (value: string) => "'" + value.replaceAll("'", "''") + "'";
+const operators = { eq: "=", neq: "<>", lt: "<", lte: "<=", gt: ">", gte: ">=" };
+
+/** Emit SQLite from structured blocks alone. Numbered placeholders preserve
+ * slot identity even when inlining duplicates an expression. */
+export function emitSqlite(
+  plan: SqlPlan,
+  codec: EvaluationTermCodec,
+  sources: ReadonlyMap<string, string> = new Map(),
+): string {
+  const render = (x: Expr): string => {
+    switch (x.op) {
+      case "arrayUnnest":
+        throw new Error("SQLite requires a JSON context scan");
+      case "arrayScan":
+        return `json_each(${render(x.input)}) AS ${quote(x.alias)}`;
+      case "arrayField": {
+        const field = `json_extract(${quote(x.qualifier)}.value, '$[${x.position}]')`;
+        if (x.position % 2 === 0) return field;
+        return `CASE WHEN json_extract(${quote(x.qualifier)}.value, '$[${x.position - 1}]') = 3 THEN CAST(${field} AS INTEGER) ELSE ${field} END`;
+      }
+      case "source": {
+        const sql = sources.get(x.id);
+        if (!sql) throw new Error(`Missing source ${x.id}`);
+        return `(${sql}) AS ${quote(x.alias)}`;
+      }
+      case "residual":
+        return `+${render(x.input)}`;
+      case "payload":
+        return `CASE WHEN ${render(x.tag)} = 3 THEN printf('%lld', ${render(x.input)}) ELSE ${render(x.input)} END`;
+      case "tag":
+        if (x.tag === "string") return "1";
+        if (x.tag === "boolean") return "2";
+        if (x.tag === "integer") return "3";
+        return String(codec.identityCode(x.tag.slice("identity:".length)));
+      case "literal":
+        if (x.value === null) return "NULL";
+        if (typeof x.value === "string") return text(x.value);
+        if (typeof x.value === "boolean") return x.value ? "TRUE" : "FALSE";
+        return String(x.value);
+      case "bind":
+        return `?${x.index + plan.offset}`;
+      case "column":
+      case "mappedColumn":
+        return `${quote(x.qualifier)}.${quote(x.name)}`;
+      case "external":
+        return x.path.map(quote).join(".");
+      case "alias":
+        return `${render(x.input)} AS ${quote(x.name)}`;
+      case "compare":
+        return `${render(x.left)} ${operators[x.comparison]} ${render(x.right)}`;
+      case "group":
+        return `(${render(x.input)})`;
+      case "not":
+        return `NOT (${render(x.input)})`;
+      case "notTrue":
+        return `(${render(x.input)}) IS NOT TRUE`;
+      case "isNull":
+        return `${render(x.input)} IS NULL`;
+      case "notNull":
+        return `${render(x.input)} IS NOT NULL`;
+      case "exists":
+        return `EXISTS (${render(x.input)})`;
+      case "identity":
+        return `${render(x.input)} >= 16`;
+      case "collate":
+        return `${render(x.input)} COLLATE BINARY`;
+      case "and":
+      case "or":
+        return `(${x.args.map(render).join(x.op === "and" ? " AND " : " OR ")})`;
+      case "coalesce":
+        return `coalesce(${x.args.map(render).join(", ")})`;
+      case "in":
+        return `${render(x.input)} IN (${x.values.map(render).join(", ")})`;
+      case "case":
+        return (
+          "CASE " +
+          x.branches.map((b) => `WHEN ${render(b.when)} THEN ${render(b.then)}`).join(" ") +
+          (x.otherwise ? " ELSE " + render(x.otherwise) : "") +
+          " END"
+        );
+      case "cast":
+      case "nativeBound":
+        return `CAST(${render(x.input)} AS ${x.physical === "text" ? "TEXT" : "INTEGER"})`;
+      case "booleanText":
+        return `CASE WHEN ${render(x.input)} THEN 'true' ELSE 'false' END`;
+      case "storageGuard": {
+        const column = render(x.input);
+        const valid =
+          x.physical === "text"
+            ? `typeof(${column}) = 'text'`
+            : `typeof(${column}) = 'integer'` +
+              (x.physical === "boolean" ? ` AND ${column} IN (0, 1)` : "");
+        return `CASE WHEN ${column} IS NULL THEN 0 WHEN ${valid} THEN 1 ELSE json('invalid SQLite source value') END`;
+      }
+      case "star":
+        return "*";
+      case "table":
+        return (
+          (x.schema ? quote(x.schema) + "." : "") +
+          quote(x.name) +
+          (x.alias ? " AS " + quote(x.alias) : "")
+        );
+      case "lateral":
+        throw new Error("SQLite does not support lateral recursive probes");
+      case "derived":
+        return `(${render(x.body)}) AS ${quote(x.alias)}`;
+      case "select":
+        return select(x.block);
+      case "compound":
+        return compound(x.arms, x.distinct);
+      case "recursive":
+        return compound([...x.seeds, ...x.steps], x.distinct);
+      case "with":
+        return withClause(x.ctes, x.recursive) + render(x.body);
+      case "proofWitness": {
+        const step = x.step;
+        const children = x.children.map((c) => `json(${render(c)})`);
+        const bindings = step.bindings.map((b) => `json_array(${render(b.name)}, ${pair(b.term)})`);
+        return `json_array(${render(step.name)}, ${step.rule}, json_array(${x.terms.map(pair).join(", ")}), json_array(${bindings.join(", ")}), json_array(${children.join(", ")}))`;
+      }
+      case "proofCycle":
+        return `NOT EXISTS (SELECT 1 FROM json_tree(${render(x.witness)}) AS witness_node WHERE witness_node.type = 'array' AND (witness_node.value ->> 0) = ${text(x.name)} AND (witness_node.value -> 2) = json_array(${x.terms.map(pair).join(", ")}))`;
+      case "proofEntry":
+      case "proofAppend":
+        return `json_array(${x.args.map(render).join(", ")})`;
+      case "proofContains":
+        return `instr(${render(x.ancestry)}, ${render(x.entry)}) > 0`;
+      case "proofStep":
+        throw new Error("Expected a complete proof witness");
+      case "orderedTimestamp":
+      case "epoch":
+        throw new Error("SQLite has no timestamp storage");
+    }
+  };
+  function pair(term: ProofTerm): string {
+    return `json_array(${render(term.tag)}, CASE WHEN ${render(term.tag)} = 3 THEN CAST(CAST(${render(term.value)} AS INTEGER) AS TEXT) ELSE CAST(${render(term.value)} AS TEXT) END)`;
+  }
+  function select(block: SelectBlock): string {
+    let sql =
+      "SELECT " + (block.distinct ? "DISTINCT " : "") + block.projection.map(render).join(", ");
+    for (const [i, join] of block.from.entries()) {
+      sql +=
+        (i === 0 ? " FROM " : join.on.length ? " JOIN " : " CROSS JOIN ") + render(join.source);
+      if (join.on.length) sql += " ON " + join.on.map(render).join(" AND ");
+    }
+    if (block.tests.length) sql += " WHERE " + block.tests.map(render).join(" AND ");
+    if (block.limit !== undefined) sql += " LIMIT " + block.limit;
+    return sql;
+  }
+  function compound(arms: readonly CompoundArm[], distinct: boolean): string {
+    if (arms.length > plan.maxCompoundTerms) throw new Error("SQLite compound limit exceeded");
+    return arms
+      .map(
+        (arm) =>
+          arm.notes.map((note) => "-- " + note.replaceAll(/[\r\n]/g, " ") + "\n").join("") +
+          render(arm.body),
+      )
+      .join(distinct ? "\nUNION\n" : "\nUNION ALL\n");
+  }
+  function withClause(ctes: readonly CTE[], recursive: boolean): string {
+    if (!ctes.length) return "";
+    return (
+      (recursive ? "WITH RECURSIVE " : "WITH ") +
+      ctes
+        .map((cte) => {
+          const label = cte.label ? "-- " + cte.label.replaceAll(/[\r\n]/g, " ") + "\n" : "";
+          return (
+            label +
+            quote(cte.name) +
+            "(" +
+            cte.columns.map(quote).join(", ") +
+            ") AS (" +
+            render(cte.body) +
+            ")"
+          );
+        })
+        .join(",\n") +
+      "\n"
+    );
+  }
+  const body = withClause(plan.ctes, plan.recursive) + render(plan.body);
+  if (plan.gates.length) return [...plan.gates.map(render), `EXISTS (${body})`].join(" AND ");
+  if (plan.membership) return `${render(plan.membership)} IN (${body})`;
+  return plan.wrapExists ? `EXISTS (${body})` : body;
+}

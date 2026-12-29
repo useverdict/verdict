@@ -11,7 +11,7 @@ import {
 import { stringifyValues } from "@useverdict/values";
 import { captureSources } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
-import { lowerPostgres, postgresBackend, postgresSqlIdentity } from "./backend.js";
+import { createPostgresLowering, postgresBackend, postgresSqlIdentity } from "./backend.js";
 import type { PostgresBackendTypes, PostgresCapabilities } from "./backend.js";
 import type { PolicyPreparation, QueryCompiler } from "@useverdict/engine/internal";
 import type { PostgresRuntimeOptions } from "./evaluation.js";
@@ -106,7 +106,7 @@ export function createPostgresPolicyPreparation(
     { ...definition, key: definition.key ?? "verdict-postgres" },
     {
       deriveSemanticCacheIdentity,
-      lower: lowerPostgres,
+      lower: createPostgresLowering(definition),
       deriveSqlCacheIdentity: postgresSqlIdentity,
       backend: postgresBackend,
       cacheMode: "both",

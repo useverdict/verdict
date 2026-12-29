@@ -2,7 +2,7 @@ import type { Fact, GroundTerm } from "@useverdict/engine";
 import type { PostgresFactSource } from "../backend/config.js";
 import type { PostgresBoundSession } from "../adapters/types.js";
 import { identifier } from "../backend/config.js";
-import { encodeTermValue } from "../backend/sql.js";
+import { encodeTermValue } from "../backend/transport.js";
 
 /** Creates explicit typed fixture tables from ground inputs, without policy type inference. */
 export async function createParitySources(

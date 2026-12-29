@@ -2,7 +2,7 @@ import type { GroundTerm, ProgramDefinition, Query, Term } from "@useverdict/eng
 import { createQueryCompiler, EngineError, isFailure } from "@useverdict/engine/internal";
 import type {
   PostgresPhysicalType,
-  ProgramPlan,
+  ClauseProgram,
   SqlCompositionShape,
 } from "@useverdict/engine/internal";
 import { createPostgresCapabilities, createPostgresPolicyPreparation } from "./preparation.js";
@@ -171,8 +171,11 @@ export function createPostgresStaticCompiler(
     const context = preparation.stages.context({ ...captured.input, result: "bindings" });
     if (isFailure(context)) throw EngineError.fromFailure(context);
     const semantic = preparation.stages.semantic(context);
-    if (isFailure(semantic)) throw EngineError.fromFailure(semantic);
-    return semantic.plan.regions.length > 0;
+    if (isFailure(semantic)) {
+      if (semantic.code === "unbound-output") return true;
+      throw EngineError.fromFailure(semantic);
+    }
+    return !!semantic.plan.clauses?.recursive.size;
   }
 
   function compileCorrelatedDecision(
@@ -202,7 +205,7 @@ export function createPostgresStaticCompiler(
       parameterizedPositions,
     );
     if (deny === "FALSE") return allow;
-    return `EXISTS (SELECT 1 WHERE ${allow} AND NOT ${deny})`;
+    return `EXISTS (SELECT 1 WHERE (${allow}) AND NOT (${deny}))`;
   }
 
   function compile(request: PostgresStaticCompileRequest): string {
@@ -211,6 +214,7 @@ export function createPostgresStaticCompiler(
     if (
       (request.query.name === "authorize" || request.query.name === "allow") &&
       !hasMappedAllow &&
+      !request.projection &&
       !actionMayBeAllowed(preparation.policy, request.query)
     ) {
       return emptyStaticSql(request);
@@ -283,7 +287,13 @@ export function createPostgresStaticCompiler(
         ]);
       }
 
-      if (!request.correlated && !isRecursive(request.query, request, outer.physical)) {
+      const recursive = isRecursive(request.query, request, outer.physical);
+      if (
+        !recursive &&
+        !request.correlated &&
+        !request.outerRow &&
+        !request.query.terms.some((term, i) => i !== outer.position && term.kind === "variable")
+      ) {
         const shape: SqlCompositionShape = {
           kind: "exists",
           strategy: "semi-join",
@@ -376,18 +386,14 @@ function candidateAlias(request: PostgresStaticCompileRequest): string {
   return `verdict_candidate_${suffix}`;
 }
 
-function actionMayBeAllowed(policy: ProgramPlan, query: Query): boolean {
+function actionMayBeAllowed(policy: ClauseProgram, query: Query): boolean {
   const action = query.terms[1];
   if (action.kind !== "constant" || typeof action.value !== "string") return true;
-  const allow = policy.definitions.find(
-    ({ predicate }) => predicate.name === "allow" && predicate.arity === 3,
-  );
+  const allow = policy.definitions.find(({ name, arity }) => name === "allow" && arity === 3);
   return (
     allow?.clauses.some(({ head }) => {
-      const term = head[1];
-      if (term.kind !== "policy-literal") return true;
-      const literal = policy.literals.find(({ id }) => id === term.literal)?.value;
-      return !literal || (literal.kind === "constant" && literal.value === action.value);
+      const term = head.terms[1];
+      return term.kind !== "constant" || term.value === action.value;
     }) ?? false
   );
 }

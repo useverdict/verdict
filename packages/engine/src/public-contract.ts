@@ -2,7 +2,7 @@ import type { GroundTerm, BoundQuery, Rule } from "./types.js";
 import type { ExecutionScope, TraceEvidence } from "./planning/contracts.js";
 import type { ContextDeclaration } from "./fact-source.js";
 import type { Fact } from "./types.js";
-import type { Immutable } from "./planning/goal-ir/types.js";
+import type { Immutable } from "./planning/query-types.js";
 
 /** A program snapshot captured by the supported SQLite evaluation runtime. */
 export type ProgramDefinition = {

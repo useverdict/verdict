@@ -731,22 +731,34 @@ export function buildCodegenPlan(config: TypeScriptTargetConfig, source: string)
 
       const variants: PlanResourceVariant[] = [];
       const isShared = config.sql_variants === "shared";
-      const variantActions = isShared ? ["*"] : actions;
+      // Literal-sensitive actions can reach different recursive or context inputs.
+      // Only actions outside the policy literal inventory share a bound slot.
+      const literalActions = new Set<string>();
+      for (const rule of policy.clauses) {
+        for (const term of rule.head.terms)
+          if (term.kind === "constant" && typeof term.value === "string")
+            literalActions.add(term.value);
+        visitActionLiterals(rule.body, literalActions);
+      }
+      const openActions = isShared ? actions.filter((a) => !literalActions.has(a)) : [];
+      const variantActions = isShared
+        ? [...actions.filter((a) => literalActions.has(a)), ...(openActions.length ? ["*"] : [])]
+        : actions;
 
       for (const actorEntity of actors) {
         const actorType = logicalType(actorEntity.entity);
         for (const action of variantActions) {
-          if (!isShared && !actionActorsRecord[action].includes(actorEntity.entity)) {
+          if (action !== "*" && !actionActorsRecord[action].includes(actorEntity.entity)) {
             continue;
           }
-          const sampleAction = isShared ? actions[0] : action;
+          const sampleAction = action === "*" ? openActions[0] : action;
           const bound = [sample(actorType), { kind: "constant" as const, value: sampleAction }];
           const checkQuery: Query = { name: "authorize", terms: [...bound, sample(resourceType)] };
           const listQuery: Query = { name: "authorize", terms: [...bound, resourceVar] };
           const baseSlug = buildResourceSlug(
             entity,
             actors.length > 1 ? actorEntity.entity : undefined,
-            isShared ? undefined : action,
+            action === "*" ? undefined : action,
           );
           const callerBase = `${entity}\0${action}\0${actorEntity.entity}\0`;
           const checkPositions: (PlanArgSource | undefined)[] = [
@@ -764,8 +776,8 @@ export function buildCodegenPlan(config: TypeScriptTargetConfig, source: string)
             `resource (${entity})`,
           ];
           const listLabels = [`actor (${actorEntity.entity})`, "action (string)"];
-          const checkParameterized = isShared ? [0, 1, 2] : [0, 2];
-          const listParameterized = isShared ? [0, 1] : [0];
+          const checkParameterized = action === "*" ? [0, 1, 2] : [0, 2];
+          const listParameterized = action === "*" ? [0, 1] : [0];
 
           const calls: {
             authorize?: PlanCall;
@@ -889,7 +901,8 @@ export function buildCodegenPlan(config: TypeScriptTargetConfig, source: string)
             );
           }
 
-          variants.push({ actor: actorEntity.entity, action, calls });
+          for (const variantAction of action === "*" ? openActions : [action])
+            variants.push({ actor: actorEntity.entity, action: variantAction, calls });
         }
       }
 
@@ -1360,4 +1373,14 @@ function assertUnique(names: readonly string[], subject: string): void {
   if (new Set(names).size !== names.length) {
     throw new Error(`Duplicate TypeScript ${subject} name`);
   }
+}
+
+/** Include literals in nested comparisons as well as direct action heads. */
+function visitActionLiterals(body: Rule["body"], literals: Set<string>): void {
+  if (!body) return;
+  if (body.kind === "predicate") {
+    for (const term of body.predicate.terms)
+      if (term.kind === "constant" && typeof term.value === "string") literals.add(term.value);
+  } else if (body.kind === "not") visitActionLiterals(body.condition, literals);
+  else for (const child of body.conditions) visitActionLiterals(child, literals);
 }

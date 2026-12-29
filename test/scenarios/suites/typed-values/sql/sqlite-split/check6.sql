@@ -1,14 +1,9 @@
 SELECT
-  1 AS "unit"
+  1
+FROM
+  "fact_value_1" AS "s1"
 WHERE
-  EXISTS (
-    SELECT
-      1
-    FROM
-      "fact_value_1" AS "fact"
-    WHERE
-      "fact"."t1_type_code" IS 3
-      AND "fact"."t1_val" IS CAST(?1 AS INTEGER)
-  )
+  "s1"."t1_type_code" = 3
+  AND "s1"."t1_val" = CAST(?1 AS INTEGER)
 -- Parameters: ["9223372036854775807"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"constant","valueType":"number"},"encodedComponent":"val"}]

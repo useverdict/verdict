@@ -1,4 +1,4 @@
-import type { Storage, TermSql } from "./columns.js";
+import type { Storage } from "./columns.js";
 import type { PostgresPhysicalType } from "@useverdict/engine/internal";
 
 /** Reports whether the physical mapping stores epoch integers as PostgreSQL instants. */
@@ -46,29 +46,4 @@ export function timestampBound(
     return `CASE WHEN ${number} < ${minimum} THEN '-infinity'::timestamptz WHEN ${number} > ${maximum} THEN 'infinity'::timestamptz ELSE ${instant} END`;
   }
   return `CASE WHEN ${number} BETWEEN ${minimum} AND ${maximum} THEN ${instant} END`;
-}
-
-/**
- * Aligns numeric operands for comparisons involving native timestamps.
- * Different timestamp resolutions compare their integer epoch projections.
- */
-export function timestampOperands(
-  left: TermSql,
-  right: TermSql,
-  ordering: boolean,
-): readonly [string, string] | undefined {
-  if (!left.native || !right.native) return undefined;
-  const l = left.native;
-  const r = right.native;
-  if (isTimestampStorage(l.type) && isTimestampStorage(r.type)) {
-    if (l.type === r.type) return [l.sql, r.sql];
-    return [epochBigintExpr(l.sql, l.type), epochBigintExpr(r.sql, r.type)];
-  }
-  if (isTimestampStorage(l.type) && (r.type === "integer" || r.type === "bigint")) {
-    return [l.sql, timestampBound(r.sql, l.type, ordering)];
-  }
-  if (isTimestampStorage(r.type) && (l.type === "integer" || l.type === "bigint")) {
-    return [timestampBound(left.native.sql, r.type, ordering), r.sql];
-  }
-  return undefined;
 }

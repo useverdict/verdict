@@ -7,7 +7,7 @@ import type {
   Predicate,
   Term,
 } from "../../../../packages/engine/src/types.js";
-import type { Immutable } from "../../../../packages/engine/src/planning/goal-ir/types.js";
+import type { Immutable } from "../../../../packages/engine/src/planning/query-types.js";
 import type {
   EvaluateReference,
   TraceEvidence,

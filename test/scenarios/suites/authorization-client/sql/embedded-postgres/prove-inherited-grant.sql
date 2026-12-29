@@ -1,140 +1,252 @@
 WITH RECURSIVE
-  verdict_proof_nodes (node) AS (
-    SELECT
-      $2::text COLLATE "C"
-    WHERE
-      $3::text COLLATE "C" = $4::text
-    UNION
-    SELECT
-      s."parent" COLLATE "C"
-    FROM
-      verdict_proof_nodes AS w
-      JOIN "public"."parents" AS s ON s."child" COLLATE "C" = w.node
-    WHERE
-      s."parent" COLLATE "C" IS NOT NULL
-  ),
-  verdict_proof_grants (node, route) AS (
-    SELECT
-      s."document_id" COLLATE "C"::text,
-      E'direct_grant'::text
-    FROM
-      "public"."direct_grants" AS s
-    WHERE
-      s."user_id" COLLATE "C" = $1::text
-      AND s."document_id" COLLATE "C" IN (
-        SELECT
-          node
-        FROM
-          verdict_proof_nodes
-      )
-    UNION ALL
-    SELECT
-      s."document_id" COLLATE "C"::text,
-      E'shared_grant'::text
-    FROM
-      "public"."shared_grants" AS s
-    WHERE
-      s."user_id" COLLATE "C" = $1::text
-      AND s."document_id" COLLATE "C" IN (
-        SELECT
-          node
-        FROM
-          verdict_proof_nodes
-      )
-  ),
-  verdict_proof_admitted AS (
-    SELECT
-      1
-    FROM
-      verdict_proof_grants
-    LIMIT
-      1
-  ),
-  verdict_proof_distances (node, depth) AS (
-    SELECT
-      node,
-      0
-    FROM
-      verdict_proof_grants
-    UNION
-    SELECT
-      s."child" COLLATE "C",
-      d.depth + 1
-    FROM
-      verdict_proof_distances AS d
-      JOIN "public"."parents" AS s ON s."parent" COLLATE "C" = d.node
-    WHERE
-      d.depth < (
-        SELECT
-          count(*) - 1
-        FROM
-          verdict_proof_nodes
-      )
-      AND s."child" COLLATE "C" IN (
-        SELECT
-          node
-        FROM
-          verdict_proof_nodes
-      )
-  ),
-  verdict_proof_ranks (node, depth) AS (
-    SELECT
-      node,
-      min(depth)
-    FROM
-      verdict_proof_distances
-    GROUP BY
-      node
-  ),
-  verdict_proof_path (node, path, depth) AS (
-    SELECT
-      r.node,
-      ARRAY[r.node],
-      r.depth
-    FROM
-      verdict_proof_ranks AS r
-    WHERE
-      r.node = $2::text
-    UNION ALL
-    SELECT
-      next.node,
-      p.path || next.node,
-      next.depth
-    FROM
-      verdict_proof_path AS p
-      CROSS JOIN LATERAL (
-        SELECT
-          r.node,
-          r.depth
-        FROM
-          "public"."parents" AS s
-          JOIN verdict_proof_ranks AS r ON s."parent" COLLATE "C" = r.node
-        WHERE
-          s."child" COLLATE "C" = p.node
-          AND r.depth = p.depth - 1
-        ORDER BY
-          r.node
-        LIMIT
-          1
-      ) AS next
-  )
-SELECT
-  COALESCE(
+  "verdict_walk_0" ("t0_value", "t1_value", "witness") AS (
     (
       SELECT
-        jsonb_build_array(g.route, p.path)::text
+        "s1"."user_id" COLLATE "C" AS "t0_value",
+        "s1"."document_id" COLLATE "C" AS "t1_value",
+        jsonb_build_array(
+          'readable',
+          0,
+          jsonb_build_array(
+            jsonb_build_array('identity:User', ("s1"."user_id")::text),
+            jsonb_build_array('identity:Document', ("s1"."document_id")::text)
+          ),
+          jsonb_build_array(
+            jsonb_build_array(
+              'user',
+              jsonb_build_array('identity:User', ("s1"."user_id")::text)
+            ),
+            jsonb_build_array(
+              'document',
+              jsonb_build_array('identity:Document', ("s1"."document_id")::text)
+            )
+          ),
+          jsonb_build_array(
+            jsonb_build_array(
+              'direct_grant',
+              -1,
+              jsonb_build_array(
+                jsonb_build_array('identity:User', ("s1"."user_id")::text),
+                jsonb_build_array('identity:Document', ("s1"."document_id")::text)
+              ),
+              jsonb_build_array(),
+              jsonb_build_array()
+            )
+          )
+        ) AS "witness"
       FROM
-        verdict_proof_path AS p
-        JOIN verdict_proof_grants AS g ON p.node = g.node
+        "public"."direct_grants" AS "s1"
       WHERE
-        p.depth = 0
-      ORDER BY
-        g.route COLLATE "C"
-      LIMIT
-        1
+        "s1"."user_id" IS NOT NULL
+        AND "s1"."document_id" IS NOT NULL
+        AND NOT EXISTS (
+          SELECT
+            1
+          FROM
+            jsonb_path_query(
+              jsonb_build_array(
+                'direct_grant',
+                -1,
+                jsonb_build_array(
+                  jsonb_build_array('identity:User', ("s1"."user_id")::text),
+                  jsonb_build_array('identity:Document', ("s1"."document_id")::text)
+                ),
+                jsonb_build_array(),
+                jsonb_build_array()
+              ),
+              'strict $.** ? (@.type() == "array" && @[0] == $name)',
+              jsonb_build_object('name', 'readable')
+            ) AS witness_node
+          WHERE
+            witness_node -> 2 = jsonb_build_array(
+              jsonb_build_array('identity:User', ("s1"."user_id")::text),
+              jsonb_build_array('identity:Document', ("s1"."document_id")::text)
+            )
+        )
+      UNION
+      SELECT
+        "s2"."user_id" COLLATE "C" AS "t0_value",
+        "s2"."document_id" COLLATE "C" AS "t1_value",
+        jsonb_build_array(
+          'readable',
+          0,
+          jsonb_build_array(
+            jsonb_build_array('identity:User', ("s2"."user_id")::text),
+            jsonb_build_array('identity:Document', ("s2"."document_id")::text)
+          ),
+          jsonb_build_array(
+            jsonb_build_array(
+              'user',
+              jsonb_build_array('identity:User', ("s2"."user_id")::text)
+            ),
+            jsonb_build_array(
+              'document',
+              jsonb_build_array('identity:Document', ("s2"."document_id")::text)
+            )
+          ),
+          jsonb_build_array(
+            jsonb_build_array(
+              'shared_grant',
+              -1,
+              jsonb_build_array(
+                jsonb_build_array('identity:User', ("s2"."user_id")::text),
+                jsonb_build_array('identity:Document', ("s2"."document_id")::text)
+              ),
+              jsonb_build_array(),
+              jsonb_build_array()
+            )
+          )
+        ) AS "witness"
+      FROM
+        "public"."shared_grants" AS "s2"
+      WHERE
+        "s2"."user_id" IS NOT NULL
+        AND "s2"."document_id" IS NOT NULL
+        AND NOT EXISTS (
+          SELECT
+            1
+          FROM
+            jsonb_path_query(
+              jsonb_build_array(
+                'shared_grant',
+                -1,
+                jsonb_build_array(
+                  jsonb_build_array('identity:User', ("s2"."user_id")::text),
+                  jsonb_build_array('identity:Document', ("s2"."document_id")::text)
+                ),
+                jsonb_build_array(),
+                jsonb_build_array()
+              ),
+              'strict $.** ? (@.type() == "array" && @[0] == $name)',
+              jsonb_build_object('name', 'readable')
+            ) AS witness_node
+          WHERE
+            witness_node -> 2 = jsonb_build_array(
+              jsonb_build_array('identity:User', ("s2"."user_id")::text),
+              jsonb_build_array('identity:Document', ("s2"."document_id")::text)
+            )
+        )
+    )
+    UNION
+    SELECT
+      "hop6"."t0_value",
+      "hop6"."t1_value",
+      "hop6"."witness"
+    FROM
+      "verdict_walk_0" AS "w5"
+      CROSS JOIN LATERAL (
+        SELECT
+          "w5"."t0_value" COLLATE "C" AS "t0_value",
+          "s3"."child" COLLATE "C" AS "t1_value",
+          jsonb_build_array(
+            'readable',
+            1,
+            jsonb_build_array(
+              jsonb_build_array('identity:User', ("w5"."t0_value")::text),
+              jsonb_build_array('identity:Document', ("s3"."child")::text)
+            ),
+            jsonb_build_array(
+              jsonb_build_array(
+                'document',
+                jsonb_build_array('identity:Document', ("s3"."child")::text)
+              ),
+              jsonb_build_array(
+                'ancestor',
+                jsonb_build_array('identity:Document', ("s3"."parent")::text)
+              ),
+              jsonb_build_array(
+                'user',
+                jsonb_build_array('identity:User', ("w5"."t0_value")::text)
+              )
+            ),
+            jsonb_build_array(
+              jsonb_build_array(
+                'parent',
+                -1,
+                jsonb_build_array(
+                  jsonb_build_array('identity:Document', ("s3"."child")::text),
+                  jsonb_build_array('identity:Document', ("s3"."parent")::text)
+                ),
+                jsonb_build_array(),
+                jsonb_build_array()
+              ),
+              "w5"."witness"
+            )
+          ) AS "witness"
+        FROM
+          "public"."parents" AS "s3"
+        WHERE
+          "s3"."child" IS NOT NULL
+          AND "s3"."parent" IS NOT NULL
+          AND "w5"."t1_value" = "s3"."parent"
+          AND NOT EXISTS (
+            SELECT
+              1
+            FROM
+              jsonb_path_query(
+                jsonb_build_array(
+                  'parent',
+                  -1,
+                  jsonb_build_array(
+                    jsonb_build_array('identity:Document', ("s3"."child")::text),
+                    jsonb_build_array('identity:Document', ("s3"."parent")::text)
+                  ),
+                  jsonb_build_array(),
+                  jsonb_build_array()
+                ),
+                'strict $.** ? (@.type() == "array" && @[0] == $name)',
+                jsonb_build_object('name', 'readable')
+              ) AS witness_node
+            WHERE
+              witness_node -> 2 = jsonb_build_array(
+                jsonb_build_array('identity:User', ("w5"."t0_value")::text),
+                jsonb_build_array('identity:Document', ("s3"."child")::text)
+              )
+          )
+          AND NOT EXISTS (
+            SELECT
+              1
+            FROM
+              jsonb_path_query(
+                "w5"."witness",
+                'strict $.** ? (@.type() == "array" && @[0] == $name)',
+                jsonb_build_object('name', 'readable')
+              ) AS witness_node
+            WHERE
+              witness_node -> 2 = jsonb_build_array(
+                jsonb_build_array('identity:User', ("w5"."t0_value")::text),
+                jsonb_build_array('identity:Document', ("s3"."child")::text)
+              )
+          )
+        OFFSET
+          0
+      ) AS "hop6"
+  )
+SELECT
+  jsonb_build_array(
+    'allow',
+    2,
+    jsonb_build_array(
+      jsonb_build_array('identity:User', ("r7"."t0_value")::text),
+      jsonb_build_array('string', ('read')::text),
+      jsonb_build_array('identity:Document', ("r7"."t1_value")::text)
     ),
-    ''
-  ) AS proof_steps
+    jsonb_build_array(
+      jsonb_build_array(
+        'user',
+        jsonb_build_array('identity:User', ("r7"."t0_value")::text)
+      ),
+      jsonb_build_array(
+        'document',
+        jsonb_build_array('identity:Document', ("r7"."t1_value")::text)
+      )
+    ),
+    jsonb_build_array("r7"."witness")
+  ) AS "proof_steps"
 FROM
-  verdict_proof_admitted
--- Parameters: ["alice","leaf","read","read"]
+  "verdict_walk_0" AS "r7"
+WHERE
+  "r7"."t0_value" = $1::text
+  AND 'read' = $2::text
+  AND "r7"."t1_value" = $3::text
+-- Parameters: ["alice","read","leaf"]

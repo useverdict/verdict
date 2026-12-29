@@ -1,28 +1,28 @@
 import { EngineError } from "../errors.js";
-import { resolveDependencyConditions } from "../planning/goal-ir/dependency-conditions.js";
+import { resolveDependencyConditions } from "../planning/dependency-conditions.js";
 import { isRuntimePredicate, RUNTIME_PREDICATE_PREFIX } from "../runtime-context.js";
 import {
   compileDependencyConditions,
   matchesDependencyGuard,
-} from "../planning/goal-ir/dependency-conditions.js";
-import type { DependencyGuard } from "../planning/goal-ir/dependency-conditions.js";
+} from "../planning/dependency-conditions.js";
+import type { DependencyGuard } from "../planning/dependency-conditions.js";
 import { stringifyValues } from "@useverdict/values";
 import type { GroundTerm, Query } from "../types.js";
 import type { StoreCapabilities } from "../planning/contracts.js";
-import type { FactClassTerm } from "../planning/goal-ir/dependency-analysis.js";
-import { analyzeSourcePlan } from "../planning/goal-ir/dependency-analysis.js";
+import type { FactClassTerm } from "../planning/dependency-analysis.js";
+import { analyzeSourcePlan } from "../planning/dependency-analysis.js";
 import {
   deriveSemanticCacheIdentity,
   rebindSourcePlan,
-  specializeExecutionSource,
   specializeSource,
-} from "../planning/goal-ir/specialize.js";
+  specialize,
+} from "../planning/query.js";
 import type {
   PlanOutcome,
-  ProgramPlan,
+  ClauseProgram,
   PredicateKey,
   SpecializeInput,
-} from "../planning/goal-ir/types.js";
+} from "../planning/query-types.js";
 
 export type BoundFactDependency = {
   readonly predicate: PredicateKey;
@@ -128,7 +128,7 @@ export function buildDependencyTemplate(
       };
 }
 
-export type SourceSelection = (policy: ProgramPlan, input: SpecializeInput) => PlanOutcome;
+export type SourceSelection = (policy: ClauseProgram, input: SpecializeInput) => PlanOutcome;
 export type DependencyTemplateBuilder = (input: SpecializeInput) => DependencyTemplate;
 export type DependencyRetentionStats = {
   readonly builds: number;
@@ -151,7 +151,7 @@ function retentionLimits(options: DependencyCacheOptions) {
 
 /** Retention belongs to one captured program and one selected source computation. */
 export function createSourceSelectionCache(
-  policy: ProgramPlan,
+  policy: ClauseProgram,
   select: SourceSelection = specializeSource,
   options: DependencyCacheOptions = {},
 ): { select: SourceSelection; stats: () => DependencyRetentionStats } {
@@ -199,7 +199,7 @@ export function shareCheckSource(select: SourceSelection): SourceSelection {
 
 /** A template cache wraps a fixed builder; replacing a builder creates a new retention owner. */
 export function createDependencyTemplateRetention(
-  policy: ProgramPlan,
+  policy: ClauseProgram,
   build: DependencyTemplateBuilder,
   options: DependencyCacheOptions = {},
 ): { build: DependencyTemplateBuilder; stats: () => DependencyRetentionStats } {
@@ -231,16 +231,14 @@ export class DependencyTemplateCache {
   private readonly sourceCache: ReturnType<typeof createSourceSelectionCache>;
   private readonly templateCache: ReturnType<typeof createDependencyTemplateRetention>;
   private readonly source: SourceSelection;
-  private readonly policy: ProgramPlan;
+  private readonly policy: ClauseProgram;
   private readonly hasRuntime: boolean;
   private analyses = 0;
 
-  constructor(policy: ProgramPlan, options: DependencyCacheOptions = {}) {
+  constructor(policy: ClauseProgram, options: DependencyCacheOptions = {}) {
     const { maxVisits } = retentionLimits(options);
     this.policy = policy;
-    this.hasRuntime = policy.definitions.some((definition) =>
-      isRuntimePredicate(definition.predicate.name),
-    );
+    this.hasRuntime = policy.definitions.some((definition) => isRuntimePredicate(definition.name));
     this.sourceCache = createSourceSelectionCache(policy, specializeSource, options);
     this.source = shareCheckSource(this.sourceCache.select);
     this.templateCache = createDependencyTemplateRetention(
@@ -254,12 +252,12 @@ export class DependencyTemplateCache {
     );
   }
 
-  readonly specialize: (policy: ProgramPlan, input: SpecializeInput) => PlanOutcome = (
+  readonly specialize: (policy: ClauseProgram, input: SpecializeInput) => PlanOutcome = (
     policy,
     input,
   ) => {
     const outcome = this.source(policy, input);
-    return outcome.kind === "ok" ? specializeExecutionSource(outcome.plan) : outcome;
+    return outcome.kind === "ok" ? specialize(policy, input) : outcome;
   };
 
   /** Returns structurally required input names before request values are supplied. */
@@ -338,7 +336,7 @@ function runtimeQueryShape(query: Query): Query {
  * Discovers required request inputs from specialized source without reading facts.
  * Unsupported dependency attribution falls back to reachable source definitions.
  */
-export function runtimeDependencies(policy: ProgramPlan, query: Query): readonly string[] {
+export function runtimeDependencies(policy: ClauseProgram, query: Query): readonly string[] {
   const direct = query.terms.filter((term) => term.kind === "runtime").map((term) => term.name);
   const abstractQuery = runtimeQueryShape(query);
   const outcome = specializeSource(policy, { query: abstractQuery, result: "bindings" });
@@ -353,7 +351,7 @@ export function runtimeDependencies(policy: ProgramPlan, query: Query): readonly
               resolveDependencyConditions(dependency.conditions, abstractQuery).possible,
           )
           .map((dependency) => dependency.predicate.name)
-      : outcome.plan.definitions.map((definition) => definition.predicate.name);
+      : outcome.plan.definitions.map((definition) => definition.name);
   return [
     ...new Set([
       ...direct,

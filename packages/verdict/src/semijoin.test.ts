@@ -60,7 +60,7 @@ it("specializes forwarded actions and keeps membership comparisons native", () =
   expect(edit.sql).toContain(" < ");
   expect(edit.sql).toContain("'editor'");
   expect(edit.parameters).not.toContain("editor");
-  expect(edit.sql).toContain("VALUES");
+  expect(edit.sql).toContain(" IN ('editor'::text)");
   expect(edit.sql).not.toContain("'view'");
   expect(edit.sql).not.toContain("'viewer'");
   expect(client.sql.isAuthorized(actor, "view", folder, options).sql).toContain("'viewer'");
@@ -68,6 +68,17 @@ it("specializes forwarded actions and keeps membership comparisons native", () =
     client.sql.isAuthorized(actor, "edit", folder, { ...options, correlated: true }).sql,
   ).toContain("EXISTS (");
   expect(enumeration.sql.match(/SELECT DISTINCT/g)).toHaveLength(1);
+});
+
+it("reserves the host alias when correlating a mapped resource", () => {
+  const client = clientFor(`@database("postgres")
+  @table("grants",user_id:"uuid",doc_id:"uuid") declare grant(User,Document);
+  allow(u,"read",d) if grant(u,d);`);
+  const fragment = client.sql.isAuthorized(actor, "read", column("s1.doc_id", "Document"), {
+    correlated: true,
+  });
+  expect(fragment.sql).not.toContain('AS "s1"');
+  expect(fragment.sql).toMatch(/"s\d+"\."doc_id" = "s1"\."doc_id"/);
 });
 
 it("supports two-column outer correlation with distinct-alias validation and collision avoidance", () => {
@@ -83,7 +94,7 @@ it("supports two-column outer correlation with distinct-alias validation and col
   expect(correlated.sql).toContain('"d"."id"');
   // Internal scan alias must not shadow the caller's "s" alias.
   expect(correlated.sql).not.toMatch(/\bAS s\b/);
-  expect(correlated.sql).toContain("AS verdict_s");
+  expect(correlated.sql).toMatch(/AS "s\d+"/);
 
   expect(() =>
     client.sql.isAuthorized(
@@ -159,9 +170,7 @@ it("preserves doc comments in sqlComments output through createClient and suppor
       traversal: "actor",
     });
     // Actor-first traversal seeds from terminal grants rather than invocation start.
-    expect(actorFrag.sql).toContain("FROM pg_reach_");
-    expect(actorFrag.sql).toContain("_terminal0");
-    expect(actorFrag.sql).toContain("SELECT terminal.");
+    expect(actorFrag.sql).toContain("verdict_walk_");
     const rows = (
       await db.query<{ id: string }>(
         `SELECT f.id FROM rec_folders f WHERE ${actorFrag.sql} ORDER BY f.id`,
@@ -292,7 +301,7 @@ it("limits expansion of repeated helper references", () => {
       "edit",
       folder,
     );
-  expect(compile(5).sql).not.toMatch(/\bWITH\b/);
+  expect(compile(5).sql).toMatch(/\bWITH\b/);
   expect(compile(6).sql).toContain("WITH");
 });
 
@@ -661,7 +670,7 @@ it("keeps the non-root parent lookup", () => {
   expect(sql).toContain('"t"."parent_id"');
 });
 
-it("executes a keyed hierarchy under every traversal and resolves shared CTEs", async () => {
+it("executes a keyed hierarchy under every traversal and resolves shared helpers", async () => {
   const { PGlite } = await import("@electric-sql/pglite");
   const db = new PGlite();
   try {
@@ -698,7 +707,7 @@ it("executes a keyed hierarchy under every traversal and resolves shared CTEs", 
       allow(u,"shared",t) if parent(t,p) and visible(u,p);
     `,
     ).sql.isAuthorized(identity("User", "bob"), "shared", taskColumn());
-    expect(shared.sql).toContain("WITH RECURSIVE");
+    expect(shared.sql).not.toContain("WITH RECURSIVE");
     const result = await db.query(`SELECT t.id FROM tasks t WHERE ${shared.sql} ORDER BY t.id`, [
       ...shared.parameters,
     ]);

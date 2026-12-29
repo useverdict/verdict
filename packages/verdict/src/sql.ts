@@ -37,6 +37,7 @@ export type SqlIsAuthorizedOptions<T extends SqlPhysicalType = SqlPhysicalType> 
   SqlCompositionOptions<T> & {
     /** Force a correlated EXISTS subquery instead of the default semi-join. */
     readonly correlated?: boolean;
+    readonly strategy?: "semi-join" | "correlated";
     /** Select traversal direction for recursive resource checks ("auto" | "resource" | "actor"). */
     readonly traversal?: SqlTraversalDirection;
   };

@@ -1,6 +1,6 @@
 import { rejectRuntimeConstantOverrides } from "./evaluation/program-operations.js";
 import { EngineError } from "./errors.js";
-import type { GroundType, ProgramPlan, TermType } from "./planning/goal-ir/types.js";
+import type { GroundType, ClauseProgram, TermType } from "./planning/query-types.js";
 import type { ParameterReference, SqlBackendTypes } from "./planning/contracts.js";
 import type { EvaluationOptions, GroundTerm, Query } from "./index.js";
 import { qualifierType, sameTermType } from "./type-symbols.js";
@@ -51,6 +51,7 @@ export type SqlCompositionRequest<T extends SqlPhysicalType> = {
   readonly table?: string;
   /** Optional physical type attached directly to the primary outer column. */
   readonly columnPhysicalType?: T;
+  readonly withTable?: string;
   /** Optional second outer column (actor at position 0) for two-column correlation. */
   readonly actorColumn?: {
     readonly ref: string;
@@ -79,6 +80,7 @@ export type SqlCompositionShape =
       readonly column: string;
       readonly actorColumn?: string;
       readonly actorPhysicalType?: SqlPhysicalType;
+      readonly withTable?: string;
     };
 
 type PreparedDecision<B extends SqlBackendTypes> =
@@ -189,6 +191,11 @@ function resolveCompositionRequest<T extends SqlPhysicalType>(
   if (!Number.isSafeInteger(startParameter) || startParameter < 1)
     throw new TypeError("startParameter must be a positive integer");
   const column = quoteSqlCompositionIdentifier(request.column, kind === "exists" ? 3 : 1);
+  if (request.withTable) {
+    if (kind !== "exists" || position !== 2 || !request.column.includes("."))
+      throw new TypeError("A table assertion requires a qualified resource column");
+    quoteSqlCompositionIdentifier(request.withTable, 2);
+  }
   const token = request.query.terms[position];
   if (token.kind !== "variable") throw new TypeError("SQL composition requires a target variable");
   const qualifier = qualifierType(token.qualifier);
@@ -330,7 +337,7 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     if (isFailure(context)) throw EngineError.fromFailure(context);
     const semantic = assembly.stages.semantic(context);
     if (isFailure(semantic)) throw EngineError.fromFailure(semantic);
-    recursive = semantic.plan.regions.length > 0;
+    recursive = !!semantic.plan.clauses?.recursive.size;
   }
   verifyParameterLimit(startParameter - 1, target.limits.maxParameters);
   if (impossibleAction) return { kind: "empty" };
@@ -345,7 +352,13 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     request.actorColumn !== undefined ||
     request.table !== undefined;
   const traversal = options?.traversal;
-  if (request.dialect === "postgres" && !recursive && !forceCorrelated && traversal !== "actor") {
+  if (
+    request.dialect === "postgres" &&
+    !request.withTable &&
+    !recursive &&
+    !forceCorrelated &&
+    traversal !== "actor"
+  ) {
     const qualifier =
       type.kind === "identity" ? type.type : type.valueType === "number" ? "int" : type.valueType;
     terms[position] = { ...request.token, qualifier };
@@ -385,7 +398,12 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     physicalType,
     position,
     column,
-    ...(forceCorrelated ? { strategy: "correlated" as const } : {}),
+    ...(forceCorrelated
+      ? { strategy: "correlated" as const }
+      : options?.strategy === "semi-join"
+        ? { strategy: "semi-join" as const }
+        : {}),
+    ...(request.withTable ? { withTable: request.withTable } : {}),
     ...(traversal ? { traversal } : {}),
     ...(request.actorColumn
       ? { actorColumn: request.actorColumn, actorPhysicalType: request.actorPhysicalType }
@@ -423,7 +441,7 @@ function assembleFragment<
           ? "FALSE"
           : dialect === "postgres"
             ? `SELECT NULL::${cast} AS ${column} WHERE FALSE`
-            : `SELECT CAST(NULL AS ${cast}) AS ${column} WHERE 0`,
+            : `SELECT CAST(NULL AS ${cast}) AS ${column} WHERE FALSE`,
       parameters: [],
       parameterOrigins: [],
       startParameter,
@@ -474,7 +492,7 @@ function verifyParameterLimit(lastParameter: number, maxParameters: number): voi
 
 /** Prove absence only when every possible allow head fixes a different action. */
 function actionMayBeAllowed(
-  policy: ProgramPlan,
+  policy: ClauseProgram,
   query: Query,
   options: SqlCompositionOptions | undefined,
 ): boolean {
@@ -490,15 +508,11 @@ function actionMayBeAllowed(
     )
   )
     return true;
-  const allow = policy.definitions.find(
-    ({ predicate }) => predicate.name === "allow" && predicate.arity === 3,
-  );
+  const allow = policy.definitions.find(({ name, arity }) => name === "allow" && arity === 3);
   return (
     allow?.clauses.some(({ head }) => {
-      const term = head[1];
-      if (term.kind !== "policy-literal") return true;
-      const literal = policy.literals.find(({ id }) => id === term.literal)?.value;
-      return !literal || (literal.kind === "constant" && literal.value === action.value);
+      const term = head.terms[1];
+      return term.kind !== "constant" || term.value === action.value;
     }) ?? false
   );
 }

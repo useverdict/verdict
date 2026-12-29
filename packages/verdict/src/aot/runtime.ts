@@ -177,7 +177,11 @@ export function decodeTerms(
     throw new TypeError("Expected at least one binding column");
   return Array.from({ length: count }, (_, index) => {
     const tag = row[`t${index}_tag`],
-      value = row[`t${index}_value`];
+      raw = row[`t${index}_value`];
+    const value =
+      typeof raw === "number" || typeof raw === "bigint" || typeof raw === "boolean"
+        ? String(raw)
+        : raw;
     if (typeof tag !== "string" || typeof value !== "string")
       throw new TypeError("Invalid binding result");
     if (tag.startsWith("identity:") && tag.length > 9)
