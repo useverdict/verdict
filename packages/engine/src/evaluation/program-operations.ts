@@ -4,7 +4,7 @@ import {
   withOperationLeaseAsync,
   type OperationLeaseProvider,
 } from "../store/operation-lease.js";
-import type { Diagnostic, ProgramPlan, Immutable } from "../planning/goal-ir/types.js";
+import type { Diagnostic, ClauseProgram, Immutable } from "../planning/query-types.js";
 import {
   isRuntimePredicate,
   runtimePredicate,
@@ -25,7 +25,7 @@ import type {
   StoreCapabilities,
   BackendCapabilities,
 } from "../planning/contracts.js";
-import { diagnoseGroundFactHeads } from "../planning/goal-ir/input-validation.js";
+import { diagnoseGroundFactHeads } from "../planning/input-validation.js";
 import { formatBindingsResult } from "../planning/public-results.js";
 import type {
   CheckEvaluation,
@@ -46,7 +46,7 @@ import type {
 
 /** A captured program and independently assembled computations; no operation constructs caches. */
 export type ProgramOperationContext = OperationLeaseProvider & {
-  readonly policy: ProgramPlan;
+  readonly policy: ClauseProgram;
   readonly runtimeConstants?: readonly string[];
   readonly runtimeDependencies?: (query: Query) => readonly string[];
   readonly getCapabilities: () => StoreCapabilities;
@@ -456,7 +456,7 @@ export function formatProof(
 }
 
 /** Rejects program-wide Semantic IR diagnostics before a facade can evaluate a query. */
-export function captureProgram(policy: ProgramPlan): ProgramPlan {
+export function captureProgram(policy: ClauseProgram): ClauseProgram {
   assertNoProgramDiagnostics(policy.diagnostics);
   return policy;
 }
@@ -534,7 +534,7 @@ export function rejectRuntimeConstantOverrides(
 export function captureEvaluationInput<Q extends Query>(
   query: Q,
   options?: EvaluationOptions,
-  policy?: ProgramPlan,
+  policy?: ClauseProgram,
   requirements?: (query: Query) => readonly string[],
   runtimeConstants?: readonly string[],
 ): { query: Q; facts: Fact[] } {

@@ -6,8 +6,8 @@ import { join } from "node:path";
 import { SqliteFactStore } from "../../store/sqlite.js";
 import { SqliteSplitFactStore } from "../../store/sqlite-split.js";
 import { NodeSqliteAdapter } from "../../store/node-adapter.js";
-import { compileProgram, specialize, deriveSemanticCacheIdentity } from "../goal-ir/index.js";
-import { lower, deriveSqlCacheIdentity, createRelationalLowering } from "../relational-lowering.js";
+import { compileProgram, specialize, deriveSemanticCacheIdentity } from "../query.js";
+import { createSqliteLowering } from "../sqlite-lowering.js";
 import * as execution from "./execute.js";
 import type { Fact, Rule } from "../../types.js";
 
@@ -19,6 +19,7 @@ const rules: Rule[] = [
     body: { kind: "predicate", predicate: { name: "source", terms: [x, constant("fixed")] } },
   },
 ];
+const { lower, deriveSqlCacheIdentity } = createSqliteLowering({ rules });
 const dependencies = {
   backend: sqlitePreparationBackend,
   compileProgram,
@@ -134,9 +135,15 @@ it("adapter restrictions reject an oversized executable before query execution",
   expect(capabilities.limits.maxParameters).toBe(1);
   expect(capabilities.limits.maxSqlBytes).toBe(100_000);
   const query = vi.spyOn(adapter, "query");
-  const parameterized = createRelationalLowering("B0", { sqlite: { inlinePolicyLiterals: false } });
+  const parameterized = createSqliteLowering({ rules: [] });
   const runtime = execution.createSqlRuntime({ ...dependencies, ...parameterized, adapter });
-  expect(runtime.evaluate({ ...input(constant("a")), capabilities })).toMatchObject({
+  expect(
+    runtime.evaluate({
+      ...input(constant("a")),
+      query: { name: "source", terms: [constant("a"), constant("b")] },
+      capabilities,
+    }),
+  ).toMatchObject({
     kind: "unsupported",
     code: "parameter-limit",
   });

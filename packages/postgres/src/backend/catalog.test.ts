@@ -79,9 +79,9 @@ it("walks and joins mapped UUIDs without normalizing query identities", async ()
     `);
     await expect(check(leaf)).resolves.toBe(true);
     const { sql } = statement!;
-    expect(sql).toContain("pg_reach_");
+    expect(sql).toContain("verdict_walk_");
     expect(sql).toContain("::uuid");
-    expect(sql).toContain("walk.t0_value = edge.t2_value");
+    expect(sql).toContain("CROSS JOIN LATERAL");
     await expect(check(leaf.toUpperCase())).resolves.toBe(false);
     expect(statement!.sql).toBe(sql);
     await expect(check("missing")).resolves.toBe(false);
@@ -109,7 +109,7 @@ it("walks and joins mapped UUIDs without normalizing query identities", async ()
         { node: folder(middle) },
       ]),
     );
-    expect(statement!.sql).toContain("pg_fix_");
+    expect(statement!.sql).toContain("verdict_walk_");
     expect(statement!.sql).not.toContain("to_jsonb");
     await expect(
       program.check(

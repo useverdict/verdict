@@ -1,14 +1,9 @@
 SELECT
-  1 AS "unit"
+  1
+FROM
+  "fact_value_1" AS "s1"
 WHERE
-  EXISTS (
-    SELECT
-      1
-    FROM
-      "fact_value_1" AS "fact"
-    WHERE
-      "fact"."t1_type_code" IS 16
-      AND "fact"."t1_val" IS ?1
-  )
+  "s1"."t1_type_code" = 16
+  AND "s1"."t1_val" = ?1
 -- Parameters: ["1"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"Team"},"encodedComponent":"val"}]

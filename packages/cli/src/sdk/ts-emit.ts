@@ -653,9 +653,10 @@ function emitVariantDispatch(
   pickCall: (v: PlanResource["variants"][number]) => PlanCall | PlanSqlFragmentCall | undefined,
   indent: string,
   renderInvocation: (call: PlanCall | PlanSqlFragmentCall) => string,
+  fallback?: string,
 ): string[] {
   const isPoly = res.actors.length > 1;
-  const isShared = config.sql_variants === "shared";
+  const isShared = config.sql_variants === "shared" && res.variants.every((v) => v.action === "*");
   const lines: string[] = [];
   if (isPoly) {
     lines.push(
@@ -696,7 +697,7 @@ function emitVariantDispatch(
   }
   lines.push(`${indent}  default:`);
   lines.push(
-    `${indent}    throw new TypeError(\`Unsupported authorization variant for ${res.entity}\`);`,
+    `${indent}    ${fallback ?? `throw new TypeError(\`Unsupported authorization variant for ${res.entity}\`);`}`,
   );
   lines.push(`${indent}}`);
   return lines;
@@ -722,6 +723,7 @@ function emitResourceSqlIsAuthorized(
         const args = `[${fragCall.args.map((a) => emitArgExpr(a, plan)).join(", ")}]`;
         return `return composeSqlFragment(SQL_FRAGMENTS[${fragCall.fragmentIndex}], ${args}, { columns: [column], startParameter: options?.startParameter }, formatter, "isAuthorized");`;
       },
+      `return composeSqlFragment({chunks:["FALSE"],slots:[],parameterOrigins:[],physicalType:"${res.idPhysicalType}"},[],{startParameter:options?.startParameter},formatter,"isAuthorized");`,
     ),
   );
   lines.push(`${indent}  }`);
@@ -736,6 +738,7 @@ function emitResourceSqlIsAuthorized(
         const args = `[${fragCall.args.map((a) => emitArgExpr(a, plan)).join(", ")}]`;
         return `return composeSqlFragment(SQL_FRAGMENTS[${fragCall.fragmentIndex}], ${args}, { columns: [column], startParameter: options?.startParameter }, formatter, "isAuthorized");`;
       },
+      `return composeSqlFragment({chunks:["FALSE"],slots:[],parameterOrigins:[],physicalType:"${res.idPhysicalType}"},[],{startParameter:options?.startParameter},formatter,"isAuthorized");`,
     ),
   );
   lines.push(`${indent}},`);
@@ -761,6 +764,7 @@ function emitResourceSqlAuthorizedIds(
         const args = `[${fragCall.args.map((a) => emitArgExpr(a, plan)).join(", ")}]`;
         return `return composeSqlFragment(SQL_FRAGMENTS[${fragCall.fragmentIndex}], ${args}, { startParameter: options?.startParameter }, formatter, "authorizedIds");`;
       },
+      `return composeSqlFragment({chunks:["SELECT NULL::${res.idPhysicalType} AS value WHERE FALSE"],slots:[],parameterOrigins:[],physicalType:"${res.idPhysicalType}",column:"value"},[],{startParameter:options?.startParameter},formatter,"authorizedIds");`,
     ),
   );
   lines.push(`${indent}},`);
@@ -793,6 +797,7 @@ function emitResourceClientBody(
           const args = `[${c.args.map((a) => emitArgExpr(a, plan)).join(", ")}]`;
           return `return execCheck(adapter, TEMPLATES[${c.templateIndex}], ${args}, sel);`;
         },
+        "return Promise.resolve(false);",
       ),
     );
     lines.push(`${indent}  },`);
@@ -836,6 +841,7 @@ function emitResourceClientBody(
           const args = `[${c.args.map((a) => emitArgExpr(a, plan)).join(", ")}]`;
           return `if (options?.overflow === "truncate") { const res = await execRead(adapter, TEMPLATES[${c.templateIndex}], ${args}, (row, mode) => decodeIdentityId<${idType}>(decodeTerms(row, 1, mode)[0]), { ...readOpts, overflow: "truncate" }, sel); return { ids: res.values, truncated: res.truncated } as never; } return (await execRead(adapter, TEMPLATES[${c.templateIndex}], ${args}, (row, mode) => decodeIdentityId<${idType}>(decodeTerms(row, 1, mode)[0]), { ...readOpts, overflow: "throw" }, sel)) as never;`;
         },
+        'return (options?.overflow==="truncate"?{ids:[],truncated:false}:[]) as never;',
       ),
     );
     lines.push(`${indent}  },`);
@@ -855,6 +861,7 @@ function emitResourceClientBody(
           const args = `[${c.args.map((a) => emitArgExpr(a, plan)).join(", ")}]`;
           return `return execFilter(adapter, ids, chunkSize, (session, candidates) => execRead(session, TEMPLATES[${c.templateIndex}], ${args}, (row, mode) => decodeIdentityId<${idType}>(decodeTerms(row, 1, mode)[0]), { integerMode: INTEGER_MODE }), sel);`;
         },
+        "return Promise.resolve([]);",
       ),
     );
     lines.push(`${indent}  },`);

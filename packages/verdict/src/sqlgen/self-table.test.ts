@@ -41,7 +41,7 @@ describe("outer resource rows", () => {
     expect(sql).not.toContain(scan);
     expect(sql).toContain('"t"."project_id"');
     expect(sql).toContain('FROM "public"."projects"');
-    expect(sql).toMatch(/"t"\."project_id"::text = \w+\."id"::text/);
+    expect(sql).toMatch(/"\w+"\."id" = "t"\."project_id"/);
   });
   it("elides both root mappings when the conjunction starts with the foreign key", () => {
     const g = createSqlGenerator({

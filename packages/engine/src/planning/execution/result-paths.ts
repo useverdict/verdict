@@ -12,7 +12,7 @@ import type {
   Success,
   TraceMapping,
 } from "../contracts.js";
-import type { ResultRequirements, SemanticPlan } from "../goal-ir/types.js";
+import type { ResultRequirements, PreparedQuery } from "../query-types.js";
 import {
   decodePrepared,
   executePrepared,
@@ -92,7 +92,7 @@ export type ProofEvaluationAsync<B extends SqlBackendTypes = SqliteBackendTypes>
   executor?: StatementExecutorAsync<B["value"]>,
 ) => Promise<ProofOutcome>;
 
-export type DecisionPlan<Mode extends DecisionMode> = SemanticPlan & {
+export type DecisionPlan<Mode extends DecisionMode> = PreparedQuery & {
   readonly result: Extract<ResultRequirements, { kind: Mode }>;
 };
 export type DecisionSemantic<

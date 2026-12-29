@@ -96,7 +96,7 @@ export type { EngineErrorCategory, EngineErrorOptions } from "./errors.js";
 
 // Named contracts needed to inspect supported evaluation results and sources.
 export type { TraceEvidence, ExecutionScope } from "./planning/contracts.js";
-export type { PredicateKey } from "./planning/goal-ir/types.js";
+export type { PredicateKey } from "./planning/query-types.js";
 
 export {
   ConnectionSelectionError,

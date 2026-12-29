@@ -44,6 +44,9 @@ it("maps application relations with typed evidence, set-valued sources and bag-v
   try {
     const query = { name: "allowed", terms: [user("alice")] };
     expect(program.check(query)).toBe(true);
+    expect(
+      program.query({ name: "allowed", terms: [{ kind: "variable", name: "actor" }] }),
+    ).toEqual([{ actor: user("alice") }, { actor: user("alice") }]);
     const proof = program.prove(query);
     expect(proof.result).toBe(true);
     expect(proof.evidence).not.toBeNull();
@@ -62,9 +65,58 @@ it("maps application relations with typed evidence, set-valued sources and bag-v
       ),
     ).toBe(true);
     expect(program.check({ name: "allowed", terms: [user("bob")] })).toBe(false);
+    const mixed = createSqliteBackend(source).evaluator.createProgram({
+      rules: parseAndCompileProgramRules(
+        'declare role(User, string); role(User:bob, "reader"); allowed(actor) if role(actor, "reader"); allowed(actor) if role(actor, "reader");',
+      ),
+    });
+    const bag = mixed.query({ name: "allowed", terms: [{ kind: "variable", name: "actor" }] });
+    expect(
+      bag.filter((row) => row.actor.kind === "identity" && row.actor.id === "alice"),
+    ).toHaveLength(2);
+    expect(bag).toHaveLength(4);
     expect(db.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all()).toEqual([
       { name: "roles" },
     ]);
+  } finally {
+    db.close();
+  }
+});
+
+it("certifies a negated comparison in a successful proof", () => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    const program = createSqliteBackend(
+      createSqliteSource({ adapter: createNodeSqliteAdapter(db), sources: [] }),
+    ).evaluator.createProgram({
+      rules: [
+        { head: { name: "n", terms: [text(2)] } },
+        {
+          head: { name: "ok", terms: [{ kind: "variable", name: "x" }] },
+          body: {
+            kind: "and",
+            conditions: [
+              {
+                kind: "predicate",
+                predicate: { name: "n", terms: [{ kind: "variable", name: "x" }] },
+              },
+              {
+                kind: "not",
+                condition: {
+                  kind: "predicate",
+                  predicate: { name: "lt", terms: [{ kind: "variable", name: "x" }, text(1)] },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const proof = program.prove({ name: "ok", terms: [text(2)] });
+    expect(proof.result).toBe(true);
+    expect(proof.evidence?.trace.nodes.map((node) => node.claim.kind)).toEqual(
+      expect.arrayContaining(["not", "no-match"]),
+    );
   } finally {
     db.close();
   }
@@ -368,4 +420,71 @@ it("uses the same int64 representation for mapped and context facts", () => {
       contextFacts: [{ name: "request", terms: [user("alice"), text("0001")] }],
     }),
   ).toEqual([{ value: text("0001") }]);
+});
+
+it("reuses an asserted outer row only at its mapped primary key", () => {
+  using db = new DatabaseSync(":memory:");
+  db.exec(
+    "CREATE TABLE tasks(id TEXT PRIMARY KEY, owner TEXT); INSERT INTO tasks VALUES ('a','alice'),('b','bob');",
+  );
+  const source = createSqliteSource({
+    adapter: createNodeSqliteAdapter(db),
+    sources: [
+      {
+        predicate: "owns",
+        table: "tasks",
+        primaryKey: "id",
+        terms: [
+          { column: "id", type: { kind: "identity", type: "Task" } },
+          { column: "owner", type: { kind: "identity", type: "User" } },
+        ],
+      },
+    ],
+  });
+  const program = createSqliteBackend(source).evaluator.createProgram({
+    rules: parseAndCompileProgramRules(
+      'declare owns(Task, User); allow(u, "read", d) if owns(d,u);',
+    ),
+  });
+  const request = {
+    kind: "exists" as const,
+    position: 2,
+    column: "t.id",
+    query: {
+      name: "allow",
+      terms: [
+        user("alice"),
+        text("read"),
+        { kind: "variable" as const, name: "d", qualifier: "Task" },
+      ],
+    },
+  };
+  const ordinary = program.compileSql(request);
+  const semiJoin = program.compileSql({ ...request, options: { strategy: "semi-join" } });
+  expect(semiJoin.sql).toContain('"t"."id" IN (');
+  expect(
+    db.prepare(`SELECT id FROM tasks t WHERE ${semiJoin.sql}`).all(...semiJoin.parameters),
+  ).toEqual([{ id: "a" }]);
+  expect(ordinary.sql).toContain('"tasks"');
+  const fragment = program.compileSql({ ...request, withTable: "tasks" });
+  expect(fragment.sql).not.toContain('"tasks"');
+  expect(fragment.sql).toContain('"t"."owner"');
+  expect(
+    db.prepare(`SELECT id FROM tasks t WHERE ${fragment.sql}`).all(...fragment.parameters),
+  ).toEqual([{ id: "a" }]);
+  expect(() => program.compileSql({ ...request, withTable: "tasks", column: "t.owner" })).toThrow(
+    /primary_key/,
+  );
+});
+
+it("evaluates ground comparisons and records their proof", () => {
+  using db = new DatabaseSync(":memory:");
+  const program = createSqliteBackend(
+    createSqliteSource({ adapter: createNodeSqliteAdapter(db), sources: [] }),
+  ).evaluator.createProgram({ rules: [] });
+  expect(program.check({ name: "lt", terms: [text(1), text(2)] })).toBe(true);
+  expect(program.check({ name: "neq", terms: [text("a"), text("b")] })).toBe(true);
+  expect(
+    program.prove({ name: "eq", terms: [text(1), text(1)] }).evidence?.trace.nodes[0].claim,
+  ).toMatchObject({ kind: "comparison", operator: "eq" });
 });

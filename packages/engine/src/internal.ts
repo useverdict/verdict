@@ -3,121 +3,62 @@
 export {
   compileProgram,
   specialize,
+  specializeSource,
   deriveSemanticCacheIdentity,
-  analyzeBoundDependencies,
-  verify,
-} from "./planning/goal-ir/index.js";
+} from "./planning/query.js";
 export type {
-  DependencyAnalysis,
-  FactClassTerm,
-  SignedFactDependency,
   Immutable,
   ContractVersion,
   NodeId,
-  ScopeId,
-  VariableId,
-  DefinitionId,
-  ClauseId,
-  RegionId,
-  DemandId,
   QuerySlotId,
-  ProgramLiteralId,
-  SourceId,
-  SpecializationKey,
   GroundType,
   TermType,
   PredicateKey,
-  SemanticTerm,
+  SlotTerm,
   ProgramLiteral,
-  SourceTerm,
-  SourceNode,
-  ClausePresentation,
-  DefinitionPresentation,
-  ProgramPresentation,
-  QueryPresentationShape,
-  QueryPresentation,
   QuerySlot,
   QuerySlotValues,
-  Variable,
-  Scope,
-  Goal,
-  RelationReference,
-  Clause,
-  RelationDefinition,
-  FixedpointRegion,
-  Demand,
-  DemandProgram,
   Projection,
   ResultRequirements,
   SpecializationAssumption,
   SpecializationIdentity,
-  Provenance,
-  SemanticDefinitions,
-  RecursionClause,
-  LinearRecursion,
-  RecursionAnalysis,
-  RecursionSpecialization,
-  ProgramPlan,
-  SemanticPlan,
-  ReachabilityFallbackReason,
-  ReachabilityTemplate,
-  ReachabilityCandidate,
-  ReachabilityInput,
-  ReachabilityInvocation,
-  AuthorizationReachability,
+  ClauseProgram,
+  PreparedQuery,
   Diagnostic,
   PlanOutcome,
   ProgramInput,
   SpecializeInput,
   CompileProgram,
-  Verify,
-} from "./planning/goal-ir/index.js";
-export {
-  createRelationalLowering,
-  relationalRewriteApplications,
-  assembleRelationalExecutable,
-  lower,
-  deriveSqlCacheIdentity,
-} from "./planning/relational-lowering.js";
-export {
-  lowerRelational,
-  analyzeRelationalFactoring,
-  analyzeRelationalLiteralBodies,
-  lowerRelationalBaseline,
-  findCommonLiteralBodies,
-  assembleProofRelational,
-  RELATIONAL_LOWERING_INTERFACE,
-} from "./planning/relational-ir/lower.js";
+} from "./planning/query-types.js";
+export { analyzeBoundDependencies, analyzeSourcePlan } from "./planning/dependency-analysis.js";
 export type {
-  EnumerationMode,
-  RelationalFactoring,
-  LiteralBody,
-} from "./planning/relational-ir/lower.js";
-export {
-  renderSqlite,
-  renderSqlitePhysical,
-  RelationalFailure,
-} from "./planning/relational-ir/sqlite.js";
+  DependencyAnalysis,
+  SignedFactDependency,
+  FactClassTerm,
+} from "./planning/dependency-analysis.js";
+export { createMaintainedClosureAnalysis } from "./planning/maintained-closure.js";
 export type {
-  RenderedCteGraph,
-  RenderedSqliteDiagnostic,
-  RenderedSqlite,
-  SqliteCompoundRendering,
-} from "./planning/relational-ir/sqlite.js";
-export { verifyRelational } from "./planning/relational-ir/verify.js";
+  MaintainedClosureGraph,
+  MaintainedClosureConsumer,
+  MaintainedClosureAnalysis,
+} from "./planning/maintained-closure.js";
+export {
+  resolveDependencyConditions,
+  compileDependencyConditions,
+  matchesDependencyGuard,
+} from "./planning/dependency-conditions.js";
+export type {
+  DependencyCondition,
+  DependencyTerm,
+  DependencyGuard,
+} from "./planning/dependency-conditions.js";
 export {
   withCompilerObserver,
   compilerStage,
   skippedCompilerStage,
-  hasSelectedLoweringObserver,
-  publishSelectedLoweringArtifacts,
-  recordSqlitePhysicalSelection,
-  withSqliteRenderAttempt,
   compilerStageCatalog,
 } from "./planning/compiler-stages.js";
 export type {
-  PhysicalSelectionObservation,
-  SelectedLoweringArtifacts,
   CompilerStageId,
   CompilerStageStatus,
   CompilerObserver,
@@ -170,91 +111,6 @@ export type {
   CorpusCase,
   FixtureV1,
 } from "./planning/contracts.js";
-export type {
-  SuccessfulTrace,
-  SupportReference,
-  Column,
-  RelationalPlan,
-  Operator,
-  Expression,
-  Predicate as RelationalPredicate,
-  AuthorizationReachabilityStrategy,
-} from "./planning/relational-ir/types.js";
-export {
-  specializeSource,
-  selectSource,
-  attachAuthorizationReachability,
-  specializeExecutionSource,
-  verifySemanticPlan,
-  rebindSourcePlan,
-  verifyForLowering,
-  attachDemands,
-} from "./planning/goal-ir/specialize.js";
-export { normalizeEqualities } from "./planning/goal-ir/normalize-equalities.js";
-export { adornGroundedPositiveCheck } from "./planning/goal-ir/adorn.js";
-export { specializeArgumentTypes } from "./planning/goal-ir/type-specialization.js";
-export { recognizeAuthorizationReachability } from "./planning/goal-ir/hierarchy.js";
-export {
-  findProgramImplications,
-  programImplicationRoutes,
-  findProgramImplicationRoutes,
-} from "./planning/goal-ir/program-implications.js";
-export type {
-  ProgramImplication,
-  ProgramImplicationRoute,
-} from "./planning/goal-ir/program-implications.js";
-export { analyzeSourcePlan } from "./planning/goal-ir/dependency-analysis.js";
-export type { DependencyCondition } from "./planning/goal-ir/dependency-analysis.js";
-export {
-  compileDependencyConditions,
-  matchesDependencyGuard,
-  resolveDependencyConditions,
-} from "./planning/goal-ir/dependency-conditions.js";
-export type { DependencyTerm, DependencyGuard } from "./planning/goal-ir/dependency-conditions.js";
-export { findCommonRelationProbes } from "./planning/relational-ir/factor-common-relation-probes.js";
-export type { CommonRelationProbe } from "./planning/relational-ir/factor-common-relation-probes.js";
-export { flattenProgramImplications } from "./planning/relational-ir/flatten-program-implications.js";
-export {
-  selectReachability,
-  REACHABILITY_OPERATOR_VERSION,
-  reachabilityChildren,
-  mapReachabilityChildren,
-} from "./planning/relational-ir/reachability.js";
-export {
-  planSqlitePhysical,
-  selectRootInlineDefinition,
-  inlineRootDefinition,
-} from "./planning/relational-ir/sqlite-physical.js";
-export type { SqlitePhysicalPlan } from "./planning/relational-ir/sqlite-physical.js";
-export {
-  partitionStaticFacts,
-  validateProgramDefinition,
-  validateGroundFact,
-} from "./static-facts.js";
-export { proofRouteExpressions } from "./planning/relational-ir/proof-route.js";
-export type { SqliteLoweringOptions } from "./planning/relational-ir/sqlite-options.js";
-export {
-  analyzeRecursion,
-  attachRecursionMappings,
-  verifyRecursionAnalysis,
-} from "./planning/goal-ir/recursion-analysis.js";
-export { createMaintainedClosureAnalysis } from "./planning/goal-ir/maintained-closure.js";
-export type {
-  MaintainedClosureGraph,
-  MaintainedClosureConsumer,
-  MaintainedClosureAnalysis,
-} from "./planning/goal-ir/maintained-closure.js";
-export { selectMaintainedClosures } from "./planning/relational-ir/maintained-closure.js";
-export type { MaintainedClosureSelection } from "./planning/relational-ir/maintained-closure.js";
-export { decomposeRecursiveDefinition } from "./planning/relational-ir/recursive-decomposition.js";
-export type {
-  RecursiveDecompositionReason,
-  RecursiveDecomposition,
-} from "./planning/relational-ir/recursive-decomposition.js";
-export { composeAcyclicProof } from "./planning/relational-ir/acyclic-proof.js";
-export { createProofDecode, createProofEvidenceDecode } from "./planning/relational-ir/decode.js";
-export type { ProofTermDecoder } from "./planning/relational-ir/decode.js";
-
 export {
   createExperimentalRuntime,
   createSqlRuntime,
@@ -264,7 +120,7 @@ export {
   createSqlPreparation,
   createSqlPreparationStages,
   createPreparationContext,
-  createSemanticPlanPreparation,
+  createPreparedQueryPreparation,
   createSemanticPreparation,
   createSqlLowering,
   createExecutablePreparation,
@@ -287,7 +143,7 @@ export type {
   SemanticPrepared,
   SqlLoweringInput,
   ExecutablePrepared,
-  SemanticPlanPreparation,
+  PreparedQueryPreparation,
   SemanticPreparationStage,
   SqlLowered,
   SqlLoweringStage,
@@ -451,11 +307,7 @@ export type {
   QueryOperationContextAsync,
 } from "./evaluation/program-operations.js";
 export { formatPublicResult, formatBindingsResult } from "./planning/public-results.js";
-export {
-  selectFiniteTraceEvidence,
-  normalizeBindingRows,
-  decode,
-} from "./planning/relational-ir/decode.js";
+export { normalizeBindingRows, decode } from "./planning/decode.js";
 export type {
   ProgramDefinition,
   BindingsResult,
@@ -513,3 +365,41 @@ export type {
   SqlFragment,
 } from "./sql-composition.js";
 export { validateWhere, whereColumns, renderWhere } from "./where.js";
+
+export { buildDefinitions, relationUses } from "./planning/clause-ir/definitions.js";
+export type { Definition } from "./planning/clause-ir/definitions.js";
+export type { Clause, LiteralFilter } from "./planning/clause-ir/normalize.js";
+
+export { linearStep, strictClosure } from "./planning/clause-ir/walk.js";
+export type { LinearStep } from "./planning/clause-ir/walk.js";
+
+export type {
+  SqlPlan,
+  CTE,
+  Expr,
+  SelectBlock,
+  CompoundArm,
+  ProofStep,
+  DialectProfile,
+} from "./planning/sql-plan.js";
+
+export { planStorage } from "./planning/storage.js";
+export type { Storage } from "./planning/storage.js";
+
+export { specializeClauses } from "./planning/clause-ir/specialize.js";
+export type { ClausePlan, Demand as ClauseDemand } from "./planning/clause-ir/specialize.js";
+export { walkSeeds, linearizeClosure } from "./planning/clause-ir/walk.js";
+export type { SeedJoin } from "./planning/clause-ir/walk.js";
+
+export { buildSqlPlan } from "./planning/build-sql-plan.js";
+export type { PlanRequest } from "./planning/build-sql-plan.js";
+export { emitSqlite, sqliteProfile } from "./planning/sqlite-emitter.js";
+
+export { decodeWitness } from "./planning/witness.js";
+export type { PhysicalType, ProofTerm } from "./planning/sql-plan.js";
+
+export { planArguments } from "./planning/arguments.js";
+
+export { expandRuntimeRules } from "./runtime-context.js";
+
+export { createSqliteLowering } from "./planning/sqlite-lowering.js";

@@ -4,10 +4,8 @@ import {
   createSqliteProgramEvaluationAsync,
   type RuntimeOptions,
 } from "./sql-engine.js";
-import {
-  withCompilerObserver,
-  type SelectedLoweringArtifacts,
-} from "./planning/compiler-stages.js";
+import { withCompilerObserver } from "./planning/compiler-stages.js";
+import type { SqlPlan } from "./planning/sql-plan.js";
 import type { ProgramDefinition } from "./public-contract.js";
 import type { Fact, Rule } from "./types.js";
 import { NodeSqliteAdapter } from "./store/node-adapter.js";
@@ -149,15 +147,14 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     querySpy.mockClear();
     expect(await evaluation.check(query)).toBe(true);
     expect(querySpy.mock.calls).toHaveLength(1);
-    expect(querySpy.mock.calls[0][0]).toContain(
-      layout === "split" ? 'WITH RECURSIVE "direct_reachability_walk"' : "reachability_0_walk",
-    );
+    expect(querySpy.mock.calls[0][0]).toContain("WITH RECURSIVE");
+    expect(querySpy.mock.calls[0][0]).toContain("verdict_walk_0");
     querySpy.mockClear();
     const proof = await evaluation.prove(query);
     expect(proof.result).toBe(true);
     expect(proof.evidence).not.toBeNull();
     expect(querySpy.mock.calls).toHaveLength(1);
-    expect(querySpy.mock.calls[0][0]).toContain("reachability_0_walk");
+    expect(querySpy.mock.calls[0][0]).toContain("verdict_walk_0");
     if (proof.evidence === null) throw Error("Expected complete source proof");
     expect(
       validateSuccessfulEvidence({
@@ -1064,32 +1061,41 @@ it("partitions SQLite identity-ordering validation rows before decoding proof pa
       },
       { adapter, getCapabilities: () => store.getCapabilities() },
     );
-    let selected: SelectedLoweringArtifacts | undefined;
+    let selected: SqlPlan | undefined;
     const proof = withCompilerObserver(
       {
         enter() {},
         exit() {},
-        selectedLowering(artifacts) {
-          selected = artifacts;
+        artifact(stage, value) {
+          if (stage === "lowering.sql-plan") selected = value as SqlPlan;
         },
       },
       () => evaluation.prove(query),
     );
     expect(proof.result).toBe(true);
     expect(proof.evidence).not.toBeNull();
-    const diagnostic = selected?.rendered.diagnostic;
-    if (diagnostic?.validation.kind !== "identity-ordering")
-      throw Error("Expected a validation marker for identity ordering");
-
-    const { markerColumn, markerIndex, payloadIndices, rowWidth } = diagnostic.validation;
-    expect(diagnostic.physicalColumns[markerIndex]).toBe(markerColumn);
-    expect(rowWidth).toBe(diagnostic.physicalColumns.length);
-    expect(payloadIndices.map((index) => diagnostic.physicalColumns[index])).toEqual(
-      diagnostic.payloadColumns,
-    );
-    expect([...payloadIndices, markerIndex].sort((a, b) => a - b)).toEqual(
-      Array.from({ length: rowWidth }, (_, index) => index),
-    );
+    const validation = selected?.validation;
+    expect(validation).toEqual({
+      markerColumn: "invalid_identity_operand",
+      markerIndex: 0,
+      payloadIndices: [1],
+      rowWidth: 2,
+    });
+    expect(selected?.body).toMatchObject({
+      op: "compound",
+      arms: [
+        {
+          body: {
+            block: { projection: [{ name: "invalid_identity_operand" }, { name: "proof_steps" }] },
+          },
+        },
+        {
+          body: {
+            block: { projection: [{ name: "invalid_identity_operand" }, { name: "proof_steps" }] },
+          },
+        },
+      ],
+    });
 
     store.insert({ name: "seed", terms: [{ kind: "identity", type: "User", id: "alice" }] });
     expect(() => evaluation.check(query)).toThrow();

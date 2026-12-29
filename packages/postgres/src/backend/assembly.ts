@@ -13,7 +13,6 @@ import type {
   PolicyPreparation,
   SqlCompilation,
   SqlCompositionRequest,
-  PrepareCorrelatedSql,
   PostgresPhysicalType,
   SqlFragment,
 } from "@useverdict/engine/internal";
@@ -154,7 +153,7 @@ function assemblePostgres<P extends object>(
               request,
               mappings,
               hasMappedAllow,
-              prepareCorrelatedPostgresDecision,
+              undefined,
               (name, ref, type, physicalType) => {
                 const [schema, table] = parseTable(name, capabilities.useSearchPath);
                 const [key, qualifier, qualifierSchema] = ref.split(".").reverse();
@@ -194,21 +193,6 @@ function assemblePostgres<P extends object>(
     capabilities: { execution: "async", facts: "read-only", transactions: "caller-owned" },
   };
 }
-
-/** Prepare separate checks so resource-first lowering can see the positive allow graph. */
-const prepareCorrelatedPostgresDecision: PrepareCorrelatedSql<PostgresBackendTypes> = (
-  query,
-  prepare,
-) => {
-  if (query.name !== "authorize") return { kind: "single", statement: prepare(query) };
-  const { terms } = query;
-  const allow = prepare({ name: "allow", terms });
-  if (allow.executable.sql === "FALSE") return { kind: "single", statement: allow };
-  const deny = prepare({ name: "deny", terms });
-  return deny.executable.sql === "FALSE"
-    ? { kind: "single", statement: allow }
-    : { kind: "allow-with-deny", allow, deny };
-};
 
 function parseTable(name: string, useSearchPath?: boolean): [string, string] {
   const parts = name.match(/"(?:[^"]|"")*"|[\p{L}_][\p{L}\p{M}\p{N}_$]*/gu);

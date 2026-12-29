@@ -1,4 +1,4 @@
-import type { GroundType, TermType } from "./planning/goal-ir/types.js";
+import type { GroundType, TermType } from "./planning/query-types.js";
 
 export function primitiveQualifierType(name: string): GroundType | undefined {
   if (name === "int") return { kind: "constant", valueType: "number" };

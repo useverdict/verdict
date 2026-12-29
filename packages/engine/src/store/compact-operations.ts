@@ -172,7 +172,10 @@ function* prepareCodec(
   return codec;
 }
 
-export function* compactLayout(layout: CompactLayout): SplitProgram<StoreCapabilities["layout"]> {
+export function* compactLayout(
+  layout: CompactLayout,
+  previous?: StoreCapabilities["layout"],
+): SplitProgram<StoreCapabilities["layout"]> {
   if (layout === "single-table")
     return {
       kind: layout,
@@ -183,15 +186,28 @@ export function* compactLayout(layout: CompactLayout): SplitProgram<StoreCapabil
       terms: compactTermColumns(3),
     };
   const rows = yield query("SELECT name, arity FROM fact_predicates ORDER BY name, arity");
-  return {
-    kind: layout,
-    tables: rows.map((row) => ({
-      predicate: { name: String(row.name), arity: Number(row.arity) },
-      table: tableName(String(row.name), Number(row.arity)),
-      factIdColumn: "rowid",
-      terms: compactTermColumns(Number(row.arity)),
-    })),
-  };
+  const tables: Extract<StoreCapabilities["layout"], { kind: "split-table" }>["tables"][number][] =
+    [];
+  for (const row of rows) {
+    const predicate = { name: String(row.name), arity: Number(row.arity) };
+    const table = tableName(predicate.name, predicate.arity);
+    const terms = compactTermColumns(predicate.arity);
+    const codes: (number | null)[] = [];
+    const prior =
+      previous?.kind === "split-table" ? previous.tables.find((t) => t.table === table) : undefined;
+    for (const { typeCode } of terms) {
+      const values = yield query(`SELECT DISTINCT ${typeCode} AS code FROM ${table} LIMIT 2`);
+      codes.push(
+        values.length === 1
+          ? Number(values[0].code)
+          : values.length === 0
+            ? (prior?.typeCodes?.[codes.length] ?? null)
+            : null,
+      );
+    }
+    tables.push({ predicate, table, terms, factIdColumn: "rowid", typeCodes: codes });
+  }
+  return { kind: layout, tables };
 }
 
 export function compactTermDefinitions(

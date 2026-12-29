@@ -1,77 +1,77 @@
 SELECT
-  E'identity:Document'::text AS t0_tag,
-  g0."document_id" AS t0_value
+  'identity:Document' AS "t0_tag",
+  "r2"."t0_value" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "document_id",
-      "project_id"
+      "s1"."document_id" AS "t0_value",
+      "s1"."project_id" AS "t1_value"
     FROM
-      "public"."project_documents"
+      "public"."project_documents" AS "s1"
     WHERE
-      "document_id" IS NOT NULL
-      AND "project_id" IS NOT NULL
-  ) AS g0
+      "s1"."document_id" IS NOT NULL
+      AND "s1"."project_id" IS NOT NULL
+  ) AS "r2"
   CROSS JOIN (
     SELECT
-      arm."actor_id" AS c0,
-      arm."project_id" AS c1
+      "r4"."t0_value" AS "t0_value",
+      "r4"."t2_value" AS "t1_value"
     FROM
       (
         SELECT DISTINCT
-          "actor_id",
-          "role",
-          "project_id"
+          "s3"."actor_id" AS "t0_value",
+          "s3"."role" AS "t1_value",
+          "s3"."project_id" AS "t2_value"
         FROM
-          "public"."project_roles"
+          "public"."project_roles" AS "s3"
         WHERE
-          "actor_id" IS NOT NULL
-          AND "role" IS NOT NULL
-          AND "project_id" IS NOT NULL
-      ) AS arm
+          "s3"."actor_id" IS NOT NULL
+          AND "s3"."role" IS NOT NULL
+          AND "s3"."project_id" IS NOT NULL
+      ) AS "r4"
     WHERE
-      arm."role" = 'admin'::text
+      "r4"."t1_value" = 'admin'
     UNION ALL
     SELECT
-      arm."actor_id" AS c0,
-      arm."project_id" AS c1
+      "r6"."t0_value" AS "t0_value",
+      "r6"."t2_value" AS "t1_value"
     FROM
       (
         SELECT DISTINCT
-          "actor_id",
-          "role",
-          "project_id"
+          "s5"."actor_id" AS "t0_value",
+          "s5"."role" AS "t1_value",
+          "s5"."project_id" AS "t2_value"
         FROM
-          "public"."project_roles"
+          "public"."project_roles" AS "s5"
         WHERE
-          "actor_id" IS NOT NULL
-          AND "role" IS NOT NULL
-          AND "project_id" IS NOT NULL
-      ) AS arm
+          "s5"."actor_id" IS NOT NULL
+          AND "s5"."role" IS NOT NULL
+          AND "s5"."project_id" IS NOT NULL
+      ) AS "r6"
     WHERE
-      arm."role" = 'admin'::text
+      "r6"."t1_value" = 'admin'
     UNION ALL
     SELECT
-      arm."actor_id" AS c0,
-      arm."project_id" AS c1
+      "r8"."t0_value" AS "t0_value",
+      "r8"."t2_value" AS "t1_value"
     FROM
       (
         SELECT DISTINCT
-          "actor_id",
-          "role",
-          "project_id"
+          "s7"."actor_id" AS "t0_value",
+          "s7"."role" AS "t1_value",
+          "s7"."project_id" AS "t2_value"
         FROM
-          "public"."project_roles"
+          "public"."project_roles" AS "s7"
         WHERE
-          "actor_id" IS NOT NULL
-          AND "role" IS NOT NULL
-          AND "project_id" IS NOT NULL
-      ) AS arm
+          "s7"."actor_id" IS NOT NULL
+          AND "s7"."role" IS NOT NULL
+          AND "s7"."project_id" IS NOT NULL
+      ) AS "r8"
     WHERE
-      arm."role" = 'editor'::text
-  ) AS g1
+      "r8"."t1_value" = 'editor'
+  ) AS "r9"
 WHERE
-  g1.c0 = $1::text
-  AND g1.c1 = g0."project_id"
+  "r9"."t1_value" = "r2"."t1_value"
+  AND "r9"."t0_value" = $1::text
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"}]

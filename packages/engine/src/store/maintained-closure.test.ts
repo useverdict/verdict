@@ -6,7 +6,7 @@ import type { SqliteMaintenancePolicy } from "./sqlite-maintenance.js";
 import { SqliteFactStore } from "./sqlite.js";
 import { SqliteSplitFactStore } from "./sqlite-split.js";
 import { createEvaluationTermCodec } from "./identity-codec.js";
-import type { MaintainedClosureGraph } from "../planning/goal-ir/maintained-closure.js";
+import type { MaintainedClosureGraph } from "../planning/maintained-closure.js";
 import type { Fact, GroundTerm } from "../types.js";
 const descriptor: MaintainedClosureGraph["descriptor"] = {
   version: "structural-closure-graph-v1",

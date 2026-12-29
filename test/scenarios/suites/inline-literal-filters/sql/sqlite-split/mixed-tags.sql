@@ -1,35 +1,29 @@
 SELECT
-  "r5"."t1_typeCode" AS "t0_typeCode",
+  "s1"."t3_type_code" AS "t0_typeCode",
   CASE
-    WHEN "r5"."t1_typeCode" = 3 THEN CAST(CAST("r5"."t1_val" AS INTEGER) AS TEXT)
-    ELSE "r5"."t1_val"
+    WHEN "s1"."t3_type_code" = 3 THEN printf('%lld', "s1"."t3_val")
+    ELSE "s1"."t3_val"
   END AS "t0_val"
 FROM
-  (
-    SELECT
-      "r8"."t1_type_code" AS "t0_typeCode",
-      "r8"."t1_val" AS "t0_val",
-      "r8"."t3_type_code" AS "t1_typeCode",
-      "r8"."t3_val" AS "t1_val"
-    FROM
-      (
-        SELECT
-          "r7"."column1" AS "t0_typeCode",
-          "r7"."column2" AS "t0_val"
-        FROM
-          (
-            VALUES
-              (1, '1'),
-              (3, 1)
-          ) AS "r7"
-      ) AS "r6",
-      "fact_rank_3" AS "r8"
-    WHERE
-      "r8"."t1_type_code" IS 18
-      AND "r8"."t1_val" IS ?1
-      AND "r6"."t0_typeCode" IS "r8"."t2_type_code"
-      AND "r6"."t0_val" IS "r8"."t2_val"
-      AND 1
-  ) AS "r5"
+  "fact_rank_3" AS "s1"
+WHERE
+  "s1"."t2_type_code" = 1
+  AND "s1"."t2_val" = '1'
+  AND "s1"."t1_type_code" = 18
+  AND "s1"."t1_val" = ?1
+UNION ALL
+SELECT
+  "s2"."t3_type_code" AS "t0_typeCode",
+  CASE
+    WHEN "s2"."t3_type_code" = 3 THEN printf('%lld', "s2"."t3_val")
+    ELSE "s2"."t3_val"
+  END AS "t0_val"
+FROM
+  "fact_rank_3" AS "s2"
+WHERE
+  "s2"."t2_type_code" = 3
+  AND "s2"."t2_val" = 1
+  AND "s2"."t1_type_code" = 18
+  AND "s2"."t1_val" = ?1
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

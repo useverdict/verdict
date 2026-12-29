@@ -146,7 +146,8 @@ it("falls back when a mapped resource walk cannot fit the bind budget", () => {
   );
   expect(statements).toHaveLength(1);
   expect(statements[0].parameters.length).toBeLessThanOrEqual(3);
-  expect(statements[0].parameters).toEqual(["alice", "read"]);
+  expect(statements[0].parameters).toEqual(["alice"]);
+  expect(statements[0].sql).toContain("'read'");
 });
 
 it("reuses typed context SQL for empty and populated multi-column inputs", async () => {
@@ -184,3 +185,109 @@ it("reuses typed context SQL for empty and populated multi-column inputs", async
     await db.close();
   }
 });
+
+it("preserves helper restrictions and request producers during membership planning", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(
+      "CREATE TABLE members(id text); INSERT INTO members VALUES ('guest'); CREATE TABLE edges(src text,dst text)",
+    );
+    const policy = parseAndCompileProgram(`@database("postgres")
+    @table("members",id:"text") declare member(string);
+    @table("edges",src:"text",dst:"text") declare edge(string,string);
+    role("admin");
+    eligible(x) if member(x) and role(x);
+    path(x,y) if edge(x,y);
+    path(x,y) if edge(x,z) and path(z,y);`);
+    const variable = (name: string) => ({ kind: "variable" as const, name });
+    const constant = (value: string) => ({ kind: "constant" as const, value });
+    const predicate = (name: string, ...terms: ReturnType<typeof variable>[]) => ({
+      kind: "predicate" as const,
+      predicate: { name, terms },
+    });
+    const program = createPostgresPolicyEvaluator(
+      {
+        rules: [
+          ...policy.clauses,
+          {
+            head: { name: "permitted", terms: [variable("x"), variable("y")] },
+            body: {
+              kind: "predicate",
+              predicate: { name: "eq", terms: [variable("x"), constant("admin")] },
+            },
+          },
+          {
+            head: { name: "ok", terms: [variable("x")] },
+            body: {
+              kind: "and",
+              conditions: [
+                predicate("member", variable("x")),
+                predicate("permitted", variable("x"), variable("x")),
+              ],
+            },
+          },
+        ],
+      },
+      {
+        adapter: testPostgresAdapter(db),
+        sources: createFactSources(policy, "postgres"),
+      },
+    );
+    const guest = constant("guest");
+    expect(await program.check({ name: "ok", terms: [guest] })).toBe(false);
+    expect(
+      await program.check(
+        { name: "eligible", terms: [guest] },
+        { contextFacts: [{ name: "role", terms: [guest] }] },
+      ),
+    ).toBe(true);
+    const path = { name: "path", terms: [constant("a"), constant("b")] };
+    expect(await program.check(path, { contextFacts: [path] })).toBe(true);
+    expect(await program.check(path)).toBe(false);
+  } finally {
+    await db.close();
+  }
+});
+
+it.each(['"other"."documents"."id"', '"public"."other"."id"'])(
+  "rejects an outer column %s that contradicts its table assertion",
+  (column) => {
+    const capabilities = createPostgresCapabilities({
+      sources: [
+        {
+          predicate: "document",
+          schema: "public",
+          table: "documents",
+          primaryKey: "id",
+          terms: [
+            { column: "id", type: { kind: "identity", type: "Document" }, physicalType: "text" },
+          ],
+        },
+      ],
+    });
+    const compiler = createPostgresCompiler(
+      { rules: [] },
+      {
+        getCapabilities: () => ({
+          ...capabilities,
+          composition: {
+            kind: "exists",
+            position: 0,
+            physicalType: "text",
+            column,
+            withTable: "public.documents",
+          },
+        }),
+      },
+    );
+    expect(() =>
+      compiler.compile(
+        {
+          name: "document",
+          terms: [{ kind: "identity", type: "Document", id: "leaf" }],
+        },
+        { result: "check" },
+      ),
+    ).toThrow(/matching @table and @primary_key/);
+  },
+);

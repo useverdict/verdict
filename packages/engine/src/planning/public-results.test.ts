@@ -2,9 +2,9 @@ import { expect, it } from "vitest";
 import { NodeSqliteAdapter } from "../store/node-adapter.js";
 import { SqliteFactStore } from "../store/sqlite.js";
 import type { Condition, GroundTerm, Query, Rule } from "../types.js";
-import { compileProgram, deriveSemanticCacheIdentity, specialize } from "./goal-ir/index.js";
+import { compileProgram, deriveSemanticCacheIdentity, specialize } from "./query.js";
 import { createExperimentalRuntime } from "./execution/execute.js";
-import { createRelationalLowering } from "./relational-lowering.js";
+import { createSqliteLowering } from "./sqlite-lowering.js";
 import type { StoreCapabilities } from "./contracts.js";
 import { formatPublicResult } from "./public-results.js";
 
@@ -129,8 +129,8 @@ it("does not share SQL identities between public bags and experiment sets", () =
     caps,
   );
   if (plan.kind !== "ok") throw Error(plan.reason);
-  const publicMode = createRelationalLowering("B0", { enumeration: "public-bag" });
-  const standard = createRelationalLowering();
+  const publicMode = createSqliteLowering({ rules: [] });
+  const standard = createSqliteLowering({ rules: [] }, "typed-set");
   expect(publicMode.deriveSqlCacheIdentity(plan.plan, caps)).not.toEqual(
     standard.deriveSqlCacheIdentity(plan.plan, caps),
   );
@@ -728,7 +728,7 @@ function execute(
     compileProgram,
     specialize,
     deriveSemanticCacheIdentity,
-    ...createRelationalLowering("B0", { enumeration }),
+    ...createSqliteLowering({ rules }, enumeration),
     adapter,
     cacheMode: "both",
   });

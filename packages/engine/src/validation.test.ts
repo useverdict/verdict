@@ -128,7 +128,7 @@ describe("reserved identity types", () => {
 
 describe("reserved identities in direct policy inputs", () => {
   it("rejects reserved identity literals", async () => {
-    const { compileProgram } = await import("./planning/goal-ir/compile-program.js");
+    const { compileProgram } = await import("./planning/query.js");
     expect(() =>
       compileProgram({
         rules: [{ head: { name: "p", terms: [{ kind: "identity", type: "Integer", id: "a" }] } }],

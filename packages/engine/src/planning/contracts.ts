@@ -1,3 +1,4 @@
+import type { FactSource } from "../fact-source.js";
 import type { SqlCompositionShape } from "../sql-composition.js";
 import type { Bindings, Fact, GroundTerm, Query, Rule, Term } from "../types.js";
 import type { EvaluationTermCodec, IdentityCodecSnapshot } from "../store/identity-codec.js";
@@ -12,16 +13,16 @@ import type {
   NodeId,
   PlanOutcome,
   ProgramLiteral,
-  ProgramPlan,
+  ClauseProgram,
   PredicateKey,
   QuerySlotId,
   QuerySlotValues,
   ResultRequirements,
-  SemanticPlan,
+  PreparedQuery,
   SpecializationIdentity,
   SpecializeInput,
   TermType,
-} from "./goal-ir/types.js";
+} from "./query-types.js";
 
 export type EncodedComponent = "typeCode" | "val";
 export type SqlValue = string | number | bigint | null | Uint8Array;
@@ -67,6 +68,7 @@ export type SqlBackend<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly encodeContextArray?: (
     reference: Extract<ParameterReference<B["component"]>, { kind: "context-array" }>,
     capabilities: B["capabilities"],
+    encoding: B["encoding"],
   ) => { readonly kind: "ok"; readonly value: B["value"] } | Failure;
   /** A change retires all SQL templates owned by this cache, even when individual identities differ. */
   readonly cacheScope?: (capabilities: B["capabilities"]) => unknown;
@@ -105,6 +107,8 @@ export type StoreCapabilities = BackendCapabilities & {
           readonly sql?: string;
           /** Trusted mapped scan exposing the declared term columns with residual validation and possible duplicates. */
           readonly mappedScanSql?: string;
+          readonly sources?: readonly FactSource[];
+          readonly typeCodes?: readonly (number | null)[];
           /** Positions that can contain identities in any mapped source arm. */
           readonly mappedIdentityPositions?: readonly boolean[];
           readonly factIdColumn: string | null;
@@ -126,7 +130,7 @@ export type StoreCapabilities = BackendCapabilities & {
 };
 
 export type Specialize<B extends SqlBackendTypes = SqliteBackendTypes> = (
-  policy: ProgramPlan,
+  policy: ClauseProgram,
   input: SpecializeInput,
   capabilities: B["capabilities"],
 ) => PlanOutcome;
@@ -306,7 +310,7 @@ export type LoweringResult<B extends SqlBackendTypes = SqliteBackendTypes> =
   | { readonly kind: "ok"; readonly executable: Executable<B> }
   | (Failure & { readonly kind: "invalid" | "unsupported" });
 export type SqlLowering<B extends SqlBackendTypes = SqliteBackendTypes> = (
-  plan: SemanticPlan,
+  plan: PreparedQuery,
   capabilities: B["capabilities"],
   encoding?: B["encoding"],
 ) => LoweringResult<B>;
@@ -337,7 +341,7 @@ export type CacheIdentityOutcome<Identity> =
  * can skip specialization without relying on a partial query-shaped key.
  */
 export type DeriveSemanticCacheIdentity<B extends SqlBackendTypes = SqliteBackendTypes> = (
-  policy: ProgramPlan,
+  policy: ClauseProgram,
   input: SpecializeInput,
   capabilities: B["capabilities"],
 ) => CacheIdentityOutcome<SemanticCacheIdentity>;
@@ -347,14 +351,14 @@ export type DeriveSemanticCacheIdentity<B extends SqlBackendTypes = SqliteBacken
  * skip lowering while retaining the renderer and rewrite configuration.
  */
 export type DeriveSqlCacheIdentity<B extends SqlBackendTypes = SqliteBackendTypes> = (
-  plan: SemanticPlan,
+  plan: PreparedQuery,
   capabilities: B["capabilities"],
   encoding?: B["encoding"],
 ) => CacheIdentityOutcome<SqlCacheIdentity>;
 
 export type ExecutionLimits = { readonly maxRows: number; readonly timeoutMs: number };
 export type Execute = (input: {
-  readonly plan: SemanticPlan;
+  readonly plan: PreparedQuery;
   readonly values: QuerySlotValues;
   readonly capabilities: StoreCapabilities;
   readonly limits: ExecutionLimits;
@@ -374,7 +378,7 @@ export type RuntimeDependencies<B extends SqlBackendTypes = SqliteBackendTypes> 
 export type ExperimentalRuntime<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly compileProgram: CompileProgram;
   readonly evaluate: (input: {
-    readonly policy: ProgramPlan;
+    readonly policy: ClauseProgram;
     readonly query: Immutable<Query>;
     readonly result: SpecializeInput["result"];
     readonly capabilities: B["capabilities"];

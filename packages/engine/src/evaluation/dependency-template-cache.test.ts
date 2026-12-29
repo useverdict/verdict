@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileProgram } from "../planning/goal-ir/compile-program.js";
+import { compileProgram } from "../planning/query.js";
 import type { StoreCapabilities } from "../planning/contracts.js";
 import type { Condition, Query, Rule } from "../types.js";
 import { constant } from "../types.js";

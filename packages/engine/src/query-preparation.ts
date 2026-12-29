@@ -1,7 +1,7 @@
-import { specializeSource } from "./planning/goal-ir/specialize.js";
-import { analyzeSourcePlan } from "./planning/goal-ir/dependency-analysis.js";
-import { resolveDependencyConditions } from "./planning/goal-ir/dependency-conditions.js";
-import type { ProgramPlan, Immutable, PredicateKey, Diagnostic } from "./planning/goal-ir/types.js";
+import { specializeSource } from "./planning/query.js";
+import { analyzeSourcePlan } from "./planning/dependency-analysis.js";
+import { resolveDependencyConditions } from "./planning/dependency-conditions.js";
+import type { ClauseProgram, Immutable, PredicateKey, Diagnostic } from "./planning/query-types.js";
 import type { SqlPreparationStages, SqlRuntimeInput } from "./planning/execution/execute.js";
 import type { ProgramDefinition, Query, EvaluationOptions, RuntimeOptions, Fact } from "./index.js";
 import type {
@@ -11,7 +11,7 @@ import type {
   ParameterReference,
   OutputMapping,
 } from "./planning/contracts.js";
-import { compileProgram } from "./planning/goal-ir/compile-program.js";
+import { compileProgram } from "./planning/query.js";
 
 import { createSqlPreparationStages, isFailure } from "./planning/execution/execute.js";
 import { DependencyTemplateCache } from "./evaluation/dependency-template-cache.js";
@@ -48,7 +48,7 @@ export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
 
 /** Policy-owned preparation and request capture, with no executor dependency. */
 export type PolicyPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = {
-  readonly policy: ProgramPlan;
+  readonly policy: ClauseProgram;
   readonly runtimeConstants?: readonly string[];
   readonly dependencyCache: DependencyTemplateCache;
   readonly stages: SqlPreparationStages<B>;
