@@ -514,18 +514,18 @@ declare document(Document);`;
   );
 });
 
-describe("invariant semantics", () => {
+describe("verify semantics", () => {
   it("allows universally quantified variables", () => {
     expect(
       semanticDiagnosticsFor(
-        '@profile("general") declare owns(User, Document); invariant "ownership" { assume a = b if owns(a: User, d: Document) and owns(b, d); assert not owns(u: User, d: Document) if owns(v: User, d); }',
+        '@profile("general") declare owns(User, Document); verify "ownership" { assume a = b if owns(a: User, d: Document) and owns(b, d); assert not owns(u: User, d: Document) if owns(v: User, d); }',
       ),
     ).toEqual([]);
   });
 
   it("checks predicate arity in assumptions and conditional assertions", () => {
     const diagnostics = semanticDiagnosticsFor(
-      'invariant "arity" { assume p(a,b,c,d) if q(); assert p(a,b,c,d) if q(); }',
+      'verify "arity" { assume p(a,b,c,d) if q(); assert p(a,b,c,d) if q(); }',
     );
     expect(
       diagnostics.filter((d) =>
@@ -537,40 +537,26 @@ describe("invariant semantics", () => {
   it("accepts conjunctive and disjunctive assume constraints", () => {
     expect(
       semanticDiagnosticsFor(
-        '@profile("general") declare p(User); declare q(User); invariant "mix" { assume p(a) and q(a); assume (p(a) or q(a)) if p(a: User); assert not p(a) if q(a); }',
+        '@profile("general") declare p(User); declare q(User); verify "mix" { assume p(a) and q(a); assume (p(a) or q(a)) if p(a: User); assert not p(a) if q(a); }',
       ),
     ).toEqual([]);
   });
 
-  it("rejects top-level assumptions by default", () => {
-    const diagnostics = semanticDiagnosticsFor(
-      '@profile("general") declare p(User); assume p(User:a); invariant "a" { assert p(User:a); }',
-    );
-    expect(diagnostics).toContainEqual(
-      expect.objectContaining({
-        code: "top-level-assumption",
-        severity: DiagnosticSeverity.Error,
-        message: expect.stringContaining(
-          "opt in with '// @verdict:validate top_level_assumptions=allow'",
-        ),
-      }),
-    );
+  it("accepts top-level assumptions without diagnostics", () => {
+    expect(
+      semanticDiagnosticsFor(
+        '@profile("general") declare p(User); assume p(User:a); verify "a" { assert p(User:a); }',
+      ),
+    ).toEqual([]);
   });
 
-  it("clears top-level assumption errors with the allow directive", () => {
-    const diagnostics = semanticDiagnosticsFor(
-      '// @verdict:validate top_level_assumptions=allow\n@profile("general") declare p(User); assume p(User:a); invariant "a" { assert p(User:a); }',
-    );
-    expect(diagnostics.filter((d) => d.code === "top-level-assumption")).toEqual([]);
-  });
-
-  it("surfaces invariant validation errors with stable codes", () => {
+  it("surfaces verify block validation errors with stable codes", () => {
     const diagnostics = semanticDiagnosticsFor(`
       @profile("general")
       declare p(User);
       declare q(Document);
-      invariant "empty" {}
-      invariant "invalid" {
+      verify "empty" {}
+      verify "invalid" {
         assert missing(u);
         assert q(d: User);
         assert p(u: User) if q(u: Document);
@@ -578,7 +564,7 @@ describe("invariant semantics", () => {
       }
     `);
     const codes = diagnostics.map((d) => d.code);
-    expect(codes).toContain("empty-invariant");
+    expect(codes).toContain("empty-verify");
     expect(codes).toContain("undefined-predicate");
     expect(codes).toContain("argument-type-mismatch");
     expect(codes).toContain("conflicting-variable-type");

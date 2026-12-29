@@ -37,8 +37,9 @@ const writePolicies = (base: string, head: string) => {
 };
 
 describe("verdict diff", () => {
-  it("exits 0 for a passing refactor", async () => {
-    const { dir, baseFile, headFile } = writePolicies(basePolicy, passingHeadPolicy);
+  it("exits 0 when a top-level assumption makes the policies equivalent", async () => {
+    const head = leakingHeadPolicy + "assume owner(u, d) if editor(u, d);\n";
+    const { dir, baseFile, headFile } = writePolicies(basePolicy, head);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
     try {
       await command.run!({ args: { base: baseFile, head: headFile, json: true } } as never);

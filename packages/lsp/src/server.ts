@@ -74,6 +74,7 @@ export function startServer(options: ServerOptions): void {
       capabilities: {
         textDocumentSync: TextDocumentSyncKind.Incremental,
         documentFormattingProvider: true,
+        hoverProvider: true,
       },
     };
   });
@@ -115,6 +116,11 @@ export function startServer(options: ServerOptions): void {
       diagnostics: state.getDiagnostics(),
     });
   });
+
+  connection.onHover(
+    ({ textDocument, position }) =>
+      documentStates.get(textDocument.uri)?.getHover(position) ?? null,
+  );
 
   /**
    * Format the document using verdict-fmt.

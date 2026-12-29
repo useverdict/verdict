@@ -34,7 +34,7 @@ module.exports = grammar({
         choice(
           $._statement,
           $.test_block,
-          $.invariant_block,
+          $.verify_block,
           $.assume_statement,
           $.database_directive,
           $.profile_directive,
@@ -69,7 +69,7 @@ module.exports = grammar({
                 "query",
                 "const",
                 "let",
-                "invariant",
+                "verify",
                 "assume",
               ),
               $.label,
@@ -150,7 +150,7 @@ module.exports = grammar({
             "query",
             "const",
             "let",
-            "invariant",
+            "verify",
             "assume",
           ),
           $.pred_name,
@@ -180,17 +180,17 @@ module.exports = grammar({
 
     test_block: ($) => seq("test", $.string, "{", repeat($._statement), "}"),
     // Trailing `;` matches `test_block`: both blocks close at `}` without one.
-    invariant_block: ($) =>
+    verify_block: ($) =>
       seq(
-        "invariant",
+        "verify",
         $.string,
         "{",
-        repeat(choice($.assume_statement, alias($.invariant_assertion, $.assertion_statement))),
+        repeat(choice($.assume_statement, alias($.verify_assertion, $.assertion_statement))),
         "}",
       ),
     assume_statement: ($) =>
       seq("assume", field("constraint", $.body), optional(seq("if", $.body)), optional(";")),
-    invariant_assertion: ($) =>
+    verify_assertion: ($) =>
       seq("assert", optional("not"), $.predicate, optional(seq("if", $.body)), optional(";")),
 
     assertion_statement: ($) =>
@@ -222,7 +222,7 @@ module.exports = grammar({
                 "query",
                 "const",
                 "let",
-                "invariant",
+                "verify",
                 "assume",
               ),
               $.label,
@@ -250,7 +250,7 @@ module.exports = grammar({
                 "query",
                 "const",
                 "let",
-                "invariant",
+                "verify",
                 "assume",
               ),
               $.label,
@@ -275,7 +275,7 @@ module.exports = grammar({
             "query",
             "const",
             "let",
-            "invariant",
+            "verify",
             "assume",
           ),
           $.pred_name,
@@ -301,7 +301,7 @@ module.exports = grammar({
       prec(
         -1,
         seq(
-          alias(choice($.identifier, $._underscore_name, "invariant", "assume"), $.var_name),
+          alias(choice($.identifier, $._underscore_name, "verify", "assume"), $.var_name),
           optional(
             seq(
               ":",
@@ -362,7 +362,7 @@ module.exports = grammar({
             "query",
             "const",
             "let",
-            "invariant",
+            "verify",
             "assume",
           ),
           $.pred_name,
@@ -389,7 +389,7 @@ module.exports = grammar({
             "query",
             "const",
             "let",
-            "invariant",
+            "verify",
             "assume",
           ),
           $.pred_name,
@@ -418,7 +418,7 @@ module.exports = grammar({
       prec(
         -1,
         seq(
-          alias(choice($.identifier, $._underscore_name, "invariant", "assume"), $.var_name),
+          alias(choice($.identifier, $._underscore_name, "verify", "assume"), $.var_name),
           optional($._qualifier),
         ),
       ),
@@ -438,7 +438,7 @@ module.exports = grammar({
         "query",
         "const",
         "let",
-        "invariant",
+        "verify",
         "assume",
       ),
     identifier: (_) => /[a-z][a-zA-Z0-9_]*/,

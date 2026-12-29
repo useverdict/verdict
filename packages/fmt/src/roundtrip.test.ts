@@ -30,12 +30,12 @@ function parseToAst(source: string) {
 
 const roundtripCases = [
   [
-    "invariant with conditional assumptions and assertions",
-    'invariant "ownership" { assume a=b if owns(a:User,d:Document) and owns(b,d); assert not owns(u:User,_) if not member(u); }',
+    "verify block with conditional assumptions and assertions",
+    'verify "ownership" { assume a=b if owns(a:User,d:Document) and owns(b,d); assert not owns(u:User,_) if not member(u); }',
   ],
   [
-    "invariant with conjunctive and disjunctive assume constraints",
-    'invariant "mix" { assume p(a) and q(a); assume (p(a) or q(a)) if p(a); assert not p(a) if q(a); }',
+    "verify block with conjunctive and disjunctive assume constraints",
+    'verify "mix" { assume p(a) and q(a); assume (p(a) or q(a)) if p(a); assert not p(a) if q(a); }',
   ],
   [
     "advisory fact declarations",

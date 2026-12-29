@@ -136,16 +136,16 @@ export type ClauseNode = {
   span: Span;
 };
 
-export type InvariantStatement = {
+export type VerifyStatement = {
   kind: "assume" | "assert";
   constraint: BodyNode;
   body?: BodyNode;
   span: Span;
 };
-export type InvariantBlockNode = {
-  kind: "invariant-block";
+export type VerifyBlockNode = {
+  kind: "verify-block";
   name: string;
-  statements: InvariantStatement[];
+  statements: VerifyStatement[];
   span: Span;
 };
 
@@ -222,8 +222,8 @@ export type ProgramNode = {
   clauses: ClauseNode[];
   factDeclarations: FactDeclarationNode[];
   tests: TestBlockNode[];
-  invariants?: InvariantBlockNode[];
-  assumptions?: InvariantStatement[];
+  verifications?: VerifyBlockNode[];
+  assumptions?: VerifyStatement[];
   queries: ProgramQueryNode[];
   queryBlocks: QueryBlockNode[];
   assertions: ProgramAssertionNode[];

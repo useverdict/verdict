@@ -21,6 +21,18 @@ const validSource =
   '@profile("authorization")\nhas_role(User:alice, "admin");\n// @verdict:validate mode=program';
 
 describe("DocumentState", () => {
+  it("explains file assumptions only on the top-level assume keyword", () => {
+    const state = new DocumentState(
+      parser,
+      'assume p(a);\nverify "scope" { assume p(a); assert p(a); }',
+    );
+    expect(state.getHover({ line: 0, character: 2 })?.contents).toMatch(
+      /verify.*verdict diff.*not enforced at runtime/,
+    );
+    expect(state.getHover({ line: 0, character: 7 })).toBeNull();
+    expect(state.getHover({ line: 1, character: 18 })).toBeNull();
+  });
+
   it("clears the inferred-settings diagnostic after the settings are declared", () => {
     const source = 'has_role(User:alice, "admin");';
     const state = new DocumentState(parser, source);

@@ -18,7 +18,7 @@
           },
           {
             "type": "SYMBOL",
-            "name": "invariant_block"
+            "name": "verify_block"
           },
           {
             "type": "SYMBOL",
@@ -132,7 +132,7 @@
                       },
                       {
                         "type": "STRING",
-                        "value": "invariant"
+                        "value": "verify"
                       },
                       {
                         "type": "STRING",
@@ -691,7 +691,7 @@
               },
               {
                 "type": "STRING",
-                "value": "invariant"
+                "value": "verify"
               },
               {
                 "type": "STRING",
@@ -960,12 +960,12 @@
         }
       ]
     },
-    "invariant_block": {
+    "verify_block": {
       "type": "SEQ",
       "members": [
         {
           "type": "STRING",
-          "value": "invariant"
+          "value": "verify"
         },
         {
           "type": "SYMBOL",
@@ -988,7 +988,7 @@
                 "type": "ALIAS",
                 "content": {
                   "type": "SYMBOL",
-                  "name": "invariant_assertion"
+                  "name": "verify_assertion"
                 },
                 "named": true,
                 "value": "assertion_statement"
@@ -1052,7 +1052,7 @@
         }
       ]
     },
-    "invariant_assertion": {
+    "verify_assertion": {
       "type": "SEQ",
       "members": [
         {
@@ -1308,7 +1308,7 @@
                       },
                       {
                         "type": "STRING",
-                        "value": "invariant"
+                        "value": "verify"
                       },
                       {
                         "type": "STRING",
@@ -1421,7 +1421,7 @@
                       },
                       {
                         "type": "STRING",
-                        "value": "invariant"
+                        "value": "verify"
                       },
                       {
                         "type": "STRING",
@@ -1516,7 +1516,7 @@
               },
               {
                 "type": "STRING",
-                "value": "invariant"
+                "value": "verify"
               },
               {
                 "type": "STRING",
@@ -1651,7 +1651,7 @@
                 },
                 {
                   "type": "STRING",
-                  "value": "invariant"
+                  "value": "verify"
                 },
                 {
                   "type": "STRING",
@@ -2051,7 +2051,7 @@
               },
               {
                 "type": "STRING",
-                "value": "invariant"
+                "value": "verify"
               },
               {
                 "type": "STRING",
@@ -2202,7 +2202,7 @@
               },
               {
                 "type": "STRING",
-                "value": "invariant"
+                "value": "verify"
               },
               {
                 "type": "STRING",
@@ -2353,7 +2353,7 @@
                 },
                 {
                   "type": "STRING",
-                  "value": "invariant"
+                  "value": "verify"
                 },
                 {
                   "type": "STRING",
@@ -2424,7 +2424,7 @@
         },
         {
           "type": "STRING",
-          "value": "invariant"
+          "value": "verify"
         },
         {
           "type": "STRING",

@@ -7,7 +7,7 @@
  */
 
 import type { Parser, Tree } from "./parser.js";
-import type { TextDocumentContentChangeEvent } from "vscode-languageserver";
+import type { Hover, Position, TextDocumentContentChangeEvent } from "vscode-languageserver";
 import { Diagnostic } from "vscode-languageserver";
 import { extractDiagnostics } from "./diagnostics.js";
 import { extractSemanticDiagnostics } from "./semantic-diagnostics.js";
@@ -87,6 +87,25 @@ export class DocumentState {
       // Full document change — discard old tree entirely.
       this.tree = this.parser.parse(newSource);
     }
+  }
+
+  /** Explain file-wide assumptions only when hovering over their keyword. */
+  getHover(position: Position): Hover | null {
+    for (const statement of this.tree.rootNode.namedChildren) {
+      if (statement.type !== "assume_statement") continue;
+      const { row, column } = statement.startPosition;
+      if (
+        position.line === row &&
+        position.character >= column &&
+        position.character < column + "assume".length
+      ) {
+        return {
+          contents:
+            "Top-level assume applies only to verify blocks and verdict diff. It is not enforced at runtime.",
+        };
+      }
+    }
+    return null;
   }
 
   /**

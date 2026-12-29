@@ -173,7 +173,7 @@ export const diffDefinition = defineCommandDefinition({
   aliases: [],
   summary: "Compare two policy versions for equivalence",
   description:
-    "Check whether two versions of a Verdict policy or program agree across all valid fact states, reporting any widened or narrowed outcomes with minimized counterexamples and regression tests.",
+    "Check whether two versions of a Verdict policy or program agree across all valid fact states, reporting any widened or narrowed outcomes with minimized counterexamples and regression tests. Top-level assume statements from either file constrain the comparison.",
   examples: [
     "verdict diff policy.vd policy.refactored.vd --json",
     "verdict diff --git HEAD policy.vd --predicate authorize/3",

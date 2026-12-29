@@ -273,8 +273,8 @@ it("runs inline tests with local scalar definitions and sequential assignments",
   }
 });
 
-it("reports concrete tests and symbolic invariants together", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "verdict-invariant-test-"));
+it("reports concrete tests and verify blocks together", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "verdict-verify-test-"));
   const file = join(dir, "policy.vd");
   const policy = `
     declare contractor(User);
@@ -288,8 +288,8 @@ it("reports concrete tests and symbolic invariants together", async () => {
     policy +
       `
     test "fixture" { attached(Document:report, Milestone:launch); review(User:alice, Milestone:launch); assert authorize(User:alice, "read", Document:report); }
-    invariant "pass" { assert not authorize(u: User, action: string, d: Document) if action != "read"; }
-    invariant "fail" { assert not authorize(u: User, _, d: Document) if contractor(u) and internal(d); }
+    verify "pass" { assert not authorize(u: User, action: string, d: Document) if action != "read"; }
+    verify "fail" { assert not authorize(u: User, _, d: Document) if contractor(u) and internal(d); }
   `,
   );
   const log = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -300,9 +300,9 @@ it("reports concrete tests and symbolic invariants together", async () => {
     expect(report).toMatchObject({
       passed: false,
       tests: [{ passed: true }],
-      invariants: [{ status: "pass" }, { status: "fail" }],
+      verifications: [{ status: "pass" }, { status: "fail" }],
     });
-    const regression = report.invariants[1].assertions[0].counterexample.regressionTestSource;
+    const regression = report.verifications[1].assertions[0].counterexample.regressionTestSource;
     const { testSource } = await import("@useverdict/runtime/node");
     const replay = testSource(policy + regression);
     expect(replay.tests[0]).toMatchObject({
