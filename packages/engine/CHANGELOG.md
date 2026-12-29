@@ -1,5 +1,12 @@
 # @useverdict/engine
 
+## 0.4.0-alpha.0
+
+### Minor Changes
+
+- 54b970d: Added the optional `table` assertion on `column()` for dynamic PostgreSQL `client.sql.isAuthorized` predicates so eligible root checks read directly from the outer row.
+- 49dc4c6: Added optional `@primary_key("<col>")` annotations on `@table` declarations, root self-table scan elision for PostgreSQL SQL template inlining, and the `self-table-in-locking-query` lint warning when a locking or mutating statement retains an inner scan of a locked or modified table.
+
 ## 0.3.2
 
 ### Patch Changes
