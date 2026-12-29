@@ -12,6 +12,34 @@ afterEach(() => {
 });
 
 describe("verdict test", () => {
+  it("reports fixture warnings with a passing exit code in both formats", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-warning-"));
+    const file = join(dir, "program.vd");
+    const source = `@profile("general")
+declare p(User);
+assume p(User:a);
+test "defense" { assert not p(User:a); }`;
+    writeFileSync(file, source);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file, json: true } } as never);
+      expect(process.exitCode).toBe(0);
+      const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(report.tests[0].warnings).toEqual([
+        { position: source.indexOf("assume"), message: expect.stringContaining("assume") },
+      ]);
+      if (testDefinition.result.kind !== "json-schema") throw new Error("Expected JSON schema");
+      expect(new Ajv({ strict: true }).compile(testDefinition.result.schema)(report)).toBe(true);
+      await command.run!({ args: { file, json: false } } as never);
+      expect(process.exitCode).toBe(0);
+      expect(error.mock.calls.flat().join("\n")).toContain(`${file}:3:1`);
+      expect(log.mock.calls.flat().join("\n")).toContain("PASS");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs the document-sharing policy tests against their local facts", async () => {
     const file = fileURLToPath(
       new URL("../../../../examples/document-sharing/policy.vd", import.meta.url),

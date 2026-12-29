@@ -84,12 +84,21 @@ const testReportSchema = {
       type: "array",
       items: {
         type: "object",
-        required: ["name", "position", "passed", "results", "assertions", "diagnostics"],
+        required: [
+          "name",
+          "position",
+          "passed",
+          "results",
+          "assertions",
+          "diagnostics",
+          "warnings",
+        ],
         additionalProperties: false,
         properties: {
           name: { type: "string" },
           position: { type: "integer" },
           passed: { type: "boolean" },
+          warnings: { type: "array", items: diagnosticSchema },
           results: { type: "array", items: queryResultSchema },
           diagnostics: { type: "array", items: diagnosticSchema },
           assertions: {
@@ -199,6 +208,11 @@ export const testDefinition = defineCommandDefinition({
         stream: test.passed ? "stdout" : "stderr",
         text: `${test.passed ? "PASS" : "FAIL"} ${formatLocation(report.file, source, test.position)} ${test.name} (${test.assertions.length} ${test.assertions.length === 1 ? "assertion" : "assertions"})`,
       });
+      for (const warning of test.warnings)
+        records.push({
+          stream: "stderr",
+          text: `  ${formatLocation(report.file, source, warning.position)}: warning: ${warning.message}`,
+        });
       for (const diagnostic of test.diagnostics)
         records.push({
           stream: "stderr",

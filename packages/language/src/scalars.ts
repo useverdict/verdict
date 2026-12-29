@@ -40,6 +40,11 @@ export function inlineScalarConstants(
   };
   return {
     ...program,
+    assumptions: program.assumptions?.map((statement) => ({
+      ...statement,
+      constraint: body(statement.constraint),
+      body: statement.body && body(statement.body),
+    })),
     clauses: program.clauses.map((clause) => ({
       ...clause,
       head: predicate(clause.head),

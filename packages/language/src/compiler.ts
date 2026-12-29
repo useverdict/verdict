@@ -23,7 +23,7 @@ export function compile(source: ClauseNode, runtimeTypes?: ReadonlyMap<string, s
   };
 }
 
-function compileBody(body: BodyNode, runtimeTypes?: ReadonlyMap<string, string>): Condition {
+export function compileBody(body: BodyNode, runtimeTypes?: ReadonlyMap<string, string>): Condition {
   switch (body.kind) {
     case "predicate":
       return { kind: "predicate", predicate: compilePredicate(body, runtimeTypes) };

@@ -82,11 +82,12 @@ import {
   type GroundTerm,
   type Query,
   type Rule,
+  type Condition,
 } from "@useverdict/engine";
 import type { ProgramNode, FactDeclarationNode, FactDeclarationType } from "./ast.js";
 import type { Span } from "./span.js";
 import { parse, parseProgram, ParseError } from "./parser.js";
-import { compile } from "./compiler.js";
+import { compile, compileBody } from "./compiler.js";
 import { buildRuleProvenance } from "./provenance.js";
 import { validateProgramDeclarations, validateScript, type ValidationError } from "./validate.js";
 
@@ -301,6 +302,7 @@ export type CompiledScript = {
   readonly assertions: CompiledAssertion[];
   readonly mutations: CompiledMutation[];
   readonly tests: CompiledTest[];
+  readonly assumptions?: { span: Span; constraint: Condition; body?: Condition }[];
   readonly scalarAssignments?: {
     readonly name: string;
     readonly value: GroundTerm;
@@ -367,6 +369,13 @@ function compileScriptScope(
   }
   return {
     profile,
+    ...(scope.assumptions?.length && {
+      assumptions: scope.assumptions.map(({ span, constraint, body }) => ({
+        span,
+        constraint: compileBody(constraint, runtimeTypes),
+        body: body && compileBody(body, runtimeTypes),
+      })),
+    }),
     scalarAssignments: scope.scalarAssignments.map(({ name, value, span }) => ({
       name,
       span,
