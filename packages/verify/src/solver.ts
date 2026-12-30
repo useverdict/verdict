@@ -1,5 +1,38 @@
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { Expr, Model, Solver } from "z3-solver";
 import { init, killThreads, Z3_decl_kind } from "z3-solver";
+
+function resolveZ3ModuleOverrides(): {
+  overrides: {
+    locateFile?: (path: string) => string;
+    mainScriptUrlOrBlob?: string;
+  };
+  cleanup?: () => void;
+} {
+  const bundledWasm = fileURLToPath(new URL("./z3-built.wasm", import.meta.url));
+  const bundledScript = fileURLToPath(new URL("./z3-built.js", import.meta.url));
+  const overrides: {
+    locateFile?: (path: string) => string;
+    mainScriptUrlOrBlob?: string;
+  } = {};
+  let cleanup: (() => void) | undefined;
+  if (existsSync(bundledWasm)) {
+    overrides.locateFile = (path: string) => (path === "z3-built.wasm" ? bundledWasm : path);
+  }
+  if (existsSync(bundledScript)) {
+    // Bun's worker loader executes `/$bunfs/` scripts as ESM (without `require`),
+    // so materialize the Emscripten pthread script as a `.cjs` file on disk.
+    const dir = mkdtempSync(join(tmpdir(), "verdict-z3-"));
+    const scriptPath = join(dir, "z3-built.cjs");
+    writeFileSync(scriptPath, readFileSync(bundledScript));
+    overrides.mainScriptUrlOrBlob = scriptPath;
+    cleanup = () => rmSync(dir, { recursive: true, force: true });
+  }
+  return { overrides, cleanup };
+}
 
 /** Solver interface for evaluating SMT-LIB2 verification queries. */
 export interface SmtSolver {
@@ -21,7 +54,13 @@ export interface SmtSolver {
  * Call {@link close} when managing an instance directly so worker threads terminate cleanly.
  */
 export class Z3Solver implements SmtSolver {
-  private api = init();
+  private readonly cleanup: (() => void) | undefined;
+  private api: ReturnType<typeof init>;
+  constructor() {
+    const { overrides, cleanup } = resolveZ3ModuleOverrides();
+    this.cleanup = cleanup;
+    this.api = init(overrides);
+  }
   async solve(
     input: string,
     constants?: ReadonlyMap<string, string>,
@@ -55,8 +94,12 @@ export class Z3Solver implements SmtSolver {
     await this.api;
   }
   async close() {
-    const api = await this.api;
-    await killThreads(api.em);
+    try {
+      const api = await this.api;
+      await killThreads(api.em);
+    } finally {
+      this.cleanup?.();
+    }
   }
 }
 
