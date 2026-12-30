@@ -715,13 +715,154 @@ it.each([{ body: eq(x, y), code: "unbound-output" }])(
   },
 );
 
+const z = { kind: "variable" as const, name: "z" };
+const alias = { kind: "variable" as const, name: "alias" };
+const reach = (terms: Query["terms"]) => atom("reach", terms);
+const seed = { head: { name: "reach", terms: [x, y] }, body: atom("edge", [x, y]) };
+const step = { name: "reach", terms: [x, z] };
+
+it.each(["exact", "alias"])("executes %s transitivity with complete witnesses", (mode) => {
+  const adapter = new NodeSqliteAdapter(":memory:");
+  const store = new SqliteFactStore(adapter);
+  const [a, b, d] = ["a", "b", "d"].map(c);
+  const rules = [
+    seed,
+    {
+      head: step,
+      body:
+        mode === "exact"
+          ? and(reach([x, y]), reach([y, z]))
+          : and(eq(y, alias), reach([x, y]), reach([alias, z])),
+    },
+  ];
+  try {
+    for (const terms of [
+      [a, b],
+      [b, d],
+    ])
+      store.insert({ name: "edge", terms });
+    const query = { name: "reach", terms: [a, d] };
+    expect(execute(adapter, rules, query, "public-bag", "check")).toMatchObject({
+      answer: { value: true },
+    });
+    expect(execute(adapter, rules, { name: "reach", terms: [a, z] }, "public-bag")).toMatchObject({
+      answer: { bindings: expect.arrayContaining([{ z: b }, { z: d }]) },
+    });
+    const proof = execute(adapter, rules, query, "public-bag", "proof");
+    if (proof.kind !== "success" || proof.answer.kind !== "proof" || !proof.answer.evidence)
+      throw Error("Expected proof");
+    const claims = proof.answer.evidence.nodes.map((node) => node.claim);
+    expect(claims).toContainEqual(
+      expect.objectContaining({
+        kind: "rule",
+        ruleIndex: 1,
+        bindings: mode === "exact" ? { x: a, y: b, z: d } : { x: a, y: b, alias: b, z: d },
+      }),
+    );
+    if (mode === "alias")
+      expect(claims).toContainEqual({ kind: "comparison", operator: "eq", left: b, right: b });
+  } finally {
+    adapter.clearStatementCache();
+  }
+});
+
+it.each([
+  ["three joins", and(reach([x, y]), reach([y, alias]), reach([alias, z]))],
+  ["reversed endpoint", and(reach([x, y]), reach([z, y]))],
+  ["extra constraint", and(reach([x, y]), reach([y, z]), eq(x, z))],
+  [
+    "negated equality",
+    and(reach([x, y]), reach([alias, z]), { kind: "not", condition: eq(y, alias) }),
+  ],
+] as const)("rejects nonlinear recursion with %s", (_, body) => {
+  const adapter = new NodeSqliteAdapter(":memory:");
+  try {
+    expect(execute(adapter, [seed, { head: step, body }], step, "public-bag")).toMatchObject({
+      kind: "unsupported",
+      code: "nonlinear-recursion",
+    });
+  } finally {
+    adapter.clearStatementCache();
+  }
+});
+
+it("rejects composition over multiple base rules", () => {
+  const adapter = new NodeSqliteAdapter(":memory:");
+  try {
+    const rules = [
+      seed,
+      { head: seed.head, body: atom("other", [x, y]) },
+      { head: step, body: and(reach([x, y]), reach([y, z])) },
+    ];
+    expect(execute(adapter, rules, step, "public-bag")).toMatchObject({
+      kind: "unsupported",
+      code: "nonlinear-recursion",
+    });
+  } finally {
+    adapter.clearStatementCache();
+  }
+});
+
+it("renders a replacement plan under its own SQL cache identity", () => {
+  const adapter = new NodeSqliteAdapter(":memory:");
+  const options: Parameters<typeof createSqliteLowering>[1] = {
+    renderer: "empty-result",
+    transformPlan(plan, context) {
+      expect(context.plan.result.kind).toBe("bindings");
+      expect(context.clauses.order).toHaveLength(1);
+      expect(context.codec).toBeDefined();
+      expect(context.capabilities.limits.maxParameters).toBeGreaterThan(0);
+      if (plan.body.op !== "select") throw Error("Expected select");
+      return {
+        ...plan,
+        body: {
+          ...plan.body,
+          block: { ...plan.body.block, tests: [{ op: "literal", value: false }] },
+        },
+      };
+    },
+  };
+  const prepared = specialize(
+    compileProgram({ rules: [], programId: "identity" }),
+    { query: head, result: "bindings" },
+    caps,
+  );
+  if (prepared.kind !== "ok") throw Error(prepared.reason);
+  expect(
+    createSqliteLowering({ rules: [] }, options).deriveSqlCacheIdentity(prepared.plan, caps),
+  ).not.toEqual(createSqliteLowering({ rules: [] }).deriveSqlCacheIdentity(prepared.plan, caps));
+  try {
+    new SqliteFactStore(adapter).insert({ name: "p", terms: [values[0]] });
+    expect(execute(adapter, [], head, options)).toMatchObject({ answer: { bindings: [] } });
+  } finally {
+    adapter.clearStatementCache();
+  }
+});
+
+it("returns a transform failure before SQLite rendering", () => {
+  const adapter = new NodeSqliteAdapter(":memory:");
+  const failure = {
+    kind: "unsupported" as const,
+    code: "compound-limit",
+    reason: "Too many arms",
+    diagnostics: [],
+  };
+  try {
+    expect(
+      execute(adapter, [], head, { renderer: "bounded", transformPlan: () => failure }),
+    ).toEqual(failure);
+  } finally {
+    adapter.clearStatementCache();
+  }
+});
+
 /** Exercises SQL and decoding through the existing runtime without switching public defaults. */
 function execute(
   adapter: NodeSqliteAdapter,
   rules: Rule[],
   query: Query,
-  enumeration: "public-bag" | "typed-set",
-  result: "bindings" = "bindings",
+  enumeration: Parameters<typeof createSqliteLowering>[1],
+  result: "bindings" | "check" | "proof" = "bindings",
   maxRows = 100,
 ) {
   const runtime = createExperimentalRuntime({

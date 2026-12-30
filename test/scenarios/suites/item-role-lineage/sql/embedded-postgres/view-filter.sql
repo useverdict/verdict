@@ -331,18 +331,16 @@ FROM
       AND "r52"."t2_value" = "a6"."v0"
       AND "a6"."v0" = "a4"."v0"
       AND NOT (
-        (
-          EXISTS (
-            SELECT
-              1
-            FROM
-              unnest($1::uuid[]) AS "a53" ("v0")
-              CROSS JOIN "public"."suspended_users" AS "s54"
-            WHERE
-              "s54"."user_id" IS NOT NULL
-              AND "s54"."user_id" = $3::uuid
-              AND "a53"."v0" = "a4"."v0"
-          )
+        EXISTS (
+          SELECT
+            1
+          FROM
+            unnest($1::uuid[]) AS "a53" ("v0")
+            CROSS JOIN "public"."suspended_users" AS "s54"
+          WHERE
+            "s54"."user_id" IS NOT NULL
+            AND "s54"."user_id" = $3::uuid
+            AND "a53"."v0" = "a4"."v0"
         )
       )
       AND "a4"."v0" = "a3"."v0"

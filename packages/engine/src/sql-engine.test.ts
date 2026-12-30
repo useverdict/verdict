@@ -7,7 +7,7 @@ import {
 import { withCompilerObserver } from "./planning/compiler-stages.js";
 import type { SqlPlan } from "./planning/sql-plan.js";
 import type { ProgramDefinition } from "./public-contract.js";
-import type { Fact, Rule } from "./types.js";
+import type { Condition, Fact, Rule, Term } from "./types.js";
 import { NodeSqliteAdapter } from "./store/node-adapter.js";
 import { SqliteFactStore } from "./store/sqlite.js";
 import { SqliteSplitFactStore } from "./store/sqlite-split.js";
@@ -32,7 +32,150 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+const atom = (name: string, terms: Term[]): Condition => ({
+  kind: "predicate",
+  predicate: { name, terms },
+});
+const and = (...conditions: Condition[]): Condition => ({ kind: "and", conditions });
+const actor = { kind: "variable" as const, name: "actor" };
+const resource = { kind: "variable" as const, name: "resource" };
+const action = { kind: "variable" as const, name: "action" };
+const read = constant("read");
+
+it("checks stored denials alongside rules with unbound action and resource", async () => {
+  const { store, capture } = await fixture("split");
+  const doc = constant("doc");
+  const alice = constant("alice");
+  const bob = constant("bob");
+  for (const user of [alice, bob]) store.insert({ name: "member", terms: [user, doc] });
+  store.insert({ name: "allow", terms: [alice, read, doc] });
+  store.insert({ name: "deny", terms: [bob, read, doc] });
+  const terms = [actor, action, resource];
+  const evaluation = capture({
+    rules: [
+      {
+        head: { name: "allow", terms: [actor, read, resource] },
+        body: atom("member", [actor, resource]),
+      },
+      { head: { name: "deny", terms }, body: atom("suspended", [actor]) },
+      {
+        head: { name: "authorize", terms },
+        body: and(atom("allow", terms), { kind: "not", condition: atom("deny", terms) }),
+      },
+    ],
+  });
+  for (const user of [alice, bob]) {
+    const query = { name: "authorize", terms: [user, read, doc] };
+    expect(evaluation.check(query)).toBe(user === alice);
+    expect(evaluation.prove(query).result).toBe(user === alice);
+  }
+});
+
 describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) => {
+  it("applies mixed-type context denials to stored and request grants", async () => {
+    const { store, capture } = await fixture(layout);
+    const user = { kind: "identity" as const, type: "User", id: "alice" };
+    const doc = { kind: "identity" as const, type: "Document", id: "same" };
+    const stored = { ...doc, id: "stored" };
+    const text = constant("same");
+    const integer = constant(9223372036854775807n);
+    for (const value of [doc, text, integer]) {
+      store.insert({ name: "grant", terms: [user, value] });
+      store.insert({ name: "active", terms: [value] });
+    }
+    store.insert({ name: "visible", terms: [user, stored] });
+    store.insert({ name: "blocked", terms: [{ ...user, id: "other" }, doc] });
+    const options = {
+      contextFacts: [
+        { name: "grant", terms: [user, doc] },
+        { name: "blocked", terms: [user, text] },
+      ],
+    };
+    const terms = [actor, resource];
+    const visible = {
+      head: { name: "visible", terms },
+      body: and(atom("grant", terms), atom("active", [resource]), {
+        kind: "not",
+        condition: atom("blocked", terms),
+      }),
+    };
+    const evaluation = capture({ rules: [visible, visible] });
+    const queryAll = { name: "visible", terms: [user, resource] };
+    expect(evaluation.query(queryAll)).toHaveLength(7);
+    const rows = evaluation.query(queryAll, options);
+    expect(rows).toHaveLength(5);
+    expect(
+      rows.filter((row) => row.resource.kind === "identity" && row.resource.id === "same"),
+    ).toHaveLength(2);
+    expect(
+      rows.filter(
+        (row) => row.resource.kind === "constant" && row.resource.value === integer.value,
+      ),
+    ).toHaveLength(2);
+    expect(rows).toContainEqual({ resource: stored });
+    expect(
+      evaluation.query(queryAll, { contextFacts: [{ name: "blocked", terms: [user, doc] }] }),
+    ).toEqual(
+      expect.arrayContaining([{ resource: text }, { resource: integer }, { resource: stored }]),
+    );
+    expect(evaluation.query(queryAll, options)).toEqual(rows);
+    for (const value of [doc, text, integer]) {
+      const query = { name: "visible", terms: [user, value] };
+      expect(evaluation.check(query, options)).toBe(value !== text);
+      expect(evaluation.prove(query, options).result).toBe(value !== text);
+    }
+  });
+
+  it("inherits permissions from context-only relations through specialized actions", async () => {
+    const { capture } = await fixture(layout);
+    const user = { kind: "identity" as const, type: "User", id: "u" };
+    const org = { kind: "identity" as const, type: "Organisation", id: "o" };
+    const instance = { kind: "identity" as const, type: "Instance", id: "i" };
+    const member = constant("member");
+    const parent = constant("organisation");
+    const options = {
+      contextFacts: [
+        { name: "has_role", terms: [user, member, org] },
+        { name: "has_relation", terms: [instance, parent, org] },
+      ],
+    };
+    const who = { ...actor, qualifier: "User" };
+    const organisation = { ...x, qualifier: "Organisation" };
+    const item = { ...resource, qualifier: "Instance" };
+    const evaluation = capture({
+      rules: [
+        ...[read, constant("write")].flatMap((verb) => [
+          {
+            head: { name: "permission", terms: [who, verb, organisation] },
+            body: atom("has_role", [who, member, organisation]),
+          },
+          {
+            head: { name: "permission", terms: [who, verb, item] },
+            body: and(
+              atom("has_relation", [item, parent, organisation]),
+              atom("permission", [who, verb, organisation]),
+            ),
+          },
+        ]),
+        {
+          head: { name: "allow", terms: [who, action, resource] },
+          body: atom("permission", [who, action, resource]),
+        },
+      ],
+    });
+    for (const verb of [read, constant("write")]) {
+      expect(evaluation.query({ name: "allow", terms: [user, verb, resource] }, options)).toEqual(
+        expect.arrayContaining([{ resource: org }, { resource: instance }]),
+      );
+      const query = { name: "allow", terms: [user, verb, instance] };
+      expect(evaluation.check(query, options)).toBe(true);
+      expect(evaluation.prove(query, options).evidence).not.toBeNull();
+      expect(
+        evaluation.check({ ...query, terms: [{ ...user, id: "other" }, verb, instance] }, options),
+      ).toBe(false);
+    }
+  });
+
   it("decodes local context identities and qualifier certificates without registry writes", async () => {
     const ephemeral = { kind: "identity" as const, type: "Ephemeral", id: "same" };
     const other = { kind: "identity" as const, type: "Other", id: "same" };

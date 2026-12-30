@@ -812,7 +812,12 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
           target.clauses.some((c) => c.synthetic || c.unbound.length) &&
           !materialized.has(test.relation!)
         ) {
-          const probes = target.clauses.map((c) => {
+          const probes: Expr[] = producers(target).map((input) => {
+            match(input, pred.terms, input.terms, new Map(bound), test.relation);
+            return { op: "exists", input: select(input, [literal(1)]) };
+          });
+          for (const c of target.clauses) {
+            if (c.joins.some((j) => emptyRelations.has(j.relation!))) continue;
             const captures = new Map(bound);
             const probeBindings = new Map(bound);
             for (const [pos, t] of clause.head.terms.entries()) {
@@ -832,9 +837,13 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
             }
             const inner = clauseRow(target, c, captures);
             match(inner, pred.terms, inner.terms, probeBindings, test.relation);
-            return { op: "exists" as const, input: select(inner, [literal(1)]) };
-          });
-          row.tests.push({ op: "not", input: { op: "or", args: probes } });
+            probes.push({ op: "exists", input: select(inner, [literal(1)]) });
+          }
+          if (probes.length)
+            row.tests.push({
+              op: "not",
+              input: probes.length === 1 ? probes[0] : { op: "or", args: probes },
+            });
           continue;
         }
         const inner = read(test.relation!);

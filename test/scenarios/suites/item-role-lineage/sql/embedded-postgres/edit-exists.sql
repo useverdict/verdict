@@ -215,16 +215,14 @@
     AND "r32"."t0_value" = "s3"."user_id"
     AND "s33"."descendant_id" = "s4"."id"
     AND NOT (
-      (
-        EXISTS (
-          SELECT
-            1
-          FROM
-            "public"."suspended_users" AS "s34"
-          WHERE
-            "s34"."user_id" IS NOT NULL
-            AND "s34"."user_id" = $2::uuid
-        )
+      EXISTS (
+        SELECT
+          1
+        FROM
+          "public"."suspended_users" AS "s34"
+        WHERE
+          "s34"."user_id" IS NOT NULL
+          AND "s34"."user_id" = $2::uuid
       )
     )
     AND "s3"."user_id" = $2::uuid

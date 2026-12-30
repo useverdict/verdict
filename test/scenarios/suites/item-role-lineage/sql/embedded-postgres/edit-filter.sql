@@ -230,18 +230,16 @@ FROM
       AND "s8"."descendant_id" = "a5"."v0"
       AND "a5"."v0" = "a3"."v0"
       AND NOT (
-        (
-          EXISTS (
-            SELECT
-              1
-            FROM
-              unnest($1::uuid[]) AS "a37" ("v0")
-              CROSS JOIN "public"."suspended_users" AS "s38"
-            WHERE
-              "s38"."user_id" IS NOT NULL
-              AND "s38"."user_id" = $3::uuid
-              AND "a37"."v0" = "a3"."v0"
-          )
+        EXISTS (
+          SELECT
+            1
+          FROM
+            unnest($1::uuid[]) AS "a37" ("v0")
+            CROSS JOIN "public"."suspended_users" AS "s38"
+          WHERE
+            "s38"."user_id" IS NOT NULL
+            AND "s38"."user_id" = $3::uuid
+            AND "a37"."v0" = "a3"."v0"
         )
       )
       AND "a3"."v0" = "a2"."v0"

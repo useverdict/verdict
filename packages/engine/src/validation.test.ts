@@ -1,6 +1,47 @@
 import { describe, it, expect } from "vitest";
 import { validateConstantValue, constant } from "./types.js";
 
+import { validateProgramDefinition } from "./static-facts.js";
+import { EngineError } from "./errors.js";
+import type { Condition } from "./types.js";
+
+describe("validateProgramDefinition", () => {
+  const variable = (qualifier: string) => ({ kind: "variable" as const, name: "x", qualifier });
+  const call = (qualifier: string): Condition => ({
+    kind: "predicate",
+    predicate: { name: "source", terms: [variable(qualifier)] },
+  });
+  const not = (qualifier: string): Condition => ({ kind: "not", condition: call(qualifier) });
+  it.each([
+    ["body", call("Document")],
+    ["captured negation", not("Document")],
+  ] as const)("rejects conflicting qualifiers in the %s", (_, body) => {
+    const validate = () =>
+      validateProgramDefinition({
+        rules: [{ head: { name: "p", terms: [variable("User")] }, body }],
+      });
+    expect(validate).toThrow(EngineError);
+    expect(validate).toThrow(
+      expect.objectContaining({
+        code: "conflicting-variable-types",
+        message: expect.stringContaining("Variable x has incompatible qualifiers"),
+      }),
+    );
+  });
+  it("keeps sibling negation locals independent", () => {
+    expect(() =>
+      validateProgramDefinition({
+        rules: [
+          {
+            head: { name: "p", terms: [constant(true)] },
+            body: { kind: "and", conditions: [not("User"), not("Document")] },
+          },
+        ],
+      }),
+    ).not.toThrow();
+  });
+});
+
 describe("validateConstantValue", () => {
   describe("valid values", () => {
     it("accepts booleans", () => {
