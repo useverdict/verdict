@@ -1,5 +1,23 @@
 # @useverdict/cli
 
+## 0.5.0-alpha.1
+
+### Patch Changes
+
+- 5ae2e40: Improve ahead-of-time TypeScript SDK generation when `sql_variants` is set to `"shared"`. Actions written as string literals in policy rules keep dedicated compiled queries while open actions share one parameterized query, and generated dispatch returns `false` or empty results for unmatched actions.
+- Updated dependencies [5ae2e40]
+- Updated dependencies [5ae2e40]
+- Updated dependencies [5ae2e40]
+- Updated dependencies [1808c13]
+  - @useverdict/engine@0.4.0-alpha.1
+  - @useverdict/postgres@0.4.0-alpha.1
+  - @useverdict/verdict@0.4.0-alpha.1
+  - @useverdict/language@0.5.0-alpha.1
+  - @useverdict/runtime@0.4.0-alpha.1
+  - @useverdict/fmt@0.6.0-alpha.0
+  - @useverdict/lsp@0.5.0-alpha.1
+  - @useverdict/verify@0.5.0-alpha.1
+
 ## 0.5.0-alpha.0
 
 ### Minor Changes

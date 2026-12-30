@@ -1,5 +1,17 @@
 # @useverdict/postgres
 
+## 0.4.0-alpha.1
+
+### Minor Changes
+
+- 5ae2e40: Compile PostgreSQL authorization queries through the unified SQL planner and a direct PostgreSQL SQL emitter, preserving `@primary_key` outer-row reuse for both dynamic and build-time SQL composition and updating the SQL cache strategy identity.
+
+### Patch Changes
+
+- Updated dependencies [5ae2e40]
+- Updated dependencies [1808c13]
+  - @useverdict/engine@0.4.0-alpha.1
+
 ## 0.4.0-alpha.0
 
 ### Minor Changes
