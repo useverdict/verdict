@@ -10,7 +10,7 @@ export type OperationLeaseProvider = {
 export function withOperationLease<T>(provider: OperationLeaseProvider, operation: () => T): T {
   const lease = provider.acquireOperationLease?.();
   try {
-    if (lease?.ready) throw Error("Synchronous evaluation cannot wait for closure reclamation");
+    if (lease?.ready) throw Error("Synchronous evaluation cannot wait for an operation lease");
     return operation();
   } finally {
     lease?.release();

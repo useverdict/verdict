@@ -16,9 +16,8 @@ import {
 import { NodeSqliteAdapter } from "@useverdict/engine/sqlite";
 import {
   compileProgram,
-  createMaintainedClosureAnalysis,
   deriveSemanticCacheIdentity,
-  specializeSource,
+  specialize,
   createSqliteLowering,
   withCompilerObserver,
   type SqlLowering,
@@ -31,8 +30,6 @@ import {
   createProofEvaluation,
   createCheckEvaluationAsync,
   createProofEvaluationAsync,
-  createSourceSelectionCache,
-  shareCheckSource,
   type CheckPreparation,
   type ProofPreparation,
   type DecisionInput,
@@ -89,15 +86,9 @@ for (const cacheSemantic of [false, true]) {
       );
       const counts = { specialization: 0, lowering: 0, insertedPass: 0, sql: 0 };
       const log: string[] = [];
-      const sourceCache = createSourceSelectionCache(policy);
-      const selectSource = shareCheckSource(sourceCache.select);
-      const specialize = (
-        policy: Parameters<typeof specializeSource>[0],
-        input: Parameters<typeof specializeSource>[1],
-      ) => {
+      const countSpecialization: typeof specialize = (policy, input) => {
         counts.specialization++;
-        const source = selectSource(policy, input);
-        return source;
+        return specialize(policy, input);
       };
       const lowering = createSqliteLowering({ rules });
       const originalIdentity = lowering.deriveSqlCacheIdentity;
@@ -139,7 +130,7 @@ for (const cacheSemantic of [false, true]) {
           },
         };
       };
-      const semanticProducer = createPreparedQueryPreparation({ specialize });
+      const semanticProducer = createPreparedQueryPreparation({ specialize: countSpecialization });
       const semanticCache = createSemanticPreparationCache(semanticProducer);
       const semantic = createSemanticPreparation(
         { deriveSemanticCacheIdentity },
@@ -209,19 +200,21 @@ for (const cacheSemantic of [false, true]) {
       assert(bindings.length === 2, "Bindings contract");
       const proof = proveProgramQuery(context, query("alice"));
       assert(
-        proof.result && proof.evidence !== null && proof.evidence.present.length === 1,
+        proof.result &&
+          proof.evidence !== null &&
+          proof.evidence.trace.nodes.filter((node) => node.claim.kind === "fact").length === 1,
         "Complete evidence contract",
-      );
-      assert(
-        sourceCache.stats().builds === 2,
-        "Check and Proof reuse source selection; Bindings has its own source",
       );
       const beforeProofReuse = counts.lowering;
       const reboundProof = proveProgramQuery(context, query("bob"));
       assert(
         reboundProof.evidence !== null &&
-          reboundProof.evidence.present[0].terms[0].kind === "identity" &&
-          reboundProof.evidence.present[0].terms[0].id === "bob",
+          reboundProof.evidence.trace.nodes.some(
+            ({ claim }) =>
+              claim.kind === "fact" &&
+              claim.fact.terms[0].kind === "identity" &&
+              claim.fact.terms[0].id === "bob",
+          ),
         "Proof binds current values after a Check populated shared caches",
       );
       assert(
@@ -366,78 +359,6 @@ function checkPublicOperationTypes(
   void proof;
 }
 void checkPublicOperationTypes;
-
-// Independently composed operations share the store lease contract with the facade.
-{
-  const adapter = new NodeSqliteAdapter();
-  try {
-    const store = new SqliteSplitFactStore(adapter);
-    const variable = (name: string) => ({ kind: "variable" as const, name });
-    const constant = (value: string) => ({ kind: "constant" as const, value });
-    const atom = (name: string, ...terms: Rule["head"]["terms"]) => ({
-      kind: "predicate" as const,
-      predicate: { name, terms },
-    });
-    const head = { name: "path", terms: [variable("x"), variable("y")] };
-    const policy = compileProgram({
-      programId: "composition-closure",
-      rules: [
-        { head, body: atom("edge", variable("x"), variable("y")) },
-        {
-          head,
-          body: {
-            kind: "and",
-            conditions: [
-              atom("edge", variable("x"), variable("z")),
-              atom("path", variable("z"), variable("y")),
-            ],
-          },
-        },
-      ],
-    });
-    store.insert({ name: "edge", terms: [constant("a"), constant("b")] });
-    store.buildMaintainedClosure(createMaintainedClosureAnalysis(policy).graphs[0]);
-    const { createSqlPreparationStages, withOperationLeaseAsync } =
-      await import("@useverdict/engine/internal");
-    const { specialize } = await import("@useverdict/engine/internal");
-    const stages = createSqlPreparationStages({
-      cacheMode: "both",
-      compileProgram,
-      specialize,
-      deriveSemanticCacheIdentity,
-      ...createSqliteLowering({ rules }),
-    });
-    const context = {
-      policy,
-      getCapabilities: () => store.getCapabilities(),
-      acquireOperationLease: store.acquireOperationLease,
-      check: createCheckEvaluation(createCheckPreparation(stages), adapter),
-      proof: createProofEvaluation(createProofPreparation(stages), adapter),
-    };
-    const query: BoundQuery = { name: "path", terms: [constant("a"), constant("b")] };
-    assert(proveProgramQuery(context, query).result, "Independent maintained Proof succeeds");
-    assert(checkProgramQuery(context, query), "Independent maintained Check agrees");
-    const captured = captureBoundQuery(context, query);
-    await withOperationLeaseAsync(store, async () => {
-      store.buildMaintainedClosure(createMaintainedClosureAnalysis(policy).graphs[0]);
-      assert(store.reclaimMaintainedClosures() === 0, "Leased generations cannot be reclaimed");
-    });
-    assert(
-      adapter.query("SELECT name FROM sqlite_master WHERE name='verdict_closure_1'").length === 0,
-      "Requested retirement cleanup completes after the last lease releases",
-    );
-    assert(
-      store.reclaimMaintainedClosures() === 0,
-      "Completed retirement cleanup leaves no tables to reclaim",
-    );
-    assert(
-      captured.proof().result && captured.check(),
-      "Idle captured operations refresh reclaimed capabilities",
-    );
-  } finally {
-    adapter.close();
-  }
-}
 
 /** Compile-only assertions verify connection selection through built package declarations. */
 function sqliteConnectionTypes(sync: SQLiteAdapter, async: SqlAdapterAsync) {

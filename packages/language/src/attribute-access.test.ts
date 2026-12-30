@@ -154,7 +154,7 @@ describe("attribute access", () => {
       const proof = evaluation.prove(
         parseQuery("below(User:one)") as Parameters<typeof evaluation.prove>[0],
       );
-      expect(proof).toMatchObject({ result: true, evidence: { invalidation: "coarse" } });
+      expect(proof).toMatchObject({ result: true, evidence: { trace: expect.any(Object) } });
       expect(
         proof.evidence?.trace.nodes.find((node) => node.claim.kind === "no-match")?.claim,
       ).toEqual({

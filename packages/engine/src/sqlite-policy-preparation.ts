@@ -8,7 +8,7 @@ import { createSqliteLowering } from "./planning/sqlite-lowering.js";
 /**
  * Assemble SQLite preparation independently of connections and operation leases.
  * @param definition Complete captured policy input.
- * @param options Retention and optional production maintained-closure configuration.
+ * @param options Preparation cache options.
  * @returns Policy-scoped production preparation used by live evaluators and inspection.
  */
 export function createSqlitePolicyPreparation(

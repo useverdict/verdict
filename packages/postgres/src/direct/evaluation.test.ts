@@ -154,7 +154,9 @@ describe("representative PostgreSQL evaluation", () => {
           expect(result.result).toBe(true);
           expect(result.evidence).not.toBeNull();
           if (result.evidence !== null) {
-            expect(result.evidence.present.length).toBeGreaterThan(0);
+            expect(
+              result.evidence.trace.nodes.filter((node) => node.claim.kind === "fact").length,
+            ).toBeGreaterThan(0);
             if (fixture.name !== "negated-typed-recursion") {
               const validation = validateSuccessfulEvidence({
                 rules: fixture.rules,
@@ -165,10 +167,15 @@ describe("representative PostgreSQL evaluation", () => {
               });
               expect(validation, stringifyValues(validation)).toMatchObject({ kind: "valid" });
             } else {
-              expect(result.evidence.absent).toContainEqual({
-                name: "blocked",
-                terms: query.terms,
-              });
+              expect(result.evidence.trace.nodes.map((node) => node.claim)).toContainEqual(
+                expect.objectContaining({
+                  kind: "absence",
+                  query: {
+                    name: "blocked",
+                    terms: query.terms,
+                  },
+                }),
+              );
             }
           }
         }

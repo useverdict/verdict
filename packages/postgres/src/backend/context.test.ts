@@ -34,7 +34,7 @@ it("captures request facts and rebinds cached context parameters without persist
   expect(await evaluation.check(fact("alice"))).toBe(false);
   expect(
     (await evaluation.prove(fact("bob"), { contextFacts: [fact("bob")] })).evidence,
-  ).toMatchObject({ scope: "request" });
+  ).toMatchObject({ trace: expect.any(Object) });
   expect(
     await evaluation.query(
       { name: "grant", terms: [{ kind: "variable", name: "actor" }] },
@@ -170,6 +170,6 @@ it("validates named runtime bindings before PostgreSQL execution and binds ident
   const options = { runtimeBindings: { current_actor: fact("alice").terms[0] } };
   expect(await evaluation.check(query, options)).toBe(true);
   expect((await evaluation.prove(query, options)).evidence).toMatchObject({
-    scope: "request",
+    trace: expect.any(Object),
   });
 });

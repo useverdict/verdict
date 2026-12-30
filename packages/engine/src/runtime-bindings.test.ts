@@ -52,7 +52,7 @@ it("captures generic ground values in repeated terms and request proof evidence"
     expect(evaluation.query({ name: "value", terms: [v("x")] }, options)).toEqual([{ x: value }]);
     expect(evaluation.prove({ name: "value", terms: [value] }, options)).toMatchObject({
       result: true,
-      evidence: { scope: "request" },
+      evidence: { trace: expect.any(Object) },
     });
   }
 });
@@ -72,7 +72,7 @@ it("resolves direct query runtime terms without retaining their values", () => {
         { runtimeBindings: { input: value } },
       ),
     ).toMatchObject({
-      evidence: { scope: "request" },
+      evidence: { trace: expect.any(Object) },
       context: { runtimeBindings: { input: value } },
     });
   }
@@ -142,7 +142,7 @@ it("deduplicates and sorts required names and rejects invalid required values", 
   );
 });
 
-it("rebinds request values without rebuilding source templates or changing SQL", () => {
+it("rebinds request values without changing SQL", () => {
   const { evaluation } = fixture([
     {
       head: { name: "value", terms: [v("x")] },
@@ -156,12 +156,10 @@ it("rebinds request values without rebuilding source templates or changing SQL",
       { runtimeBindings: { input: c("alpha") } },
     ),
   ).toEqual([{ x: c("alpha") }]);
-  const builds = evaluation.dependencyCacheStats().sourceBuilds;
   const sql = statements.mock.calls.at(-1)![0];
   expect(
     evaluation.query({ name: "value", terms: [v("x")] }, { runtimeBindings: { input: c("beta") } }),
   ).toEqual([{ x: c("beta") }]);
-  expect(evaluation.dependencyCacheStats().sourceBuilds).toBe(builds);
   expect(statements.mock.calls.at(-1)![0]).toBe(sql);
   expect(sql).not.toContain("alpha");
   expect(sql).not.toContain("beta");

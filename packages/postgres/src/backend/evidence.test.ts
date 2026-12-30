@@ -207,8 +207,9 @@ for (const original of CORPUS.filter(
                   }),
                 ).toMatchObject({ kind: "valid" });
               else
-                for (const absent of result.evidence.absent)
-                  expect(fixture.facts).not.toContainEqual(absent);
+                for (const { claim } of result.evidence.trace.nodes)
+                  if (claim.kind === "absence")
+                    expect(fixture.facts).not.toContainEqual(claim.query);
             }
           }
       } finally {

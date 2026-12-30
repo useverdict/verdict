@@ -51,7 +51,7 @@ export function evaluateWithSqliteSplit(bundle: SemanticBundle): TargetRequestRe
   adapter.query = (sql, ...params) => {
     if (
       /^\s*(SELECT|WITH)\b/i.test(sql) &&
-      !/sqlite_version\(|sqlite_master|verdict_closure_catalog|WITH RECURSIVE r\(x\)/i.test(sql)
+      !/sqlite_version\(|sqlite_master|WITH RECURSIVE r\(x\)/i.test(sql)
     )
       statements.record(sql, params);
     return query(sql, ...params);

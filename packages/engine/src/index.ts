@@ -24,11 +24,7 @@ export type { BatchResult, BatchMutationResult, MutationDelta } from "./store/ty
 export type { SQLiteAdapter } from "./store/adapter.js";
 export { SqliteFactStore } from "./store/sqlite.js";
 export { SqliteSplitFactStore } from "./store/sqlite-split.js";
-export { buildResultCacheKey, buildFactKey } from "./evaluation/cache-key.js";
-export { PositiveAuthorizationCache } from "./evaluation/positive-authorization-cache.js";
-export type { PositiveAuthorizationCacheStats } from "./evaluation/positive-authorization-cache.js";
-export { PatternAuthorizationCache } from "./evaluation/pattern-authorization-cache.js";
-export type { PatternAuthorizationCacheStats } from "./evaluation/pattern-authorization-cache.js";
+export { buildFactKey } from "./evaluation/cache-key.js";
 
 export type {
   QueryResult,
@@ -49,12 +45,6 @@ export type {
   SqliteProgramEvaluationAsync,
   RuntimeOptions,
 } from "./sql-engine.js";
-export type {
-  BoundFactDependency,
-  BoundDependencySelection,
-  DependencyCacheOptions,
-  DependencyCacheStats,
-} from "./evaluation/dependency-template-cache.js";
 
 // Async store
 export { SqliteFactStoreAsync } from "./store/sqlite-async.js";

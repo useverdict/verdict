@@ -2,7 +2,6 @@ import type { FactSource } from "../fact-source.js";
 import type { SqlCompositionShape } from "../sql-composition.js";
 import type { Bindings, Fact, GroundTerm, Query, Rule, Term } from "../types.js";
 import type { EvaluationTermCodec, IdentityCodecSnapshot } from "../store/identity-codec.js";
-import type { MaintainedClosureCapability } from "../store/maintained-closure.js";
 import type { SqlRuntimeInput } from "./execution/execute.js";
 import type {
   CompileProgram,
@@ -84,7 +83,6 @@ export type StatementExecutorAsync<Value = SqlValue> = {
 
 /** Capability keys include table presence, mappings, schema revision and legality limits. */
 export type StoreCapabilities = BackendCapabilities & {
-  readonly maintainedClosures?: readonly MaintainedClosureCapability[];
   readonly identityCodec: IdentityCodecSnapshot;
   readonly sqlite: { readonly version: string; readonly sourceId?: string };
   readonly schemaRevision?: string;

@@ -2,7 +2,6 @@ import { createPostgresCapabilities, createPostgresPolicyPreparation } from "./p
 import { withPostgresSnapshot } from "../adapters/lifecycle.js";
 import { verifyPostgresTables } from "./schema.js";
 import {
-  captureEvaluationInput,
   formatBindingsResult,
   formatProof,
   requireBoundQuery,
@@ -22,7 +21,6 @@ import type {
   ProgramDefinition,
   ProofResult,
   Query,
-  BoundDependencySelection,
   RuntimeOptions,
 } from "@useverdict/engine";
 import { PostgresBackendError } from "./config.js";
@@ -38,7 +36,7 @@ export { PostgresBackendError } from "./config.js";
 export type { PostgresFactSource, PostgresTerm } from "./config.js";
 
 /** PostgreSQL compiler retention options. */
-export type PostgresRuntimeOptions = Omit<RuntimeOptions, "maintainedClosure">;
+export type PostgresRuntimeOptions = RuntimeOptions;
 
 export type PostgresConnectionOptions<Conn = never, Tx = never> = PostgresConnectionSelection<
   Conn,
@@ -70,7 +68,7 @@ export type PostgresEvaluationRequest = {
   readonly runtimeBindings?: Readonly<Record<string, GroundTerm>>;
 };
 
-/** Policy-scoped evaluation and dependency analysis over live PostgreSQL relations. */
+/** Policy-scoped evaluation over live PostgreSQL relations. */
 export type PostgresPolicyEvaluator<Conn = never, Tx = never> = PostgresQueryEvaluator<
   PostgresRequestOptions<Conn, Tx>
 > & {
@@ -86,7 +84,6 @@ export type PostgresQueryEvaluator<Request extends PostgresEvaluationRequest> = 
   check(query: BoundQuery, options?: Request): Promise<boolean>;
   prove(query: BoundQuery, options?: Request): Promise<ProofResult>;
   query(query: Query, options?: Request): Promise<BindingsResult>;
-  dependencies(query: BoundQuery, options?: Request): BoundDependencySelection;
   runtimeDependencies(query: Query): readonly string[];
 };
 
@@ -129,10 +126,6 @@ export function createPostgresPolicyEvaluator<Conn = never, Tx = never>(
 
   const program = {
     ...evaluator,
-    dependencies(query: BoundQuery, request?: Request) {
-      selectConnection<Conn, Tx>(request);
-      return evaluator.dependencies(query, request);
-    },
     async verifyTables(request?: PostgresConnectionOptions<Conn, Tx>) {
       const selection = selectConnection<Conn, Tx>(request);
       return adapter.withConnection(selection, ({ executor, transaction }) =>
@@ -189,7 +182,7 @@ export function createPostgresEvaluation<Request extends PostgresEvaluationReque
   capabilities: PostgresCapabilities,
   statementExecutor: (request?: Request) => StatementExecutorAsync<string | null>,
 ): PostgresQueryEvaluator<Request> {
-  const { policy, dependencyCache, stages: preparation } = assembly;
+  const { policy, runtimeDependencies, stages: preparation } = assembly;
   const defaultStatements = statementExecutor();
   const runtime = createPreparedRuntimeAsync<PostgresBackendTypes>(preparation, defaultStatements);
   const check = createCheckEvaluationAsync<PostgresBackendTypes>(
@@ -237,27 +230,6 @@ export function createPostgresEvaluation<Request extends PostgresEvaluationReque
         throw outcome.cause;
       return formatProof(outcome, captured.query as BoundQuery, policy.programId, captured.facts);
     },
-    runtimeDependencies: dependencyCache.runtimeDependencies.bind(dependencyCache),
-    dependencies(query, request) {
-      requireBoundQuery(query);
-      const captured = captureEvaluationInput(
-        query,
-        request,
-        undefined,
-        undefined,
-        assembly.runtimeConstants,
-      );
-      const result = dependencyCache.select(captured.query, { contextFacts: captured.facts });
-      if (result.kind !== "ok") return result;
-      return {
-        ...result,
-        runtimeDependencies: [
-          ...new Set([
-            ...result.runtimeDependencies,
-            ...query.terms.filter((term) => term.kind === "runtime").map((term) => term.name),
-          ]),
-        ].sort(),
-      };
-    },
+    runtimeDependencies,
   };
 }

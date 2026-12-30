@@ -55,7 +55,7 @@ export function createSqliteCompilationCapabilities(
 export function createSqliteCompiler(
   definition: ProgramDefinition,
   options: SqliteCompilationOptions | { readonly getCapabilities: () => StoreCapabilities },
-  runtimeOptions?: Omit<RuntimeOptions, "maintainedClosure">,
+  runtimeOptions?: RuntimeOptions,
 ): QueryCompiler {
   const getCapabilities =
     "getCapabilities" in options ? options.getCapabilities : staticSqliteCapabilities(options);

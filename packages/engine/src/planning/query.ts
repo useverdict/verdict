@@ -274,19 +274,6 @@ export function specialize(
 /** Dependency analysis can inspect rules before the caller binds all inputs. */
 export const specializeSource: typeof specialize = (policy, input, capabilities) =>
   specialize(policy, input, capabilities, true);
-export function rebindSourcePlan(
-  plan: PreparedQuery,
-  shape: SpecializationIdentity,
-  _input: SpecializeInput,
-): PreparedQuery {
-  return {
-    ...plan,
-    specialization: shape,
-    specializationKey: shape.key,
-    parameters: shape.slots,
-    result: shape.result,
-  };
-}
 
 export function groundType(term: Immutable<GroundTerm>): GroundType {
   if (term.kind === "identity") validateIdentityType(term.type);
@@ -438,8 +425,7 @@ function literalAssumptions(
       if (seen.has(key)) return;
       seen.add(key);
       const clauses = definitions.get(id)?.clauses ?? [];
-      // Mixed literal and assigned heads share one dependency template. Its guards
-      // resolve the assignment at binding time, so keep this position open.
+      // Keep mixed literal and assigned heads open until binding resolves the assignment.
       if (
         clauses.some((c) => c.head.terms[position].kind === "constant") &&
         clauses.some((c) => {
