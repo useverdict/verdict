@@ -1,5 +1,12 @@
 # @useverdict/lsp
 
+## 0.5.0-alpha.4
+
+### Patch Changes
+
+- @useverdict/language@0.5.0-alpha.3
+  - @useverdict/verify@0.5.0-alpha.4
+
 ## 0.5.0-alpha.3
 
 ### Patch Changes

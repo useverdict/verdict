@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/cli",
-  "version": "0.5.0-alpha.3",
+  "version": "0.5.0-alpha.4",
   "description": "Command-line tools for authoring, validating, formatting, testing, and running Verdict policies and programs",
   "keywords": [
     "authorization",
