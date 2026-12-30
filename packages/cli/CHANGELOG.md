@@ -1,5 +1,19 @@
 # @useverdict/cli
 
+## 0.5.0-alpha.2
+
+### Patch Changes
+
+- Updated dependencies [c5199a9]
+  - @useverdict/engine@0.4.0-alpha.2
+  - @useverdict/language@0.5.0-alpha.2
+  - @useverdict/postgres@0.4.0-alpha.2
+  - @useverdict/runtime@0.4.0-alpha.2
+  - @useverdict/verdict@0.4.0-alpha.2
+  - @useverdict/fmt@0.6.0-alpha.0
+  - @useverdict/lsp@0.5.0-alpha.2
+  - @useverdict/verify@0.5.0-alpha.2
+
 ## 0.5.0-alpha.1
 
 ### Patch Changes
