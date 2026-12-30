@@ -27,6 +27,8 @@ export const sqliteProfile: DialectProfile = {
   maxCompoundTerms: 500,
 };
 
+const maxFlatCompoundArms = 64;
+
 const quote = (name: string) => '"' + name.replaceAll('"', '""') + '"';
 const text = (value: string) => "'" + value.replaceAll("'", "''") + "'";
 const operators = { eq: "=", neq: "<>", lt: "<", lte: "<=", gt: ">", gte: ">=" };
@@ -140,7 +142,7 @@ export function emitSqlite(
       case "compound":
         return compound(x.arms, x.distinct);
       case "recursive":
-        return compound([...x.seeds, ...x.steps], x.distinct);
+        return compound([...x.seeds, ...x.steps], x.distinct, x.seeds.length);
       case "with":
         return withClause(x.ctes, x.recursive) + render(x.body);
       case "proofWitness": {
@@ -178,15 +180,33 @@ export function emitSqlite(
     if (block.limit !== undefined) sql += " LIMIT " + block.limit;
     return sql;
   }
-  function compound(arms: readonly CompoundArm[], distinct: boolean): string {
+  function compound(arms: readonly CompoundArm[], distinct: boolean, seedCount?: number): string {
     if (arms.length > plan.maxCompoundTerms) throw new Error("SQLite compound limit exceeded");
-    return arms
-      .map(
-        (arm) =>
-          arm.notes.map((note) => "-- " + note.replaceAll(/[\r\n]/g, " ") + "\n").join("") +
-          render(arm.body),
-      )
-      .join(distinct ? "\nUNION\n" : "\nUNION ALL\n");
+    const operator = distinct ? "\nUNION\n" : "\nUNION ALL\n";
+    const sql = arms.map(
+      (arm) =>
+        arm.notes.map((note) => "-- " + note.replaceAll(/[\r\n]/g, " ") + "\n").join("") +
+        render(arm.body),
+    );
+    if (sql.length <= maxFlatCompoundArms) return sql.join(operator);
+    if (seedCount === undefined) return group(sql, operator);
+    // Recursive references must remain direct inputs of the recursive CTE.
+    if (seedCount <= 1) return sql.join(operator);
+    const seeds = group(sql.slice(0, seedCount), operator);
+    return [`SELECT * FROM (\n${seeds}\n)`, ...sql.slice(seedCount)].join(operator);
+  }
+
+  /** Bound each left-associated SELECT chain while preserving arm order and multiplicity. */
+  function group(sql: string[], operator: string): string {
+    if (sql.length <= maxFlatCompoundArms) return sql.join(operator);
+    const count = Math.ceil(sql.length / maxFlatCompoundArms);
+    const branches: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const start = Math.floor((i * sql.length) / count);
+      const end = Math.floor(((i + 1) * sql.length) / count);
+      branches.push(`SELECT * FROM (\n${sql.slice(start, end).join(operator)}\n)`);
+    }
+    return group(branches, operator);
   }
   function withClause(ctes: readonly CTE[], recursive: boolean): string {
     if (!ctes.length) return "";

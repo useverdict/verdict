@@ -7,7 +7,7 @@ import { qualifierType, sameTermType, validateIdentityType } from "../type-symbo
 import { specializeClauses } from "./clause-ir/specialize.js";
 import { planArguments } from "./arguments.js";
 import { isComparisonPredicate } from "./comparisons.js";
-import { buildDefinitions } from "./clause-ir/definitions.js";
+import { buildDefinitions, inputs } from "./clause-ir/definitions.js";
 import { compilerStage } from "./compiler-stages.js";
 import { diagnoseRuleHead } from "./input-validation.js";
 import type { BackendCapabilities, DeriveSemanticCacheIdentity } from "./contracts.js";
@@ -438,25 +438,54 @@ function literalAssumptions(
       if (seen.has(key)) return;
       seen.add(key);
       const clauses = definitions.get(id)?.clauses ?? [];
+      // Mixed literal and assigned heads share one dependency template. Its guards
+      // resolve the assignment at binding time, so keep this position open.
       if (
         clauses.some((c) => c.head.terms[position].kind === "constant") &&
-        clauses.some((c) => c.head.terms[position].kind === "variable" && c.equalities.length > 0)
+        clauses.some((c) => {
+          const head = c.head.terms[position];
+          return head.kind === "variable" && c.equalities.some((a) => a.name === head.name);
+        })
       )
         open = true;
       for (const clause of clauses) {
         const term = clause.head.terms[position];
         if (term.kind === "constant") literals.push(term);
         if (term.kind !== "variable") continue;
-        for (const join of clause.joins)
-          for (const [j, t] of join.predicate.terms.entries()) {
-            if (t.kind === "variable" && t.name === term.name)
-              collect(`${join.predicate.name}/${join.predicate.terms.length}`, j);
+        const forwarded = (t: Term) => t.kind === "variable" && t.name === term.name;
+        for (const call of inputs(clause)) {
+          const { name, terms } = call.predicate;
+          for (const [j, t] of terms.entries()) {
+            if (forwarded(t)) collect(`${name}/${terms.length}`, j);
           }
+        }
+        for (const filter of clause.literalFilters) {
+          if (filter.term.name === term.name) literals.push(...filter.values);
+        }
+        for (const assignment of clause.equalities) {
+          if (assignment.name === term.name && assignment.term.kind === "constant")
+            literals.push(assignment.term);
+          else if (assignment.name === term.name || forwarded(assignment.term)) open = true;
+        }
+        for (const { predicate } of clause.tests) {
+          const { name, terms } = predicate;
+          if (!isComparisonPredicate(name) || !terms.some(forwarded)) continue;
+          const other = terms.find((t) => !forwarded(t));
+          if ((name === "eq" || name === "neq") && other?.kind === "constant") literals.push(other);
+          else open = true;
+        }
       }
     }
     collect(`${root.name}/${root.arity}`, i);
     if (!literals.length || open) continue;
-    const known = literals.find((t) => t.kind === "constant" && t.value === arg.value);
+    const known = literals.find(
+      (t) =>
+        t.kind === "constant" &&
+        (t.value === arg.value ||
+          (isIntegerValue(t.value) &&
+            isIntegerValue(arg.value) &&
+            BigInt(t.value) === BigInt(arg.value))),
+    );
     return known
       ? [{ kind: "slot-value", slot: slot.id, value: known }]
       : [{ kind: "slot-other-value", slot: slot.id }];
