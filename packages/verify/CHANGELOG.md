@@ -1,5 +1,11 @@
 # @useverdict/verify
 
+## 0.5.0-alpha.3
+
+### Patch Changes
+
+- c96387d: Fixed `verdict diff` and `verdict test` (with `verify` blocks) in standalone `verdict` binaries. The compiled CLI now embeds Z3's WebAssembly assets, and `Z3Solver` loads them from the bundle instead of expecting `node_modules` at runtime.
+
 ## 0.5.0-alpha.2
 
 ### Patch Changes

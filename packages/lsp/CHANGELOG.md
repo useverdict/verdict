@@ -1,5 +1,12 @@
 # @useverdict/lsp
 
+## 0.5.0-alpha.3
+
+### Patch Changes
+
+- Updated dependencies [c96387d]
+  - @useverdict/verify@0.5.0-alpha.3
+
 ## 0.5.0-alpha.2
 
 ### Patch Changes
