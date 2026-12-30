@@ -1,5 +1,14 @@
 # @useverdict/sqlite
 
+## 0.3.3-alpha.1
+
+### Patch Changes
+
+- 5ae2e40: Preserve `@table` source metadata, including `@primary_key`, in SQLite source definitions so generated authorization queries can reuse an outer table row instead of adding a redundant self-join.
+- Updated dependencies [5ae2e40]
+- Updated dependencies [1808c13]
+  - @useverdict/engine@0.4.0-alpha.1
+
 ## 0.3.3-alpha.0
 
 ### Patch Changes

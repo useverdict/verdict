@@ -1,5 +1,14 @@
 # @useverdict/runtime
 
+## 0.4.0-alpha.1
+
+### Patch Changes
+
+- Updated dependencies [5ae2e40]
+- Updated dependencies [1808c13]
+  - @useverdict/engine@0.4.0-alpha.1
+  - @useverdict/language@0.5.0-alpha.1
+
 ## 0.4.0-alpha.0
 
 ### Minor Changes

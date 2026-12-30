@@ -1,5 +1,20 @@
 # @useverdict/verdict
 
+## 0.4.0-alpha.1
+
+### Minor Changes
+
+- 5ae2e40: Add `SqlIsAuthorizedOptions.strategy` (`"semi-join"` or `"correlated"`) so callers can select the SQL composition strategy explicitly, and normalize scalar numeric and boolean row values in the ahead-of-time runtime decoder.
+
+### Patch Changes
+
+- Updated dependencies [5ae2e40]
+- Updated dependencies [5ae2e40]
+- Updated dependencies [1808c13]
+  - @useverdict/engine@0.4.0-alpha.1
+  - @useverdict/postgres@0.4.0-alpha.1
+  - @useverdict/language@0.5.0-alpha.1
+
 ## 0.4.0-alpha.0
 
 ### Minor Changes
