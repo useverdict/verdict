@@ -59,5 +59,10 @@ jobs:
           esac
       - name: Smoke-test the standalone CLI
         run: pnpm check:standalone
+      - name: Verify standalone Z3 without build node_modules
+        run: |
+          mv node_modules node_modules.disabled
+          trap 'mv node_modules.disabled node_modules' EXIT
+          node scripts/check-standalone.mjs dist/verdict --verify-only
       - name: Package release tarball
         run: pnpm package:standalone dist/verdict "${{ matrix.target }}"
