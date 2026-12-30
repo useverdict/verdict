@@ -3,6 +3,9 @@ import { isRuntimePredicate, expandRuntimeRules } from "../runtime-context.js";
 import { sqlitePreparationBackend } from "../store/sqlite-preparation.js";
 import type { Rule } from "../types.js";
 import { buildDefinitions } from "./clause-ir/definitions.js";
+import { linearizeClosure } from "./clause-ir/walk.js";
+import type { SqlPlan } from "./sql-plan.js";
+import type { ContextDeclaration } from "../fact-source.js";
 import { specializeClauses } from "./clause-ir/specialize.js";
 import { compilerStage } from "./compiler-stages.js";
 import { buildSqlPlan, type PlanRequest } from "./build-sql-plan.js";
@@ -10,6 +13,7 @@ import { emitSqlite, sqliteProfile } from "./sqlite-emitter.js";
 import { literalStorage, logicalTag } from "./storage.js";
 import type {
   DeriveSqlCacheIdentity,
+  LoweringResult,
   ParameterReference,
   SqlLowering,
   Strategy,
@@ -17,6 +21,27 @@ import type {
 import { planArguments } from "./arguments.js";
 import { decode } from "./decode.js";
 import { decodeWitness } from "./witness.js";
+
+export type SqlLoweringFailure = Exclude<LoweringResult, { kind: "ok" }>;
+
+export type SqlitePlanTransformContext = {
+  readonly plan: Parameters<SqlLowering>[0];
+  readonly clauses: ReturnType<typeof specializeClauses>;
+  readonly capabilities: Parameters<SqlLowering>[1];
+  readonly codec: NonNullable<Parameters<SqlLowering>[2]>;
+};
+
+type Enumeration = "public-bag" | "typed-set";
+
+export type SqliteLoweringOptions = {
+  readonly enumeration?: Enumeration;
+  /** Use a distinct stable identifier for each SQL-producing transform configuration. */
+  readonly renderer?: string;
+  readonly transformPlan?: (
+    plan: SqlPlan,
+    context: SqlitePlanTransformContext,
+  ) => SqlPlan | SqlLoweringFailure;
+};
 
 const baseStrategy: Strategy = {
   candidate: "B0",
@@ -31,20 +56,29 @@ const baseStrategy: Strategy = {
  * type shape because static tags can remove individual type-code columns. */
 export function createSqliteLowering(
   definition: ProgramDefinition,
-  enumeration: "public-bag" | "typed-set" = "public-bag",
+  options: Enumeration | SqliteLoweringOptions = "public-bag",
 ): {
   backend: typeof sqlitePreparationBackend;
   lower: SqlLowering;
   deriveSqlCacheIdentity: DeriveSqlCacheIdentity;
 } {
+  const {
+    enumeration = "public-bag",
+    renderer,
+    transformPlan,
+  } = typeof options === "string" ? { enumeration: options } : options;
   const rules = structuredClone(expandRuntimeRules(definition.rules)) as Rule[];
   const strategyFor = (capabilities: Parameters<SqlLowering>[1]): Strategy => ({
     ...baseStrategy,
     renderer:
       baseStrategy.renderer +
+      (renderer === undefined ? "" : JSON.stringify(renderer)) +
       enumeration +
       JSON.stringify(
-        capabilities.contextFacts?.map((f) => f.terms.map((t) => literalStorage(t).tag)) ?? [],
+        capabilities.contextFacts?.map((f) => [
+          f.name,
+          f.terms.map((t) => literalStorage(t).tag),
+        ]) ?? [],
       ),
   });
   const deriveSqlCacheIdentity: DeriveSqlCacheIdentity = (plan, capabilities, codec) => ({
@@ -129,26 +163,41 @@ export function createSqliteLowering(
                 },
         );
         def.context.push({ predicate: def.name, terms });
-        for (const fact of capabilities.contextFacts ?? []) {
-          if (fact.name !== def.name || fact.terms.length !== def.arity) continue;
-          def.context.push({
-            predicate: def.name,
-            terms: fact.terms.map((t) =>
-              t.kind === "identity"
-                ? { kind: "identity", type: t.type }
-                : {
-                    kind: "constant",
-                    valueType:
-                      typeof t.value === "string"
-                        ? "string"
-                        : typeof t.value === "boolean"
-                          ? "boolean"
-                          : "number",
-                  },
-            ),
-          });
-        }
       }
+    for (const fact of capabilities.contextFacts ?? []) {
+      const id = `${fact.name}/${fact.terms.length}`;
+      const def = definitions.get(id);
+      if (!def) continue;
+      // A matching mapped source already supplies this layout. Introducing a
+      // second variant would repeat the enclosing join for the same tags.
+      if (
+        def.sources.some((source) =>
+          source.terms.every(
+            (term, i) => logicalTag(term.type) === literalStorage(fact.terms[i]).tag,
+          ),
+        )
+      )
+        continue;
+      // A scan without column type metadata may also supply other logical types.
+      const scan = scans.get(id);
+      const unknown = scan && !("typeCodes" in scan && scan.typeCodes);
+      def.context.push({
+        predicate: fact.name,
+        terms: fact.terms.map((t): ContextDeclaration["terms"][number] => {
+          if (unknown) return { kind: "any" };
+          if (t.kind === "identity") return { kind: "identity", type: t.type };
+          return {
+            kind: "constant",
+            valueType:
+              typeof t.value === "string"
+                ? "string"
+                : typeof t.value === "boolean"
+                  ? "boolean"
+                  : "number",
+          };
+        }),
+      });
+    }
     const args = planArguments(plan.specialization, composition);
     const context = (capabilities.contextFacts ?? []).map((f) => ({
       name: f.name,
@@ -204,7 +253,14 @@ export function createSqliteLowering(
         args.map(({ tag, slot, literal, outer }) => ({ tag, slot, literal, outer })),
       ),
     );
-    const sqlPlan = compilerStage("lowering.sql-plan", () =>
+    if (!linearizeClosure(selected, context))
+      return {
+        kind: "unsupported",
+        code: "nonlinear-recursion",
+        reason: "The recursive arm needs more than one working row.",
+        diagnostics: [],
+      };
+    const original = compilerStage("lowering.sql-plan", () =>
       buildSqlPlan(selected, {
         profile: {
           ...sqliteProfile,
@@ -224,6 +280,10 @@ export function createSqliteLowering(
         setOutput: shape.setOutput,
       }),
     );
+    const sqlPlan = transformPlan
+      ? transformPlan(original, { plan, clauses: selected, capabilities, codec })
+      : original;
+    if ("kind" in sqlPlan) return sqlPlan;
     if (sqlPlan.origins.length > capabilities.limits.maxParameters)
       return {
         kind: "unsupported",

@@ -1,7 +1,7 @@
 import { stringifyValues, isIntegerValue } from "@useverdict/values";
 import { validateConstantValue } from "../types.js";
 import { validateGroundTerm } from "../store/encoding.js";
-import type { GroundTerm, Rule, Term } from "../types.js";
+import type { Condition, GroundTerm, Rule, Term } from "../types.js";
 import { expandRuntimeRules } from "../runtime-context.js";
 import { qualifierType, sameTermType, validateIdentityType } from "../type-symbols.js";
 import { specializeClauses } from "./clause-ir/specialize.js";
@@ -37,6 +37,7 @@ export const compileProgram: CompileProgram = ({ rules, programId }) =>
     const definitions = buildDefinitions({ rules: captured, unrestrictedArity: true });
     for (const [index, rule] of captured.entries()) {
       diagnoseRuleHead(rule.head.name, index, diagnostics);
+      diagnoseQualifiers(rule, index, diagnostics);
       for (const term of rule.head.terms) validateTerm(term);
     }
     for (const def of definitions.values())
@@ -86,6 +87,43 @@ export const compileProgram: CompileProgram = ({ rules, programId }) =>
     owned.add(policy);
     return policy;
   });
+/** Declare a scope before visiting its negations. Captures share their
+ * enclosing binding, while each negation owns its newly introduced names. */
+function diagnoseQualifiers(rule: Rule, index: number, diagnostics: Diagnostic[]): void {
+  type Binding = { type?: GroundType; primitive?: boolean };
+  function check(scope: Map<string, Binding>, body?: Condition, head: Term[] = []) {
+    const nested: Condition[] = [];
+    function visit(condition: Condition) {
+      if (condition.kind === "not") nested.push(condition.condition);
+      else if (condition.kind === "predicate") head.push(...condition.predicate.terms);
+      else condition.conditions.forEach(visit);
+    }
+    if (body) visit(body);
+    for (const term of head) {
+      if (term.kind !== "variable") continue;
+      const binding = scope.get(term.name) ?? {};
+      scope.set(term.name, binding);
+      if (!term.qualifier || term.qualifier === "any") continue;
+      const primitive = term.qualifier === "primitive";
+      const type = primitive ? undefined : qualifierType(term.qualifier);
+      if (
+        (primitive && binding.type?.kind === "identity") ||
+        (binding.primitive && type?.kind === "identity") ||
+        (binding.type && type && !sameTermType(binding.type, type))
+      ) {
+        diagnostics.push({
+          code: "conflicting-variable-types",
+          reason: `Variable ${term.name} has incompatible qualifiers`,
+          nodeIds: [`clause:${index}`],
+        });
+      } else if (primitive) binding.primitive = true;
+      else if (type && type.kind !== "any") binding.type = type;
+    }
+    for (const child of nested) check(new Map(scope), child);
+  }
+  check(new Map(), rule.body, rule.head.terms.slice());
+}
+
 export function isOwnedProgram(policy: ClauseProgram): boolean {
   return owned.has(policy);
 }

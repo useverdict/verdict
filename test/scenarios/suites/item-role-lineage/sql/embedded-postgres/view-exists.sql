@@ -322,16 +322,14 @@
     AND "r49"."t0_value" = "s4"."user_id"
     AND "r49"."t2_value" = "s5"."id"
     AND NOT (
-      (
-        EXISTS (
-          SELECT
-            1
-          FROM
-            "public"."suspended_users" AS "s50"
-          WHERE
-            "s50"."user_id" IS NOT NULL
-            AND "s50"."user_id" = $2::uuid
-        )
+      EXISTS (
+        SELECT
+          1
+        FROM
+          "public"."suspended_users" AS "s50"
+        WHERE
+          "s50"."user_id" IS NOT NULL
+          AND "s50"."user_id" = $2::uuid
       )
     )
     AND "s4"."user_id" = $2::uuid

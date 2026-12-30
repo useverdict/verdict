@@ -152,7 +152,6 @@ export function linearizeClosure(
         seed.equalities.length ||
         seed.literalFilters.length ||
         clause.joins.length !== 2 ||
-        clause.tests.length ||
         clause.equalities.length ||
         clause.literalFilters.length
       )
@@ -166,19 +165,10 @@ export function linearizeClosure(
         !sameVariable(x, edge.predicate.terms[0]) ||
         !sameVariable(y, edge.predicate.terms[1]) ||
         sameVariable(x, y) ||
-        !sameVariable(start, a) ||
-        !sameVariable(end, b) ||
-        !sameVariable(middle, next) ||
-        sameVariable(middle, start) ||
-        sameVariable(middle, end) ||
-        sameVariable(start, end) ||
-        [
-          ...seed.head.terms,
-          ...edge.predicate.terms,
-          ...clause.head.terms,
-          ...refs[0].predicate.terms,
-          ...refs[1].predicate.terms,
-        ].some((t) => t.kind !== "variable" || t.qualifier)
+        !matchesComposition(clause, start, end, a, middle, next, b) ||
+        [...seed.head.terms, ...edge.predicate.terms].some(
+          (t) => t.kind !== "variable" || t.qualifier,
+        )
       )
         return false;
       refs[1].proofSeed = { name: def.name, index: seed.index, terms: seed.head.terms };
@@ -187,4 +177,37 @@ export function linearizeClosure(
     }
   }
   return true;
+}
+
+/** Match the three path positions modulo positive equalities. Keep the original
+ * joins and tests so proof witnesses retain every binding and comparison. */
+function matchesComposition(
+  clause: Clause,
+  start: Term,
+  end: Term,
+  a: Term,
+  middle: Term,
+  next: Term,
+  b: Term,
+): boolean {
+  const classes = new Map<string, string>();
+  for (const term of [a, middle, next, b]) {
+    if (term.kind !== "variable" || term.qualifier) return false;
+    classes.set(term.name, term.name);
+  }
+  const group = (term: Term) =>
+    term.kind === "variable" && !term.qualifier ? classes.get(term.name) : undefined;
+  for (const { predicate, negated } of clause.tests) {
+    if (negated || predicate.name !== "eq" || predicate.terms.length !== 2) return false;
+    const left = group(predicate.terms[0]);
+    const right = group(predicate.terms[1]);
+    if (left === undefined || right === undefined || left === right) return false;
+    for (const [name, current] of classes) if (current === right) classes.set(name, left);
+  }
+  return (
+    group(start) === group(a) &&
+    group(end) === group(b) &&
+    group(middle) === group(next) &&
+    new Set(classes.values()).size === 3
+  );
 }

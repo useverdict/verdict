@@ -61,6 +61,63 @@ import { createParitySources, adaptPublicFactArity } from "../testing/parity-fix
 import type { BoundQuery, GroundTerm } from "@useverdict/engine";
 import { stringifyValues } from "@useverdict/values";
 
+it("plans aliased transitivity for checks, bindings and proofs", async () => {
+  const fixture = CORPUS.find((test) => test.id === "nonlinear-recursion")!;
+  const x = { kind: "variable" as const, name: "x" };
+  const y = { kind: "variable" as const, name: "y" };
+  const z = { kind: "variable" as const, name: "z" };
+  const alias = { kind: "variable" as const, name: "alias" };
+  const atom = (name: string, terms: (typeof x)[]): Condition => ({
+    kind: "predicate",
+    predicate: { name, terms },
+  });
+  const rules = [
+    { head: { name: "reach", terms: [x, y] }, body: atom("edge", [x, y]) },
+    {
+      head: { name: "reach", terms: [x, z] },
+      body: {
+        kind: "and" as const,
+        conditions: [atom("eq", [y, alias]), atom("reach", [x, y]), atom("reach", [alias, z])],
+      },
+    },
+  ];
+  const executor = {
+    connection: "dedicated" as const,
+    query: async (sql: string, values: unknown[] = []) =>
+      embedded
+        ? embedded.query<Record<string, unknown>>(sql, values)
+        : (client as pg.Client).query(sql, values),
+  };
+  await executor.query("BEGIN");
+  try {
+    const sources = await createParitySources(executor, fixture.facts);
+    const evaluation = createPostgresPolicyEvaluator(
+      { rules },
+      { sources, adapter: testPostgresAdapter(executor) },
+    );
+    const [a, b] = fixture.facts[0].terms;
+    const target = fixture.facts[1].terms[1];
+    const query = { name: "reach", terms: [a, target] };
+    expect(await evaluation.check(query)).toBe(true);
+    expect(await evaluation.query({ name: "reach", terms: [a, z] })).toEqual(
+      expect.arrayContaining([{ z: b }, { z: target }]),
+    );
+    const proof = await evaluation.prove(query);
+    expect(proof.evidence?.trace.nodes.map((node) => node.claim)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          kind: "rule",
+          ruleIndex: 1,
+          bindings: { x: a, y: b, alias: b, z: target },
+        }),
+        { kind: "comparison", operator: "eq", left: b, right: b },
+      ]),
+    );
+  } finally {
+    await executor.query("ROLLBACK");
+  }
+});
+
 const evidenceCases = new Set([
   "constant-head-list",
   "qualified-head-list",

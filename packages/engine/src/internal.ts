@@ -403,3 +403,8 @@ export { planArguments } from "./planning/arguments.js";
 export { expandRuntimeRules } from "./runtime-context.js";
 
 export { createSqliteLowering } from "./planning/sqlite-lowering.js";
+export type {
+  SqliteLoweringOptions,
+  SqlitePlanTransformContext,
+  SqlLoweringFailure,
+} from "./planning/sqlite-lowering.js";
