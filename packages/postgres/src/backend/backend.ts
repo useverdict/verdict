@@ -72,7 +72,7 @@ export type PostgresBackendTypes = {
 
 const strategy: Strategy = {
   candidate: "postgres-clause-plan",
-  renderer: "postgres-native-v1",
+  renderer: "postgres-native-v2",
   recursion: "linear-walk-v1",
   rewrites: [],
   applications: [],
@@ -142,15 +142,11 @@ export function createPostgresLowering(
       else if (capabilities.staticInputs?.[`query:${i}`] && !arg.outer)
         args[i] = {
           slot: i,
+          otherLiteral: arg.otherLiteral,
           tag: arg.tag,
           physical: capabilities.staticInputs[`query:${i}`].physical,
         };
     }
-    if (shape.actionClass === null)
-      for (const def of definitions.values()) {
-        if (def.arity === 3 && ["allow", "deny", "authorize"].includes(def.name))
-          def.clauses = def.clauses.filter((c) => c.head.terms[1].kind === "variable");
-      }
     const membership =
       composition?.kind === "exists" &&
       composition.strategy === "semi-join" &&
@@ -169,10 +165,11 @@ export function createPostgresLowering(
       specializeClauses(
         definitions,
         root,
-        args.map(({ tag, slot, literal, outer, physical }) => ({
+        args.map(({ tag, slot, literal, otherLiteral, outer, physical }) => ({
           tag,
           slot,
           literal,
+          otherLiteral,
           outer,
           physical,
         })),

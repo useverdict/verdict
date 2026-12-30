@@ -45,7 +45,7 @@ export type SqliteLoweringOptions = {
 
 const baseStrategy: Strategy = {
   candidate: "B0",
-  renderer: "sqlite-clause-plan-v1",
+  renderer: "sqlite-clause-plan-v2",
   recursion: "linear-walk-v1",
   rewrites: [],
   applications: [],
@@ -203,12 +203,6 @@ export function createSqliteLowering(
       name: f.name,
       tags: f.terms.map((t) => literalStorage(t).tag!),
     }));
-    if (shape.actionClass === null) {
-      for (const def of definitions.values()) {
-        if (def.arity === 3 && ["allow", "deny", "authorize"].includes(def.name))
-          def.clauses = def.clauses.filter((c) => c.head.terms[1].kind === "variable");
-      }
-    }
     let rootTable: PlanRequest["rootTable"];
     if (composition?.kind === "exists" && composition.withTable) {
       const parts = composition.withTable.split(".");
@@ -250,7 +244,13 @@ export function createSqliteLowering(
       specializeClauses(
         definitions,
         root,
-        args.map(({ tag, slot, literal, outer }) => ({ tag, slot, literal, outer })),
+        args.map(({ tag, slot, literal, otherLiteral, outer }) => ({
+          tag,
+          slot,
+          literal,
+          otherLiteral,
+          outer,
+        })),
       ),
     );
     if (!linearizeClosure(selected, context))

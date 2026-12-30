@@ -10,6 +10,7 @@ export type Demand = {
   tag?: string;
   literal?: GroundTerm;
   slot?: number;
+  otherLiteral?: boolean;
   outer?: readonly string[];
   physical?: PhysicalType;
 };
@@ -132,6 +133,7 @@ function matches(terms: Term[], input: Demand[]): boolean {
     const requested = input[i];
     if (!requested) return true;
     const actual = constraint(term, new Map());
+    if (requested.otherLiteral && actual.literal?.kind === "constant") return false;
     if (actual.tag && requested.tag && actual.tag !== requested.tag) return false;
     return (
       !actual.literal ||

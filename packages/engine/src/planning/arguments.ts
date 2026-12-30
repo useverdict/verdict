@@ -40,11 +40,11 @@ export function planArguments(
     }
     if (i === 1 && typeof shape.actionClass === "string" && shape.result.kind !== "proof")
       return { literal: { kind: "constant", value: shape.actionClass }, tag };
-    const assumption = shape.assumptions.find(
-      (a) => a.kind === "slot-value" && a.slot === term.slot,
-    );
+    const assumption = shape.assumptions.find((a) => "slot" in a && a.slot === term.slot);
     if (assumption?.kind === "slot-value" && shape.result.kind !== "proof")
       return { literal: assumption.value, tag };
+    if (assumption?.kind === "slot-other-value" || (i === 1 && shape.actionClass === null))
+      return { slot: i, tag, otherLiteral: true };
     return { slot: i, tag };
   });
   return args;

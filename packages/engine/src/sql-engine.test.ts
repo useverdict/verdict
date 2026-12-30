@@ -4,6 +4,7 @@ import {
   createSqliteProgramEvaluationAsync,
   type RuntimeOptions,
 } from "./sql-engine.js";
+import { createQueryCompiler, createSqlitePolicyPreparation } from "./internal.js";
 import { withCompilerObserver } from "./planning/compiler-stages.js";
 import type { SqlPlan } from "./planning/sql-plan.js";
 import type { ProgramDefinition } from "./public-contract.js";
@@ -41,6 +42,111 @@ const actor = { kind: "variable" as const, name: "actor" };
 const resource = { kind: "variable" as const, name: "resource" };
 const action = { kind: "variable" as const, name: "action" };
 const read = constant("read");
+
+it("prunes forwarded literal actions in a wide policy while retaining the requested witness", async () => {
+  const { store, capture, querySpy } = await fixture("split");
+  const alice = constant("alice"),
+    doc = constant("doc"),
+    unknown = constant("unknown-action");
+  const terms = [actor, action, resource];
+  store.insert({ name: "shared_with", terms: [doc, alice, unknown] });
+  store.insert({ name: "admin", terms: [alice] });
+  const evaluation = capture({
+    rules: [
+      { head: { name: "allow", terms }, body: atom("permission", terms) },
+      { head: { name: "permission", terms }, body: atom("shared_with", [resource, actor, action]) },
+      ...Array.from({ length: 120 }, (_, i) => ({
+        head: {
+          name: "permission",
+          terms: [actor, constant(i ? "action-" + i : "document.read"), resource],
+        },
+        body: and(atom("admin", [actor]), atom("document", [resource])),
+      })),
+    ],
+  });
+  store.insert({ name: "document", terms: [doc] });
+  const query = { name: "allow", terms: [alice, unknown, doc] };
+  for (const run of [
+    () => expect(evaluation.check(query)).toBe(true),
+    () => expect(evaluation.query(query)).toEqual([{}]),
+    () => expect(evaluation.prove(query).result).toBe(true),
+  ]) {
+    querySpy.mockClear();
+    run();
+    expect(querySpy.mock.calls.map(([sql]) => sql).join("")).not.toMatch(
+      /document\.read|action-\d+/,
+    );
+  }
+  expect(evaluation.check({ ...query, terms: [alice, constant("document.read"), doc] })).toBe(true);
+});
+
+it("keeps a negated literal denial when another action supplies a literal class", async () => {
+  const { store, capture } = await fixture("split");
+  const alice = constant("alice"),
+    doc = constant("doc"),
+    destroy = constant("destroy");
+  store.insert({ name: "admin", terms: [alice] });
+  store.insert({ name: "protected", terms: [doc] });
+  const terms = [actor, action, resource];
+  const evaluation = capture({
+    rules: [
+      { head: { name: "allow", terms }, body: atom("admin", [actor]) },
+      {
+        head: { name: "allow", terms: [actor, read, resource] },
+        body: atom("member", [actor, resource]),
+      },
+      {
+        head: { name: "deny", terms: [actor, destroy, resource] },
+        body: atom("protected", [resource]),
+      },
+      {
+        head: { name: "authorize", terms },
+        body: and(atom("allow", terms), { kind: "not", condition: atom("deny", terms) }),
+      },
+      { head: { name: "decision", terms }, body: atom("authorize", terms) },
+    ],
+  });
+  for (const name of ["authorize", "decision"]) {
+    const query = { name, terms: [alice, destroy, doc] };
+    expect(evaluation.check(query)).toBe(false);
+    expect(evaluation.prove(query).result).toBe(false);
+  }
+});
+
+it("groups a wide policy with 130 live actions over a recursive CTE", async () => {
+  const { store, capture } = await fixture("split");
+  const alice = constant("alice"),
+    doc = constant("doc");
+  store.insert({ name: "member", terms: [alice, doc] });
+  const actions = Array.from({ length: 130 }, (_, i) => constant("action-" + i));
+  const policy = {
+    rules: [
+      {
+        head: { name: "reach", terms: [actor, resource] },
+        body: atom("member", [actor, resource]),
+      },
+      {
+        head: { name: "reach", terms: [actor, resource] },
+        body: and(atom("reach", [actor, x]), atom("edge", [x, resource])),
+      },
+      ...actions.map((value) => ({
+        head: { name: "allow", terms: [actor, value, resource] },
+        body: atom("reach", [actor, resource]),
+      })),
+    ],
+  };
+  const query = { name: "allow", terms: [alice, action, doc] };
+  const compiler = createQueryCompiler(createSqlitePolicyPreparation(policy), () =>
+    store.getCapabilities(),
+  );
+  const [{ sql }] = compiler.compile(query, { parameterizedPositions: [1] }).statements;
+  expect(sql).toContain("WITH RECURSIVE");
+  expect(sql.match(/SELECT \* FROM \(\n/g)).toHaveLength(3);
+  expect(() => capture(policy, undefined, 129).query(query)).toThrow(/compound limit/i);
+  const rows = capture(policy).query(query);
+  expect(rows).toHaveLength(130);
+  expect(rows).toEqual(expect.arrayContaining(actions.map((action) => ({ action }))));
+});
 
 it("checks stored denials alongside rules with unbound action and resource", async () => {
   const { store, capture } = await fixture("split");
