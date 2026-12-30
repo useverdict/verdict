@@ -1,6 +1,6 @@
 {
   "name": "@useverdict/runtime",
-  "version": "0.4.0-alpha.1",
+  "version": "0.4.0-alpha.2",
   "description": "In-memory execution runtime and vdrt runner for Verdict programs and inline tests",
   "keywords": [
     "authorization",

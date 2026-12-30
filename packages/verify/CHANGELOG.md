@@ -1,5 +1,11 @@
 # @useverdict/verify
 
+## 0.5.0-alpha.2
+
+### Patch Changes
+
+- @useverdict/language@0.5.0-alpha.2
+
 ## 0.5.0-alpha.1
 
 ### Patch Changes
