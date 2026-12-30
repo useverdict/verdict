@@ -3,8 +3,6 @@ import { createSqliteProgramEvaluation, createSqliteProgramEvaluationAsync } fro
 import { NodeSqliteAdapter } from "./store/node-adapter.js";
 import { SqliteFactStore } from "./store/sqlite.js";
 import { SqliteSplitFactStore } from "./store/sqlite-split.js";
-import { PositiveAuthorizationCache } from "./evaluation/positive-authorization-cache.js";
-import { PatternAuthorizationCache } from "./evaluation/pattern-authorization-cache.js";
 import type { Fact, Rule, BoundQuery } from "./types.js";
 const c = (value: string | number | boolean) => ({ kind: "constant" as const, value });
 const v = (name: string) => ({ kind: "variable" as const, name });
@@ -63,7 +61,7 @@ it.each(["unified", "split"] as const)(
     ).toEqual([{ actor: c(true) }]);
     expect(evaluation.prove(query, options)).toMatchObject({
       result: true,
-      evidence: { scope: "request" },
+      evidence: { trace: expect.any(Object) },
     });
 
     const blocked = { contextFacts: [grant, { name: "blocked", terms: [c(true)] }] };
@@ -107,7 +105,7 @@ it.each(["check", "query", "prove"] as const)(
       expect(matched).toEqual([{}]);
       expect(missing).toEqual([]);
     } else if (operation === "prove") {
-      expect(matched).toMatchObject({ result: true, evidence: { scope: "request" } });
+      expect(matched).toMatchObject({ result: true, evidence: { trace: expect.any(Object) } });
       expect(missing).toMatchObject({ result: false });
     }
   },
@@ -135,7 +133,7 @@ it.each(["check", "query", "prove"] as const)(
 );
 
 it.each(["sync", "async"] as const)(
-  "%s keeps context-backed proofs out of authorization caches",
+  "%s uses current context facts for each proof",
   async (mode) => {
     adapter = new NodeSqliteAdapter();
     const store = new SqliteFactStore(adapter);
@@ -157,31 +155,21 @@ it.each(["sync", "async"] as const)(
               getCapabilities: async () => capabilities(),
             },
           );
-    const cache = new PositiveAuthorizationCache();
     const granted = await evaluation.prove(query);
-    expect(granted).toMatchObject({ result: true, evidence: { scope: "request" } });
-    cache.admit("query", granted);
-    expect(cache.get("query")).toBeUndefined();
+    expect(granted).toMatchObject({ result: true, evidence: { trace: expect.any(Object) } });
     contextFacts = [];
     expect((await evaluation.prove(query)).result).toBe(false);
 
     store.insert(grant);
     contextFacts = [{ name: "blocked", terms: [c("other")] }];
     const absence = await evaluation.prove(query);
-    expect(absence).toMatchObject({ result: true, evidence: { scope: "request" } });
-    cache.admit("query", absence);
-    expect(cache.get("query")).toBeUndefined();
+    expect(absence).toMatchObject({ result: true, evidence: { trace: expect.any(Object) } });
 
     contextFacts = [{ name: "blocked", terms: [c("alice")] }];
     expect((await evaluation.prove(query)).result).toBe(false);
-    const denial = new PatternAuthorizationCache(false);
-    denial.admit("query", await evaluation.dependencies(query));
-    expect(denial.get("query")).toBeUndefined();
 
     contextFacts = [{ name: "unrelated", terms: [c("value")] }];
     const stored = await evaluation.prove(query);
-    expect(stored).toMatchObject({ result: true, evidence: { scope: "store" } });
-    cache.admit("query", stored);
-    expect(cache.get("query")).toBe(true);
+    expect(stored).toMatchObject({ result: true, evidence: { trace: expect.any(Object) } });
   },
 );

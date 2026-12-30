@@ -449,10 +449,7 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
       expect(
         await evaluation.query({ ...query, terms: [actor, constant("read"), r] }, options),
       ).toEqual(now < 102 ? [{ resource }] : []);
-      expect(await evaluation.dependencies(query)).toMatchObject({
-        kind: "ok",
-        runtimeDependencies: ["current_unix_time"],
-      });
+      expect(evaluation.runtimeDependencies(query)).toEqual(["current_unix_time"]);
       expect((await evaluation.prove(query, options)).result).toBe(now < 102);
     }
   });
@@ -594,44 +591,11 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     expect(proof.result).toBe(true);
     expect(proof.evidence).not.toBeNull();
     if (proof.evidence !== null)
-      expect(proof.evidence.present).toContainEqual({ name: "stored", terms: [constant(high)] });
-  });
-  it("reuses Proof source selection for bound dependency metadata without fact reads", async () => {
-    const { store, capture, querySpy } = await fixture(layout);
-    const actor = { kind: "identity" as const, type: "User", id: "alice" };
-    const resource = { kind: "identity" as const, type: "Document", id: "doc" };
-    const who = { kind: "variable" as const, name: "who" };
-    const doc = { kind: "variable" as const, name: "doc" };
-    const evaluation = capture({
-      rules: [
-        {
-          head: { name: "allow", terms: [who, constant("read"), doc] },
-          body: { kind: "predicate", predicate: { name: "grant", terms: [who, doc] } },
-        },
-      ],
-    });
-    await store.insert({ name: "grant", terms: [actor, resource] });
-    await store.getCapabilities();
-    const proof = await evaluation.prove({
-      name: "allow",
-      terms: [actor, constant("read"), resource],
-    });
-    expect(proof.result).toBe(true);
-    expect(proof.evidence).not.toBeNull();
-    querySpy.mockClear();
-    const bob = { ...actor, id: "bob" };
-    const selected = await evaluation.dependencies({
-      name: "allow",
-      terms: [bob, constant("read"), resource],
-    });
-    expect(selected).toMatchObject({
-      kind: "ok",
-      dependencies: expect.arrayContaining([
-        { predicate: { name: "grant", arity: 2 }, polarity: "positive", terms: [bob, resource] },
-      ]),
-    });
-    expect(querySpy).not.toHaveBeenCalled();
-    expect(evaluation.dependencyCacheStats()).toMatchObject({ sourceBuilds: 1, analyses: 1 });
+      expect(proof.evidence.trace.nodes.map((node) => node.claim)).toContainEqual({
+        kind: "fact",
+        factId: null,
+        fact: { name: "stored", terms: [constant(high)] },
+      });
   });
   it.each(layout === "split" ? [0, 1, 2, 3, 4] : [0, 1, 2, 3])(
     "checks a bound predicate of arity %s with proof from one statement",
@@ -667,7 +631,15 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
       const result = await evaluation.prove(query);
       expect(result).toMatchObject({
         result: true,
-        evidence: { present: [fact], absent: [] },
+        evidence: {
+          trace: {
+            nodes: expect.arrayContaining([
+              expect.objectContaining({
+                claim: expect.objectContaining({ kind: "fact", fact: fact }),
+              }),
+            ]),
+          },
+        },
         context: { programId: "policy-1", query: query },
       });
       expect(querySpy).toHaveBeenCalledTimes(1);
@@ -711,7 +683,18 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
       querySpy.mockClear();
       const query = { name: "allow", terms: [actor, constant(actionName), resource] };
       const result = await capture({ rules }).prove(query);
-      expect(result).toMatchObject({ result: true, evidence: { present: [fact] } });
+      expect(result).toMatchObject({
+        result: true,
+        evidence: {
+          trace: {
+            nodes: expect.arrayContaining([
+              expect.objectContaining({
+                claim: expect.objectContaining({ kind: "fact", fact: fact }),
+              }),
+            ]),
+          },
+        },
+      });
       expect(querySpy).toHaveBeenCalledTimes(1);
       if (result.evidence === null) throw Error("Expected grouped proof");
       const ruleIndex = actionName === "read" ? 0 : 1;
@@ -830,7 +813,18 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     });
     expect(result).toMatchObject({
       result: true,
-      evidence: { present: [member], absent: [blocked] },
+      evidence: {
+        trace: {
+          nodes: expect.arrayContaining([
+            expect.objectContaining({
+              claim: expect.objectContaining({ kind: "fact", fact: member }),
+            }),
+            expect.objectContaining({
+              claim: expect.objectContaining({ kind: "absence", query: blocked }),
+            }),
+          ]),
+        },
+      },
     });
     if (result.evidence === null) throw Error("Expected complete proof");
     expect(
@@ -841,12 +835,12 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     );
   });
 
-  it("certifies a bodyless rule without inventing fact dependencies", async () => {
+  it("certifies a bodyless rule without inventing fact claims", async () => {
     const { capture } = await fixture(layout);
     const query = { name: "allow", terms: [constant("alice"), constant("read"), constant("doc")] };
     const rules: Rule[] = [{ head: query }];
     const result = await capture({ rules }).prove(query);
-    expect(result).toMatchObject({ result: true, evidence: { present: [], absent: [] } });
+    expect(result).toMatchObject({ result: true, evidence: { trace: expect.any(Object) } });
     if (result.evidence === null) throw Error("Expected complete proof");
     expect(
       validateSuccessfulEvidence({
@@ -889,7 +883,15 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     const result = await capture({ rules }).prove(query);
     expect(result).toMatchObject({
       result: true,
-      evidence: { present: expect.arrayContaining(facts) },
+      evidence: {
+        trace: {
+          nodes: expect.arrayContaining(
+            facts.map((fact) =>
+              expect.objectContaining({ claim: expect.objectContaining({ kind: "fact", fact }) }),
+            ),
+          ),
+        },
+      },
     });
     if (result.evidence === null) throw Error("Expected complete proof");
     expect(
@@ -954,11 +956,7 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
       });
       expect(result).toMatchObject({
         result: true,
-        evidence: {
-          invalidation: "coarse",
-          present: [{ name: "member", terms: [actor] }],
-          absent: [],
-        },
+        evidence: { trace: expect.any(Object) },
       });
       if (result.evidence === null) throw Error("Expected complete proof");
       const claim = result.evidence.trace.nodes.find((node) => node.claim.kind === "no-match");
@@ -1007,7 +1005,15 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     const result = await capture({ rules }).prove(query);
     expect(result).toMatchObject({
       result: true,
-      evidence: { present: expect.arrayContaining(facts) },
+      evidence: {
+        trace: {
+          nodes: expect.arrayContaining(
+            facts.map((fact) =>
+              expect.objectContaining({ claim: expect.objectContaining({ kind: "fact", fact }) }),
+            ),
+          ),
+        },
+      },
     });
     if (result.evidence === null) throw Error("Expected complete proof");
     expect(
@@ -1040,7 +1046,18 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     await store.insert(source);
     const evaluation = capture({ rules });
     const direct = await evaluation.prove(query);
-    expect(direct).toMatchObject({ result: true, evidence: { present: [stored] } });
+    expect(direct).toMatchObject({
+      result: true,
+      evidence: {
+        trace: {
+          nodes: expect.arrayContaining([
+            expect.objectContaining({
+              claim: expect.objectContaining({ kind: "fact", fact: stored }),
+            }),
+          ]),
+        },
+      },
+    });
     if (direct.evidence === null) throw Error("Expected stored proof");
     expect(
       validateSuccessfulEvidence({
@@ -1053,7 +1070,18 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     ).toEqual({ kind: "valid", valid: true, issues: [] });
     await store.delete(stored);
     const derived = await evaluation.prove(query);
-    expect(derived).toMatchObject({ result: true, evidence: { present: [source] } });
+    expect(derived).toMatchObject({
+      result: true,
+      evidence: {
+        trace: {
+          nodes: expect.arrayContaining([
+            expect.objectContaining({
+              claim: expect.objectContaining({ kind: "fact", fact: source }),
+            }),
+          ]),
+        },
+      },
+    });
     if (derived.evidence === null) throw Error("Expected derived proof");
     expect(
       validateSuccessfulEvidence({
@@ -1080,7 +1108,18 @@ describe.each(["unified", "split"] as const)("%s public SQL bridge", (layout) =>
     await store.getCapabilities();
     querySpy.mockClear();
     const result = await evaluation.prove(query);
-    expect(result).toMatchObject({ result: true, evidence: { present: [query] } });
+    expect(result).toMatchObject({
+      result: true,
+      evidence: {
+        trace: {
+          nodes: expect.arrayContaining([
+            expect.objectContaining({
+              claim: expect.objectContaining({ kind: "fact", fact: query }),
+            }),
+          ]),
+        },
+      },
+    });
     expect(querySpy).toHaveBeenCalledTimes(1);
   });
   it("keeps the Boolean decision when proof decoding fails", async () => {

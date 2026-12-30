@@ -76,8 +76,7 @@
     "check:package": "node ../../scripts/check-package.mjs"
   },
   "dependencies": {
-    "@useverdict/values": "workspace:*",
-    "lru-cache": "^11.2.7"
+    "@useverdict/values": "workspace:*"
   },
   "devDependencies": {
     "tsdown": "^0.21.4",

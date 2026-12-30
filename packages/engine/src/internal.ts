@@ -30,28 +30,6 @@ export type {
   SpecializeInput,
   CompileProgram,
 } from "./planning/query-types.js";
-export { analyzeBoundDependencies, analyzeSourcePlan } from "./planning/dependency-analysis.js";
-export type {
-  DependencyAnalysis,
-  SignedFactDependency,
-  FactClassTerm,
-} from "./planning/dependency-analysis.js";
-export { createMaintainedClosureAnalysis } from "./planning/maintained-closure.js";
-export type {
-  MaintainedClosureGraph,
-  MaintainedClosureConsumer,
-  MaintainedClosureAnalysis,
-} from "./planning/maintained-closure.js";
-export {
-  resolveDependencyConditions,
-  compileDependencyConditions,
-  matchesDependencyGuard,
-} from "./planning/dependency-conditions.js";
-export type {
-  DependencyCondition,
-  DependencyTerm,
-  DependencyGuard,
-} from "./planning/dependency-conditions.js";
 export {
   withCompilerObserver,
   compilerStage,
@@ -156,25 +134,6 @@ export {
 } from "./planning/execution/preparation-cache.js";
 export type { PreparationCache } from "./planning/execution/preparation-cache.js";
 export {
-  buildDependencyTemplate,
-  createSourceSelectionCache,
-  shareCheckSource,
-  createDependencyTemplateRetention,
-  runtimeDependencies,
-  bindDependencyTemplate,
-  DependencyTemplateCache,
-} from "./evaluation/dependency-template-cache.js";
-export type {
-  BoundFactDependency,
-  BoundDependencySelection,
-  DependencyCacheOptions,
-  DependencyCacheStats,
-  DependencyTemplate,
-  SourceSelection,
-  DependencyTemplateBuilder,
-  DependencyRetentionStats,
-} from "./evaluation/dependency-template-cache.js";
-export {
   evaluationIdentityAssignments,
   validateIdentityCodecSnapshot,
   createEvaluationTermCodec,
@@ -247,29 +206,11 @@ export type {
   ProofExecutablePreparation,
 } from "./planning/execution/result-paths.js";
 export {
-  initializeMaintainedClosures,
-  readMaintainedClosures,
-  buildMaintainedClosure,
-  reconcileMaintainedClosures,
-  disableMaintainedClosures,
-  maintainClosureMutation,
-  rebuildMaintainedClosures,
-  reclaimMaintainedClosures,
-} from "./store/maintained-closure.js";
-export type {
-  MaintainedClosureCapability,
-  MaintainedClosureBuildBudget,
-} from "./store/maintained-closure.js";
-export {
   withOperationLease,
   withOperationLeaseAsync,
   OperationLeaseOwner,
 } from "./store/operation-lease.js";
 export type { OperationLease, OperationLeaseProvider } from "./store/operation-lease.js";
-export { PatternAuthorizationCache } from "./evaluation/pattern-authorization-cache.js";
-export type { PatternAuthorizationCacheStats } from "./evaluation/pattern-authorization-cache.js";
-export { PositiveAuthorizationCache } from "./evaluation/positive-authorization-cache.js";
-export type { PositiveAuthorizationCacheStats } from "./evaluation/positive-authorization-cache.js";
 export { EngineError } from "./errors.js";
 export type { EngineErrorCategory, EngineErrorOptions } from "./errors.js";
 export {
@@ -408,3 +349,5 @@ export type {
   SqlitePlanTransformContext,
   SqlLoweringFailure,
 } from "./planning/sqlite-lowering.js";
+
+export { runtimeDependencies } from "./evaluation/runtime-dependencies.js";

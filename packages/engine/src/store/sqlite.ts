@@ -4,18 +4,6 @@ import {
 } from "./transaction.js";
 import type { SQLiteTransactionContext } from "./transaction.js";
 import { OperationLeaseOwner } from "./operation-lease.js";
-import {
-  disableMaintainedClosures,
-  reclaimMaintainedClosures,
-  maintainClosureMutation,
-  rebuildMaintainedClosures,
-  initializeMaintainedClosures,
-  buildMaintainedClosure,
-  readMaintainedClosures,
-  type MaintainedClosureBuildBudget,
-  type MaintainedClosureCapability,
-} from "./maintained-closure.js";
-import type { MaintainedClosureGraph } from "../planning/maintained-closure.js";
 import { createEvaluationTermCodec } from "./identity-codec.js";
 import type { SplitProgram } from "./sqlite-program.js";
 import {
@@ -38,19 +26,10 @@ import { readSqliteCapabilities } from "./sqlite-capabilities.js";
 import type { StoreCapabilities } from "../planning/contracts.js";
 
 export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
-  private closureSuspended = false;
-  private reclamationRequested = false;
   private readonly operationLeases = new OperationLeaseOwner();
 
   acquireOperationLease = (): import("./operation-lease.js").OperationLease => {
-    const lease = this.operationLeases.acquire();
-    return {
-      ready: lease.ready,
-      release: () => {
-        lease.release();
-        if (this.reclamationRequested) this.reclaimMaintainedClosures();
-      },
-    };
+    return this.operationLeases.acquire();
   };
   /** @internal Returns connection identity only for matching backend construction. */
   getBackendAdapter(): SQLiteAdapter {
@@ -72,7 +51,6 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
     this.adapter = adapter = selectSqliteConnection(adapter, selection);
     adapter.transaction(() => {
       this.run(initializeCompact("single-table", 500));
-      this.run(initializeMaintainedClosures());
     });
     this.compactState = { snapshot: this.run(readIdentityCodec()) };
     this.getCapabilities();
@@ -94,12 +72,10 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
     }
     const physical = this.capabilities;
     const identityCodec = this.getIdentityCodecSnapshot();
-    const maintainedClosures = this.run(readMaintainedClosures({ identityCodec }));
     return (this.compactCapabilities = Object.freeze({
       ...physical,
       identityCodec,
-      maintainedClosures,
-      key: JSON.stringify([physical.key, identityCodec, maintainedClosures]),
+      key: JSON.stringify([physical.key, identityCodec]),
     }));
   }
 
@@ -109,14 +85,13 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
   }
 
   replaceIdentityCodecWithinTransaction(snapshot: IdentityCodecSnapshot): void {
-    this.run(disableMaintainedClosures(this.getCapabilities()));
     this.run(replaceIdentityCodec(snapshot));
     this.compactState.snapshot = createEvaluationTermCodec(snapshot).snapshot;
     this.refreshCompactCapabilities();
   }
 
   clearWithinTransaction(): void {
-    this.mutate(clearCompactFacts("single-table"));
+    this.run(clearCompactFacts("single-table"));
     this.refreshCompactCapabilities();
   }
 
@@ -136,7 +111,7 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
     facts: readonly Fact[],
     mode: IdentityAllocationMode = "allocate",
   ): void {
-    this.mutate(
+    this.run(
       replaceCompactStaticFacts(
         facts,
         "single-table",
@@ -176,7 +151,7 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
     deletes: FactPattern[],
     mode: IdentityAllocationMode = "allocate",
   ): BatchMutationResult {
-    const result = this.mutate(
+    const result = this.run(
       batchCompactFacts(
         inserts,
         deletes,
@@ -185,7 +160,6 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
         mode,
         this.compactState,
       ),
-      { inserts, deletes },
     );
     this.refreshCompactCapabilities();
     return result;
@@ -227,77 +201,6 @@ export class SqliteFactStore<Adapter extends SQLiteAdapter = SQLiteAdapter> {
       throw error;
     }
     return result;
-  }
-
-  reclaimMaintainedClosures(): number {
-    const release = this.operationLeases.beginReclamation();
-    if (!release) {
-      this.reclamationRequested = true;
-      return 0;
-    }
-    this.reclamationRequested = false;
-    try {
-      let dropped = 0;
-      this.transaction(() => {
-        dropped = this.run(reclaimMaintainedClosures(this.getCapabilities()));
-        this.refreshCompactCapabilities();
-      });
-      return dropped;
-    } finally {
-      release();
-    }
-  }
-
-  buildMaintainedClosure(
-    graph: MaintainedClosureGraph,
-    budget?: MaintainedClosureBuildBudget,
-  ): MaintainedClosureCapability {
-    let result!: MaintainedClosureCapability;
-    this.transaction(() => {
-      result = this.buildMaintainedClosureWithinTransaction(graph, budget);
-    });
-    return result;
-  }
-
-  buildMaintainedClosureWithinTransaction(
-    graph: MaintainedClosureGraph,
-    budget?: MaintainedClosureBuildBudget,
-  ): MaintainedClosureCapability {
-    const result = this.run(buildMaintainedClosure(graph, this.getCapabilities(), budget));
-    this.refreshCompactCapabilities();
-    return result;
-  }
-
-  getMaintainedClosureEntries(): readonly MaintainedClosureCapability[] {
-    return this.run(readMaintainedClosures(this.getCapabilities(), true));
-  }
-
-  /** The caller owns the outer store transaction and supplies complete restored inputs. */
-  restoreWithinTransaction(fn: () => void): void {
-    if (!this.transactionDepth || this.closureSuspended)
-      throw Error("Restoration requires an owning store transaction");
-    const entries = this.getMaintainedClosureEntries();
-    this.run(disableMaintainedClosures(this.getCapabilities()));
-    this.refreshCompactCapabilities();
-    this.closureSuspended = true;
-    try {
-      fn();
-      this.run(rebuildMaintainedClosures(entries, this.getCapabilities()));
-      this.refreshCompactCapabilities();
-    } finally {
-      this.closureSuspended = false;
-    }
-  }
-
-  private mutate<T>(
-    program: SplitProgram<T>,
-    candidates?: { inserts: readonly Fact[]; deletes: readonly FactPattern[] },
-  ): T {
-    return this.run(
-      this.closureSuspended
-        ? program
-        : maintainClosureMutation(this.getCapabilities(), program, this.compactState, candidates),
-    );
   }
 
   private refreshCompactCapabilities(): void {

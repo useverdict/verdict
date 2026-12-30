@@ -1,7 +1,6 @@
 import type { GroundTerm, BoundQuery, Rule } from "./types.js";
 import type { ExecutionScope, TraceEvidence } from "./planning/contracts.js";
 import type { ContextDeclaration } from "./fact-source.js";
-import type { Fact } from "./types.js";
 import type { Immutable } from "./planning/query-types.js";
 
 /** A program snapshot captured by the supported SQLite evaluation runtime. */
@@ -32,16 +31,8 @@ export type ProofContext = {
   readonly executionScope: ExecutionScope;
 };
 
-/** Finite evidence establishing a match; completeness does not imply exact fact dependencies. */
-export type ProofEvidence = {
-  /** Request-scoped evidence depends on captured request inputs. */
-  readonly scope: "store" | "request";
-  readonly trace: TraceEvidence;
-  /** Omission means present/absent facts suffice; coarse evidence needs separate dependency analysis for selective caching. */
-  readonly invalidation?: "coarse";
-  readonly present: readonly Immutable<Fact>[];
-  readonly absent: readonly Immutable<Fact>[];
-};
+/** Finite evidence establishing a match. */
+export type ProofEvidence = { readonly trace: TraceEvidence };
 
 /** A matching query with supporting evidence. */
 export type Proof = {

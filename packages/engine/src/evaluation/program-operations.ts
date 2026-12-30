@@ -11,11 +11,10 @@ import {
   validateRuntimeName,
   RUNTIME_PREDICATE_PREFIX,
 } from "../runtime-context.js";
-import { stringifyValues } from "@useverdict/values";
 import type { ProofResult, BindingsResult } from "../public-contract.js";
 import { validateGroundTerm } from "../store/encoding.js";
 import { validateGroundFact } from "../static-facts.js";
-import { runtimeDependencies } from "./dependency-template-cache.js";
+import { runtimeDependencies } from "./runtime-dependencies.js";
 import { buildFactKey } from "./cache-key.js";
 import { isBoundQuery, type Fact, type Query, type BoundQuery, type GroundTerm } from "../types.js";
 import type {
@@ -420,39 +419,7 @@ export function formatProof(
         result: true,
       };
   }
-  const present = new Map<string, Immutable<Fact>>();
-  const absent = new Map<string, Immutable<Fact>>();
-  for (const node of evidence.nodes) {
-    if (node.claim.kind === "fact") present.set(stringifyValues(node.claim.fact), node.claim.fact);
-    if (
-      node.claim.kind === "absence" &&
-      node.claim.query.terms.every((term) => term.kind !== "variable")
-    )
-      absent.set(stringifyValues(node.claim.query), node.claim.query as Immutable<Fact>);
-  }
-  const coarse = evidence.nodes.some((node) => node.claim.kind === "no-match");
-  const contextKeys = new Set(contextFacts.map(buildFactKey));
-  const contextPredicates = new Set(
-    contextFacts.map((fact) => JSON.stringify([fact.name, fact.terms.length])),
-  );
-  const requestScoped =
-    Object.keys(bindings).length > 0 ||
-    (coarse && contextFacts.length > 0) ||
-    [...present.values()].some((fact) => contextKeys.has(buildFactKey(fact))) ||
-    [...absent.values()].some((fact) =>
-      contextPredicates.has(JSON.stringify([fact.name, fact.terms.length])),
-    );
-  return {
-    ...base,
-    evidence: {
-      scope: requestScoped ? "request" : "store",
-      trace: evidence,
-      ...(coarse ? { invalidation: "coarse" as const } : {}),
-      present: [...present.values()],
-      absent: [...absent.values()],
-    },
-    result: true,
-  };
+  return { ...base, evidence: { trace: evidence }, result: true };
 }
 
 /** Rejects program-wide Semantic IR diagnostics before a facade can evaluate a query. */

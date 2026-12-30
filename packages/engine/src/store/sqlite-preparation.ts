@@ -9,7 +9,7 @@ import type { ClauseProgram } from "../planning/query-types.js";
 
 const policyIdentityNames = new WeakMap<ClauseProgram, ReadonlySet<string>>();
 
-/** SQLite owns compact encoding and the lifetime of maintained-closure templates. */
+/** SQLite owns compact encoding. */
 export const sqlitePreparationBackend: SqlBackend = {
   prepareEncoding(input) {
     const snapshot = input.capabilities.identityCodec;
@@ -44,7 +44,6 @@ export const sqlitePreparationBackend: SqlBackend = {
       );
     return { kind: "ok", value: JSON.stringify(rows) };
   },
-  cacheScope: (capabilities) => capabilities.maintainedClosures ?? [],
   encodeComponent(term, component, encoding) {
     if (component === "typeCode") return { kind: "ok", value: encoding.encode(term).typeCode };
     if (component !== "val")

@@ -2,7 +2,6 @@ import { validateDeclaredContext } from "./context-array.js";
 import { groundTag } from "./fact-sources.js";
 import type { ContextDeclaration, GroundTerm, ProgramDefinition, Rule } from "@useverdict/engine";
 import {
-  EngineError,
   createPolicyPreparation,
   createQueryCompiler,
   contextCapabilities,
@@ -90,16 +89,6 @@ export function createPostgresPolicyPreparation(
   definition: ProgramDefinition,
   runtimeOptions?: PostgresRuntimeOptions,
 ): PolicyPreparation<PostgresBackendTypes> {
-  if (
-    runtimeOptions &&
-    "maintainedClosure" in runtimeOptions &&
-    runtimeOptions.maintainedClosure !== undefined
-  )
-    throw new EngineError(
-      "invalid_input",
-      "PostgreSQL evaluation does not support maintained closure.",
-      { code: "unsupported-maintained-closure" },
-    );
   const declared = structuredClone(definition.contextDeclarations ?? []);
   const ruleLiterals = collectRuleLiterals(definition.rules);
   return createPolicyPreparation<PostgresBackendTypes>(

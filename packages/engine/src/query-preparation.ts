@@ -1,6 +1,4 @@
-import { specializeSource } from "./planning/query.js";
-import { analyzeSourcePlan } from "./planning/dependency-analysis.js";
-import { resolveDependencyConditions } from "./planning/dependency-conditions.js";
+import { specialize, specializeSource } from "./planning/query.js";
 import type { ClauseProgram, Immutable, PredicateKey, Diagnostic } from "./planning/query-types.js";
 import type { SqlPreparationStages, SqlRuntimeInput } from "./planning/execution/execute.js";
 import type { ProgramDefinition, Query, EvaluationOptions, RuntimeOptions, Fact } from "./index.js";
@@ -14,7 +12,7 @@ import type {
 import { compileProgram } from "./planning/query.js";
 
 import { createSqlPreparationStages, isFailure } from "./planning/execution/execute.js";
-import { DependencyTemplateCache } from "./evaluation/dependency-template-cache.js";
+import { runtimeDependencies } from "./evaluation/runtime-dependencies.js";
 import {
   captureEvaluationInput,
   contextCapabilities,
@@ -50,7 +48,7 @@ export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
 export type PolicyPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly policy: ClauseProgram;
   readonly runtimeConstants?: readonly string[];
-  readonly dependencyCache: DependencyTemplateCache;
+  readonly runtimeDependencies: (query: Query) => readonly string[];
   readonly stages: SqlPreparationStages<B>;
   readonly capture: (
     query: Query,
@@ -65,7 +63,7 @@ export type PolicyPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = 
 
 /** Concrete query inspection over the selected backend's production preparation. */
 export type QueryCompiler<B extends SqlBackendTypes = SqliteBackendTypes> = {
-  readonly runtimeDependencies: DependencyTemplateCache["runtimeDependencies"];
+  readonly runtimeDependencies: (query: Query) => readonly string[];
   readonly sourceDependencies: (query: Query) => readonly PredicateKey[];
   readonly compile: (query: Query, options?: CompilationOptions) => SqlCompilation<B>;
 };
@@ -74,9 +72,9 @@ export type QueryCompiler<B extends SqlBackendTypes = SqliteBackendTypes> = {
  * Capture a policy and assemble its preparation stages once for both inspection and execution.
  * @param definition Complete policy rules; callers replace the assembly when policy changes.
  * @param producers Matching backend lowering, encoding, and identity computations.
- * @param options Policy-scoped retention and dependency options.
+ * @param options Policy-scoped retention options.
  * @param requestCapabilities Backend-specific request capability normalization.
- * @returns Shared policy, dependency cache, stages, and executor-independent request capture.
+ * @returns Shared policy, stages, and executor-independent request capture.
  */
 export function createPolicyPreparation<B extends SqlBackendTypes>(
   definition: ProgramDefinition,
@@ -93,15 +91,15 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
   );
   const runtimeConstants =
     definition.runtimeConstants && Object.freeze([...definition.runtimeConstants]);
-  const dependencyCache = new DependencyTemplateCache(policy, options?.dependencies);
+  const requiredInputs = (query: Query) => runtimeDependencies(policy, query);
   const stages = createSqlPreparationStages<B>(
-    { ...producers, compileProgram, specialize: dependencyCache.specialize },
+    { ...producers, compileProgram, specialize },
     options,
   );
   return {
     policy,
     runtimeConstants,
-    dependencyCache,
+    runtimeDependencies: requiredInputs,
     stages,
     capture(
       query: Query,
@@ -112,7 +110,7 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
         query,
         request,
         policy,
-        dependencyCache.runtimeDependencies.bind(dependencyCache),
+        requiredInputs,
         runtimeConstants,
       );
       const capabilities = requestCapabilities(getCapabilities(), captured.facts);
@@ -137,23 +135,12 @@ export function createQueryCompiler<B extends SqlBackendTypes>(
 ): QueryCompiler<B> {
   const check = createCheckPreparation(preparation.stages);
   return {
-    runtimeDependencies: preparation.dependencyCache.runtimeDependencies.bind(
-      preparation.dependencyCache,
-    ),
+    runtimeDependencies: preparation.runtimeDependencies,
     sourceDependencies(query) {
       const selected = specializeSource(preparation.policy, { query, result: "bindings" });
       if (selected.kind !== "ok")
         throw EngineError.fromFailure({ ...selected, diagnostics: selected.diagnostics ?? [] });
-      const analysis = analyzeSourcePlan(selected.plan);
-      if (analysis.kind !== "ok")
-        throw new EngineError(
-          "invalid_input",
-          "Cannot establish source dependencies for inspection",
-          { code: "unsupported-dependency-analysis" },
-        );
-      return analysis.dependencies
-        .filter((dependency) => resolveDependencyConditions(dependency.conditions, query).possible)
-        .map((dependency) => dependency.predicate);
+      return (selected.plan.clauses?.order ?? []).map(({ name, arity }) => ({ name, arity }));
     },
     compile(query: Query, options?: CompilationOptions): SqlCompilation<B> {
       const result = options?.result ?? "bindings";

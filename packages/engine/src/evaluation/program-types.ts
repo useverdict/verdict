@@ -3,11 +3,6 @@ import type { BindingsResult, ProofResult } from "../public-contract.js";
 import type { SQLiteAdapter } from "../store/adapter.js";
 import type { SqlAdapterAsync } from "../store/adapter-async.js";
 import type { ExecutionScope, StoreCapabilities } from "../planning/contracts.js";
-import type {
-  BoundDependencySelection,
-  DependencyCacheOptions,
-  DependencyCacheStats,
-} from "./dependency-template-cache.js";
 import type { OperationLeaseProvider } from "../store/operation-lease.js";
 export type RuntimeContext = OperationLeaseProvider & {
   readonly adapter: Pick<SQLiteAdapter, "query">;
@@ -47,11 +42,6 @@ export type ProgramRuntime = {
     options?: EvaluationOptions,
   ) => CapturedBoundQuery;
   readonly runtimeDependencies: (query: Query) => readonly string[];
-  readonly dependencies: (
-    query: BoundQuery,
-    options?: EvaluationOptions,
-  ) => BoundDependencySelection;
-  readonly dependencyCacheStats: () => DependencyCacheStats;
   readonly check: (query: BoundQuery, options?: EvaluationOptions) => boolean;
   readonly query: (query: Query, options?: EvaluationOptions) => BindingsResult;
   readonly prove: (query: BoundQuery, options?: EvaluationOptions) => ProofResult;
@@ -62,11 +52,6 @@ export type SqliteProgramEvaluationAsync = {
     options?: EvaluationOptions,
   ) => Promise<CapturedBoundQueryAsync>;
   readonly runtimeDependencies: (query: Query) => readonly string[];
-  readonly dependencies: (
-    query: BoundQuery,
-    options?: EvaluationOptions,
-  ) => Promise<BoundDependencySelection>;
-  readonly dependencyCacheStats: () => DependencyCacheStats;
   readonly check: (query: BoundQuery, options?: EvaluationOptions) => Promise<boolean>;
   readonly query: (query: Query, options?: EvaluationOptions) => Promise<BindingsResult>;
   readonly prove: (query: BoundQuery, options?: EvaluationOptions) => Promise<ProofResult>;
@@ -80,8 +65,6 @@ export type SqliteProgramEvaluationAsync = {
 export type RuntimeOptions = {
   /** Inlines compile-time policy literals into generated SQLite SQL by default. Set to false to bind them as parameters for tighter SQL byte budgets. */
   readonly inlinePolicyLiterals?: boolean;
-  readonly maintainedClosure?: "persisted-witness-v1";
-  readonly dependencies?: DependencyCacheOptions;
   readonly cache?: {
     /** Maximum cached Semantic IR plans. The default is 64. Set to 0 to disable admission. */
     readonly maxSemanticEntries?: number;
