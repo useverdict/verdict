@@ -1,5 +1,19 @@
 # @useverdict/cli
 
+## 0.5.0-alpha.4
+
+### Patch Changes
+
+- Updated dependencies [b80d506]
+  - @useverdict/engine@0.4.0-alpha.3
+  - @useverdict/postgres@0.4.0-alpha.3
+  - @useverdict/language@0.5.0-alpha.3
+  - @useverdict/runtime@0.4.0-alpha.3
+  - @useverdict/verdict@0.4.0-alpha.3
+  - @useverdict/fmt@0.6.0-alpha.0
+  - @useverdict/lsp@0.5.0-alpha.4
+  - @useverdict/verify@0.5.0-alpha.4
+
 ## 0.5.0-alpha.3
 
 ### Patch Changes

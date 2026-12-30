@@ -1,5 +1,14 @@
 # @useverdict/verdict
 
+## 0.4.0-alpha.3
+
+### Patch Changes
+
+- Updated dependencies [b80d506]
+  - @useverdict/engine@0.4.0-alpha.3
+  - @useverdict/postgres@0.4.0-alpha.3
+  - @useverdict/language@0.5.0-alpha.3
+
 ## 0.4.0-alpha.2
 
 ### Patch Changes
