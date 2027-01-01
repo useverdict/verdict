@@ -94,7 +94,7 @@ it("supports two-column outer correlation with distinct-alias validation and col
   expect(correlated.sql).toContain('"d"."id"');
   // Internal scan alias must not shadow the caller's "s" alias.
   expect(correlated.sql).not.toMatch(/\bAS s\b/);
-  expect(correlated.sql).toMatch(/AS "s\d+"/);
+  expect(correlated.sql).toMatch(/AS "rel_share_\d+"/);
 
   expect(() =>
     client.sql.isAuthorized(
@@ -301,8 +301,11 @@ it("limits expansion of repeated helper references", () => {
       "edit",
       folder,
     );
-  expect(compile(5).sql).toMatch(/\bWITH\b/);
-  expect(compile(6).sql).toContain("WITH");
+  for (const level of [5, 6]) {
+    const sql = compile(level).sql;
+    expect(sql.match(/"shares"/g)).toHaveLength(1);
+    expect(sql).not.toContain("WITH");
+  }
 });
 
 it("rejects identity operands in composed ordering filters", () => {

@@ -1,8 +1,7 @@
 import { getPredicateId } from "../../evaluation/dependency-graph.js";
 import type { ContextDeclaration, FactSource } from "../../fact-source.js";
 import type { Fact, Rule } from "../../types.js";
-import { isComparisonPredicate } from "../comparisons.js";
-import { normalizeRule, type Clause } from "./normalize.js";
+import { isComparisonPredicate, normalizeRule, type Clause } from "./normalize.js";
 
 export type Definition = {
   id?: string;

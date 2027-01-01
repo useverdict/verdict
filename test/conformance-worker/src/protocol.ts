@@ -34,27 +34,47 @@ export function indexSql(
 
 export function proofResult(proof: ProofResult): TargetOperationResult {
   if (!proof.result) return { kind: "proof", value: false, steps: [] };
-  if (!proof.evidence) return { kind: "unsupported", reason: "prove-unsupported" };
+  if (!proof.evidence) throw new Error("Missing evidence for a successful proof");
   const { nodes, roots } = proof.evidence.trace;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const visited = new Set<string>();
   const steps: GroundFact[] = [];
+  let requiresDecisionCheck = false;
   function visit(id: string): boolean {
     if (visited.has(id)) return true;
     const node = byId.get(id);
     if (!node || node.status !== "matched") return false;
-    visited.add(id);
     if (!node.supports.every(visit)) return false;
+    visited.add(id);
     const claim = node.claim;
     if (claim.kind === "fact" || claim.kind === "rule") {
       const fact = claim.kind === "fact" ? claim.fact : claim.head;
       steps.push({ predicate: fact.name, terms: fact.terms.map(termToGroundValue) });
-    } else if (claim.kind !== "and" && claim.kind !== "or") return false;
+    } else if (claim.kind === "comparison") {
+      if (!claim.left || !claim.right) return false;
+      requiresDecisionCheck = true;
+    } else if (claim.kind === "not") {
+      const support = byId.get(node.supports[0])?.claim;
+      if (
+        node.supports.length !== 1 ||
+        (support?.kind !== "absence" && support?.kind !== "no-match")
+      )
+        return false;
+      requiresDecisionCheck = true;
+    } else if (
+      claim.kind !== "and" &&
+      claim.kind !== "or" &&
+      claim.kind !== "absence" &&
+      claim.kind !== "no-match"
+    )
+      return false;
     return true;
   }
-  return roots.every(visit) && steps.length
-    ? { kind: "proof", value: true, steps }
-    : { kind: "unsupported", reason: "prove-unsupported" };
+  if (!roots.length || !roots.every(visit) || !steps.length)
+    throw new Error("Incomplete proof trace");
+  // The wire format can replay only positive atoms. The oracle independently
+  // checks the decision and rejects an empty certificate for a positive derivation.
+  return { kind: "proof", value: true, steps: requiresDecisionCheck ? [] : steps };
 }
 
 export function pairedFragments<

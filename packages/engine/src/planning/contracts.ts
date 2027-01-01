@@ -294,6 +294,8 @@ export type Decode<B extends SqlBackendTypes = SqliteBackendTypes> = (input: {
 export type Executable<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly version: ContractVersion;
   readonly sql: string;
+  /** The backend already applies DISTINCT at the outermost projection. */
+  readonly distinctOutput?: boolean;
   /** Complete rows when SQL has no runtime work, including validation. SQL remains inspectable. */
   readonly precomputedRows?: readonly SqlRow[];
   readonly parameters: readonly ParameterReference<B["component"]>[];

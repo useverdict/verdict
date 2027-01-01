@@ -64,7 +64,8 @@ export function evaluateWithSqliteSplit(bundle: SemanticBundle): TargetRequestRe
     }
 
     const client = createClient({
-      program: bundle.renderedPolicyVd,
+      // Deductive bundles use the split store even when the policy names a dialect.
+      program: bundle.renderedPolicyVd.replace(/^@database\("(?:postgres|sqlite)"\)\s*/u, ""),
       profile: "authorization",
       backend: engine.backend,
     });

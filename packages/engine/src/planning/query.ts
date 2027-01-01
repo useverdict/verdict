@@ -5,8 +5,10 @@ import type { Condition, GroundTerm, Rule, Term } from "../types.js";
 import { expandRuntimeRules } from "../runtime-context.js";
 import { qualifierType, sameTermType, validateIdentityType } from "../type-symbols.js";
 import { specializeClauses } from "./clause-ir/specialize.js";
-import { planArguments } from "./arguments.js";
-import { isComparisonPredicate } from "./comparisons.js";
+import type { SqlCompositionShape } from "../sql-composition.js";
+import type { PlanRequest } from "./build-sql-plan.js";
+import { logicalTag } from "./storage.js";
+import { isComparisonPredicate } from "./clause-ir/normalize.js";
 import { buildDefinitions, inputs } from "./clause-ir/definitions.js";
 import { compilerStage } from "./compiler-stages.js";
 import { diagnoseRuleHead } from "./input-validation.js";
@@ -262,7 +264,7 @@ export function specialize(
   const plan: PreparedQuery = {
     ...policy,
     clauses,
-    root: `${shape.query.name}/${shape.query.arity}`,
+    root,
     parameters: shape.slots,
     specialization: shape,
     specializationKey: shape.key,
@@ -371,8 +373,11 @@ function queryIdentity(policy: ClauseProgram, input: SpecializeInput): Specializ
             recursion: "finite-route",
           };
   const action = input.query.terms[1];
-  const actionClass =
+  let actionClass: string | null | undefined;
+  if (
     args.length === 3 &&
+    action?.kind === "constant" &&
+    typeof action.value === "string" &&
     policy.definitions.some(
       (d) =>
         ["allow", "deny", "authorize"].includes(d.name) &&
@@ -380,15 +385,14 @@ function queryIdentity(policy: ClauseProgram, input: SpecializeInput): Specializ
     ) &&
     (["authorize", "allow", "deny"].includes(input.query.name) ||
       input.query.name.startsWith("__verdict_filter_result") ||
-      input.query.name.startsWith("verdict_aot_filter")) &&
-    action?.kind === "constant" &&
-    typeof action.value === "string" &&
-    (!input.parameterizedPositions?.includes(1) ||
-      !policy.literals.some((l) => l.value.kind === "constant" && l.value.value === action.value))
-      ? policy.literals.some((l) => l.value.kind === "constant" && l.value.value === action.value)
-        ? action.value
-        : null
-      : undefined;
+      input.query.name.startsWith("verdict_aot_filter"))
+  ) {
+    const known = policy.literals.some(
+      (l) => l.value.kind === "constant" && l.value.value === action.value,
+    );
+    if (!known) actionClass = null;
+    else if (!input.parameterizedPositions?.includes(1)) actionClass = action.value;
+  }
   const shape = {
     ...(actionClass !== undefined ? { actionClass } : {}),
     query: { name: input.query.name, arity: args.length },
@@ -477,4 +481,52 @@ function literalAssumptions(
       : [{ kind: "slot-other-value", slot: slot.id }];
   }
   return [];
+}
+
+/** Resolve positions from the captured shape without retaining request values. */
+export function planArguments(
+  shape: SpecializationIdentity,
+  composition?: SqlCompositionShape,
+): PlanRequest["arguments"][number][] {
+  return shape.arguments.map((term, i) => {
+    if (term.kind === "variable") {
+      const output =
+        shape.result.kind === "check"
+          ? undefined
+          : shape.result.outputs.find(
+              (o) => o.value.kind === "variable" && o.value.variable === term.variable,
+            );
+      const tag = output && output.type.kind !== "any" ? logicalTag(output.type) : undefined;
+      if (composition?.kind === "exists" && composition.position === i)
+        return {
+          outer: composition.column.split(".").map((part) => part.slice(1, -1)),
+          tag,
+          physical: composition.physicalType,
+        };
+      return { variable: output?.name ?? term.variable, tag };
+    }
+    if (term.kind !== "query-slot") throw new Error("Invalid query argument");
+    const slot = shape.slots.find((s) => s.id === term.slot)!;
+    const tag = logicalTag(slot.type);
+    if (
+      composition?.kind === "exists" &&
+      (composition.position === i || (i === 0 && composition.actorColumn))
+    ) {
+      const column = composition.position === i ? composition.column : composition.actorColumn!;
+      return {
+        outer: column.split(".").map((part) => part.slice(1, -1)),
+        tag,
+        physical:
+          i === composition.position ? composition.physicalType : composition.actorPhysicalType,
+      };
+    }
+    if (i === 1 && typeof shape.actionClass === "string" && shape.result.kind !== "proof")
+      return { literal: { kind: "constant", value: shape.actionClass }, tag };
+    const assumption = shape.assumptions.find((a) => "slot" in a && a.slot === term.slot);
+    if (assumption?.kind === "slot-value" && shape.result.kind !== "proof")
+      return { literal: assumption.value, tag };
+    if (assumption?.kind === "slot-other-value" || (i === 1 && shape.actionClass === null))
+      return { slot: i, tag, otherLiteral: true };
+    return { slot: i, tag };
+  });
 }

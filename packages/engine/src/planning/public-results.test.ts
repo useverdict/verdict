@@ -6,6 +6,7 @@ import { compileProgram, deriveSemanticCacheIdentity, specialize } from "./query
 import { createExperimentalRuntime } from "./execution/execute.js";
 import { createSqliteLowering } from "./sqlite-lowering.js";
 import type { StoreCapabilities } from "./contracts.js";
+import { decodeWitness } from "./witness.js";
 import { formatPublicResult } from "./public-results.js";
 
 const x = { kind: "variable" as const, name: "x" };
@@ -886,3 +887,44 @@ function execute(
 function sorted(rows: readonly unknown[]) {
   return rows.map((row) => JSON.stringify(row)).sort();
 }
+
+it("selects the shortest recursive support independently of edge order", () => {
+  const node = (value: string, index: number, ...children: unknown[]) => [
+    "reach",
+    index,
+    [["string", value]],
+    [],
+    children,
+  ];
+  const ref = (value: string) => node(value, -5);
+  const edges = [
+    node("start", -1),
+    node("middle", 0, ref("start")),
+    node("end", 0, ref("middle")),
+    node("end", 0, ref("end")),
+    node("end", 0, ref("start")),
+    node("longer", 0, ref("middle")),
+  ];
+  const decode = decodeWitness([], ([, value]) => ({ kind: "constant", value }));
+  for (const order of [edges, edges.slice().reverse()]) {
+    const result = decode({
+      rows: [
+        { proof_root: 1, proof_steps: ref("longer") },
+        { proof_root: 1, proof_steps: ref("end") },
+        ...order.map((proof_steps) => ({ proof_root: 0, proof_steps })),
+      ],
+      output: {
+        bindings: [],
+        result: {
+          kind: "proof",
+          outputs: [],
+          evidence: "finite-success-or-coarse-denial",
+          recursion: "finite-route",
+        },
+      },
+      trace: null,
+      values: {},
+    });
+    expect(result).toMatchObject({ answer: { evidence: { roots: ["2"] } } });
+  }
+});

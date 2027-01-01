@@ -10,7 +10,7 @@ export type LinearStep = { moving: number; edge: string; from: number; rule: Cla
 /** Recognize a single self-reference with one changing position. The edge
  * starts at the new head value and ends at the previous working value. */
 export function linearStep(definition: Definition): LinearStep | undefined {
-  if (definition.arity !== 2 && definition.arity !== 3) return;
+  if (definition.arity < 1 || definition.arity > 3) return;
   const id = definition.id ?? `${definition.name}/${definition.arity}`;
   const steps = definition.clauses.filter((c) =>
     c.joins.some((j) => (j.relation ?? getPredicateId(j.predicate)) === id),
@@ -54,7 +54,13 @@ export function strictClosure(definition: Definition, step: LinearStep): boolean
   if (definition.arity !== 2 || definition.clauses.length !== 2 || hasOtherProducers(definition))
     return false;
   const seed = definition.clauses.find((c) => c !== step.rule);
-  if (!seed || seed.joins.length !== 1 || seed.tests.length || seed.literalFilters.length)
+  if (
+    !seed ||
+    seed.joins.length !== 1 ||
+    seed.tests.length ||
+    seed.equalities.length ||
+    seed.literalFilters.length
+  )
     return false;
   const edge = seed.joins[0].predicate;
   if ((seed.joins[0].relation ?? getPredicateId(edge)) !== step.edge) return false;
@@ -65,6 +71,37 @@ export function strictClosure(definition: Definition, step: LinearStep): boolean
     sameVariable(edge.terms[step.from], head[step.moving]) &&
     sameVariable(edge.terms[1 - step.from], head[1 - step.moving])
   );
+}
+
+/** Repeatedly following a strict closure reaches exactly the same fixed point
+ * as following its base edges. Check the original producers too, since demand
+ * specialization can hide a mapping or a second seed. */
+export function contractStep(plan: ClausePlan, step: LinearStep): Clause {
+  const helper = plan.definitions.get(step.edge)!;
+  const original = plan.original?.get(`${helper.name}/${helper.arity}`) ?? helper;
+  const shape = linearStep(original);
+  // A reversed seed also defines a strict closure, but replacing the call
+  // without swapping its arguments would reverse the outer traversal.
+  if (!shape || shape.from !== shape.moving || !strictClosure(original, shape)) return step.rule;
+  const inner = linearStep(helper);
+  if (
+    !inner ||
+    inner.from !== inner.moving ||
+    !strictClosure(helper, inner) ||
+    plan.components.has(step.edge)
+  )
+    return step.rule;
+  const edge = inner.rule.joins.find((j) => j.relation === inner.edge)!;
+  if (edge.proofSeed || inner.edge === helper.id) return step.rule;
+
+  return {
+    ...step.rule,
+    joins: step.rule.joins.map((j) =>
+      j.relation === step.edge
+        ? { ...j, relation: inner.edge, predicate: { ...j.predicate, name: edge.predicate.name } }
+        : j,
+    ),
+  };
 }
 
 function sameVariable(a: Term, b: Term): boolean {

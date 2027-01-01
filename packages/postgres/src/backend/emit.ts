@@ -156,7 +156,9 @@ export function emitPostgres(
       case "derived":
         return `(${render(expr.body)}) AS ${quote(expr.alias)}`;
       case "lateral":
-        return `LATERAL (${render(expr.body)} OFFSET 0) AS ${quote(expr.alias)}`;
+        return `LATERAL (${render(expr.body)}${expr.fence === false ? "" : " OFFSET 0"}) AS ${quote(expr.alias)}`;
+      case "values":
+        return `(VALUES ${expr.rows.map((row) => `(${row.map(render).join(", ")})`).join(", ")}) AS ${quote(expr.alias)}(${expr.columns.map(quote).join(", ")})`;
       case "arrayUnnest":
         return `unnest(${expr.columns.map((c) => `${render(c.input)}::${typeName(c.physical)}[]`).join(", ")}) AS ${quote(expr.alias)}(${expr.columns.map((c) => quote(c.name)).join(", ")})`;
       case "select":
@@ -174,6 +176,11 @@ export function emitPostgres(
       }
       case "with":
         return withClause(expr.ctes, expr.recursive) + render(expr.body);
+      case "proofReference": {
+        const parts = expr.terms.map(pair);
+        if (expr.member !== undefined) parts.unshift(String(expr.member));
+        return `(${text(expr.walk + ":")} || jsonb_build_array(${parts.join(", ")})::text)`;
+      }
       case "proofWitness": {
         const step = expr.step;
         const bindings = step.bindings.map(
@@ -181,8 +188,6 @@ export function emitPostgres(
         );
         return `jsonb_build_array(${render(step.name)}, ${step.rule}, jsonb_build_array(${expr.terms.map(pair).join(", ")}), jsonb_build_array(${bindings.join(", ")}), jsonb_build_array(${expr.children.map(render).join(", ")}))`;
       }
-      case "proofCycle":
-        return `NOT EXISTS (SELECT 1 FROM jsonb_path_query(${render(expr.witness)}, 'strict $.** ? (@.type() == "array" && @[0] == $name)', jsonb_build_object('name', ${text(expr.name)})) AS witness_node WHERE witness_node -> 2 = jsonb_build_array(${expr.terms.map(pair).join(", ")}))`;
       case "proofEntry":
       case "proofAppend":
         return `jsonb_build_array(${expr.args.map(render).join(", ")})`;
@@ -204,14 +209,21 @@ export function emitPostgres(
       term.physical && term.physical !== "proof" && isTimestampStorage(term.physical)
         ? epochBigintExpr(render(term.value), term.physical)
         : render(term.value);
-    return `jsonb_build_array(${render(term.tag)}, (${value})::text)`;
+    const encoded = term.physical === "boolean" ? `(${value})::text` : `concat(${value})`;
+    return `jsonb_build_array(${render(term.tag)}, ${encoded})`;
   }
   function select(block: SelectBlock): string {
     let sql =
       "SELECT " + (block.distinct ? "DISTINCT " : "") + block.projection.map(render).join(", ");
     for (const [index, join] of block.from.entries()) {
       sql +=
-        (index === 0 ? " FROM " : join.on.length ? " JOIN " : " CROSS JOIN ") + render(join.source);
+        (index === 0
+          ? " FROM "
+          : join.left
+            ? " LEFT JOIN "
+            : join.on.length
+              ? " JOIN "
+              : " CROSS JOIN ") + render(join.source);
       if (join.on.length) sql += " ON " + join.on.map(render).join(" AND ");
     }
     if (block.tests.length) sql += " WHERE " + block.tests.map(render).join(" AND ");
@@ -239,7 +251,11 @@ export function emitPostgres(
             "(" +
             cte.columns.map(quote).join(", ") +
             ") AS " +
-            (cte.inlineHint ? "NOT MATERIALIZED " : "") +
+            (cte.materialized
+              ? "MATERIALIZED "
+              : cte.inlineHint && cte.body.op !== "recursive"
+                ? "NOT MATERIALIZED "
+                : "") +
             "(" +
             render(cte.body) +
             ")",

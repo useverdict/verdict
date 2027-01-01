@@ -5,33 +5,17 @@ SAVEPOINT verdict_filter_chunk
 -- Parameters: []
 
 SELECT DISTINCT
-  *
+  'identity:Document' AS "t0_tag",
+  "rel_belongs_to_2"."document_id" AS "t0_value"
 FROM
-  (
-    SELECT DISTINCT
-      'identity:Document' AS "t0_tag",
-      "a1"."v0" AS "t0_value"
-    FROM
-      unnest($1::text[]) AS "a1" ("v0")
-      CROSS JOIN unnest($1::text[]) AS "a2" ("v0")
-      CROSS JOIN unnest($1::text[]) AS "a3" ("v0")
-      CROSS JOIN "public"."project_roles" AS "s4"
-      CROSS JOIN "public"."project_documents" AS "s5"
-    WHERE
-      "s4"."actor_id" IS NOT NULL
-      AND "s4"."role" IS NOT NULL
-      AND "s4"."project_id" IS NOT NULL
-      AND "s5"."document_id" IS NOT NULL
-      AND "s5"."project_id" IS NOT NULL
-      AND "s5"."project_id" COLLATE "C" = "s4"."project_id"
-      AND "s4"."role" COLLATE "C" IN ('admin'::text, 'editor'::text)
-      AND "s5"."document_id" COLLATE "C" = "a3"."v0"
-      AND "a3"."v0" COLLATE "C" = "a2"."v0"
-      AND "a2"."v0" COLLATE "C" = "a1"."v0"
-      AND "s4"."actor_id" COLLATE "C" = $2::text
-      AND 'edit' COLLATE "C" = 'edit'
-  ) AS "verdict_distinct_bindings"
--- Parameters: ["{\"first\",\"second\",\"third\"}","alice"]
+  "public"."project_roles" AS "rel_role_1"
+  JOIN "public"."project_documents" AS "rel_belongs_to_2" ON "rel_belongs_to_2"."project_id" COLLATE "C" = "rel_role_1"."project_id"
+  JOIN unnest($2::text[]) AS "a3" ("v0") ON "a3"."v0" COLLATE "C" = "rel_belongs_to_2"."document_id"
+WHERE
+  "rel_role_1"."role" IS NOT NULL
+  AND "rel_role_1"."actor_id" COLLATE "C" = $1::text
+  AND "rel_role_1"."role" COLLATE "C" IN ('admin'::text, 'editor'::text)
+-- Parameters: ["alice","{\"first\",\"second\",\"third\"}"]
 
 RELEASE SAVEPOINT verdict_filter_chunk
 -- Parameters: []

@@ -1,40 +1,40 @@
 SELECT
   'identity:Project' AS "t0_tag",
-  "r2"."t0_value" AS "t0_value"
+  "r2"."v0" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "s1"."project_id" AS "t0_value",
-      "s1"."role" AS "t1_value",
-      "s1"."state" AS "t2_value"
+      "rel_assignment_1"."project_id" AS "v0",
+      "rel_assignment_1"."role" AS "v1",
+      "rel_assignment_1"."state" AS "v2"
     FROM
-      "public"."assignments" AS "s1"
+      "public"."assignments" AS "rel_assignment_1"
     WHERE
-      "s1"."project_id" IS NOT NULL
-      AND "s1"."role" IS NOT NULL
-      AND "s1"."state" IS NOT NULL
+      "rel_assignment_1"."project_id" IS NOT NULL
+      AND "rel_assignment_1"."role" IS NOT NULL
+      AND "rel_assignment_1"."state" IS NOT NULL
   ) AS "r2"
 WHERE
-  "r2"."t1_value" = 'admin'
-  AND "r2"."t2_value" = 'active'
+  "r2"."v1" = 'admin'
+  AND "r2"."v2" = 'active'
 UNION ALL
 SELECT
   'identity:Project' AS "t0_tag",
-  "r4"."t0_value" AS "t0_value"
+  "r4"."v0" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "s3"."project_id" AS "t0_value",
-      "s3"."role" AS "t1_value",
-      "s3"."state" AS "t2_value"
+      "rel_assignment_3"."project_id" AS "v0",
+      "rel_assignment_3"."role" AS "v1",
+      "rel_assignment_3"."state" AS "v2"
     FROM
-      "public"."assignments" AS "s3"
+      "public"."assignments" AS "rel_assignment_3"
     WHERE
-      "s3"."project_id" IS NOT NULL
-      AND "s3"."role" IS NOT NULL
-      AND "s3"."state" IS NOT NULL
+      "rel_assignment_3"."project_id" IS NOT NULL
+      AND "rel_assignment_3"."role" IS NOT NULL
+      AND "rel_assignment_3"."state" IS NOT NULL
   ) AS "r4"
 WHERE
-  "r4"."t1_value" = 'editor'
-  AND "r4"."t2_value" = 'pending'
+  "r4"."v1" = 'editor'
+  AND "r4"."v2" = 'pending'
 -- Parameters: []

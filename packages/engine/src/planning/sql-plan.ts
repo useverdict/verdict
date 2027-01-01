@@ -30,7 +30,7 @@ export type ProofStep = {
 
 export type SelectBlock = {
   projection: readonly Expr[];
-  from: readonly { source: Expr; on: readonly Expr[] }[];
+  from: readonly { source: Expr; on: readonly Expr[]; left?: boolean }[];
   tests: readonly Expr[];
   distinct: boolean;
   barrier: boolean;
@@ -43,12 +43,14 @@ export type CTE = {
   columns: readonly string[];
   body: Expr;
   inlineHint?: boolean;
+  materialized?: boolean;
   label?: string;
 };
 
 /** Values from a request appear only as slots. Names and path components
  * are identifiers that the emitter must quote for its target dialect. */
 export type Expr =
+  | { op: "values"; alias: string; columns: readonly string[]; rows: readonly Expr[][] }
   | { op: "source"; id: string; alias: string }
   | { op: "residual"; input: Expr }
   | {
@@ -61,8 +63,8 @@ export type Expr =
   | { op: "payload"; input: Expr; tag: Expr }
   | { op: "tag"; tag: string }
   | { op: "storageGuard"; input: Expr; physical: PhysicalType }
+  | { op: "proofReference"; walk: string; member?: number; terms: readonly ProofTerm[] }
   | { op: "proofWitness"; terms: readonly ProofTerm[]; step: ProofStep; children: readonly Expr[] }
-  | { op: "proofCycle"; witness: Expr; name: string; terms: readonly ProofTerm[] }
   | { op: "column" | "mappedColumn"; qualifier: string; name: string }
   | { op: "external"; path: readonly string[] }
   | { op: "literal"; value: string | boolean | number | bigint | null }
@@ -97,7 +99,7 @@ export type Expr =
   | { op: "case"; branches: readonly { when: Expr; then: Expr }[]; otherwise?: Expr }
   | { op: "star" }
   | { op: "table"; schema?: string; name: string; alias?: string }
-  | { op: "lateral"; body: Expr; alias: string }
+  | { op: "lateral"; body: Expr; alias: string; fence?: boolean }
   | { op: "derived"; body: Expr; alias: string; columns: readonly string[] }
   | { op: "select"; block: SelectBlock }
   | { op: "compound"; arms: readonly CompoundArm[]; distinct: boolean }

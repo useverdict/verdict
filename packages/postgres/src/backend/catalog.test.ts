@@ -81,7 +81,8 @@ it("walks and joins mapped UUIDs without normalizing query identities", async ()
     const { sql } = statement!;
     expect(sql).toContain("verdict_walk_");
     expect(sql).toContain("::uuid");
-    expect(sql).toContain("CROSS JOIN LATERAL");
+    expect(sql).toContain('JOIN "public"."parents"');
+    expect(sql).not.toContain("OFFSET 0");
     await expect(check(leaf.toUpperCase())).resolves.toBe(false);
     expect(statement!.sql).toBe(sql);
     await expect(check("missing")).resolves.toBe(false);

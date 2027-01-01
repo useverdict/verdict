@@ -1,80 +1,71 @@
 SELECT
   'identity:Document' AS "t0_tag",
-  "r2"."t0_value" AS "t0_value"
+  "r4"."v0" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "s1"."document_id" AS "t0_value",
-      "s1"."project_id" AS "t1_value"
+      "rel_role_1"."actor_id" AS "v0",
+      "rel_role_1"."role" AS "v1",
+      "rel_role_1"."project_id" AS "v2"
     FROM
-      "public"."project_documents" AS "s1"
+      "public"."project_roles" AS "rel_role_1"
     WHERE
-      "s1"."document_id" IS NOT NULL
-      AND "s1"."project_id" IS NOT NULL
+      "rel_role_1"."actor_id" IS NOT NULL
+      AND "rel_role_1"."role" IS NOT NULL
+      AND "rel_role_1"."project_id" IS NOT NULL
   ) AS "r2"
-  CROSS JOIN (
+  JOIN (
     SELECT DISTINCT
-      "s3"."actor_id" AS "t0_value",
-      "s3"."role" AS "t1_value",
-      "s3"."project_id" AS "t2_value"
+      "rel_belongs_to_3"."document_id" AS "v0",
+      "rel_belongs_to_3"."project_id" AS "v1"
     FROM
-      "public"."project_roles" AS "s3"
+      "public"."project_documents" AS "rel_belongs_to_3"
     WHERE
-      "s3"."actor_id" IS NOT NULL
-      AND "s3"."role" IS NOT NULL
-      AND "s3"."project_id" IS NOT NULL
-  ) AS "r4"
+      "rel_belongs_to_3"."document_id" IS NOT NULL
+      AND "rel_belongs_to_3"."project_id" IS NOT NULL
+  ) AS "r4" ON "r4"."v1" = "r2"."v2"
 WHERE
-  "r4"."t1_value" = 'admin'
-  AND "r4"."t2_value" = "r2"."t1_value"
-  AND "r4"."t0_value" = $1::text
+  "r2"."v1" = 'admin'
+  AND "r2"."v0" = $1::text
 UNION ALL
 SELECT
   'identity:Document' AS "t0_tag",
-  "r6"."t0_value" AS "t0_value"
+  "r8"."v0" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "s5"."document_id" AS "t0_value",
-      "s5"."project_id" AS "t1_value"
+      "rel_role_5"."actor_id" AS "v0",
+      "rel_role_5"."role" AS "v1",
+      "rel_role_5"."project_id" AS "v2"
     FROM
-      "public"."project_documents" AS "s5"
+      "public"."project_roles" AS "rel_role_5"
     WHERE
-      "s5"."document_id" IS NOT NULL
-      AND "s5"."project_id" IS NOT NULL
+      "rel_role_5"."actor_id" IS NOT NULL
+      AND "rel_role_5"."role" IS NOT NULL
+      AND "rel_role_5"."project_id" IS NOT NULL
   ) AS "r6"
-  CROSS JOIN (
+  JOIN (
     SELECT DISTINCT
-      "s7"."actor_id" AS "t0_value",
-      "s7"."role" AS "t1_value",
-      "s7"."project_id" AS "t2_value"
+      "rel_belongs_to_7"."document_id" AS "v0",
+      "rel_belongs_to_7"."project_id" AS "v1"
     FROM
-      "public"."project_roles" AS "s7"
+      "public"."project_documents" AS "rel_belongs_to_7"
     WHERE
-      "s7"."actor_id" IS NOT NULL
-      AND "s7"."role" IS NOT NULL
-      AND "s7"."project_id" IS NOT NULL
-  ) AS "r8"
+      "rel_belongs_to_7"."document_id" IS NOT NULL
+      AND "rel_belongs_to_7"."project_id" IS NOT NULL
+  ) AS "r8" ON "r8"."v1" = "r6"."v2"
 WHERE
-  "r8"."t1_value" = 'editor'
-  AND "r8"."t2_value" = "r6"."t1_value"
+  "r6"."v1" = 'editor'
   AND NOT (
     EXISTS (
       SELECT
         1
       FROM
-        (
-          SELECT DISTINCT
-            "s9"."document_id" AS "t0_value"
-          FROM
-            "public"."document_blocks" AS "s9"
-          WHERE
-            "s9"."document_id" IS NOT NULL
-        ) AS "r10"
+        "public"."document_blocks" AS "rel_blocked_9"
       WHERE
-        "r10"."t0_value" = "r6"."t0_value"
+        "rel_blocked_9"."document_id" = "r8"."v0"
     )
   )
-  AND "r8"."t0_value" = $1::text
+  AND "r6"."v0" = $1::text
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"}]

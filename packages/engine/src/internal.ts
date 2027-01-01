@@ -1,6 +1,7 @@
 /** Unstable composition API. Pin exact package versions; minor releases may change or remove exports. */
 
 export {
+  planArguments,
   compileProgram,
   specialize,
   specializeSource,
@@ -338,8 +339,6 @@ export { emitSqlite, sqliteProfile } from "./planning/sqlite-emitter.js";
 
 export { decodeWitness } from "./planning/witness.js";
 export type { PhysicalType, ProofTerm } from "./planning/sql-plan.js";
-
-export { planArguments } from "./planning/arguments.js";
 
 export { expandRuntimeRules } from "./runtime-context.js";
 

@@ -23,7 +23,7 @@ export const sqliteProfile: DialectProfile = {
   mutualRecursion: false,
   lateralInRecursiveStep: false,
   arrayUnnest: false,
-  materializationHints: false,
+  materializationHints: true,
   maxCompoundTerms: 500,
 };
 
@@ -42,14 +42,16 @@ export function emitSqlite(
 ): string {
   const render = (x: Expr): string => {
     switch (x.op) {
+      case "values":
+        return `(SELECT ${x.columns.map((name, i) => `column${i + 1} AS ${quote(name)}`).join(", ")} FROM (VALUES ${x.rows.map((row) => `(${row.map(render).join(", ")})`).join(", ")})) AS ${quote(x.alias)}`;
       case "arrayUnnest":
         throw new Error("SQLite requires a JSON context scan");
       case "arrayScan":
         return `json_each(${render(x.input)}) AS ${quote(x.alias)}`;
       case "arrayField": {
-        const field = `json_extract(${quote(x.qualifier)}.value, '$[${x.position}]')`;
+        const field = `(${quote(x.qualifier)}.value ->> ${x.position})`;
         if (x.position % 2 === 0) return field;
-        return `CASE WHEN json_extract(${quote(x.qualifier)}.value, '$[${x.position - 1}]') = 3 THEN CAST(${field} AS INTEGER) ELSE ${field} END`;
+        return `CASE WHEN (${quote(x.qualifier)}.value ->> ${x.position - 1}) = 3 THEN CAST(${field} AS INTEGER) ELSE ${field} END`;
       }
       case "source": {
         const sql = sources.get(x.id);
@@ -59,6 +61,7 @@ export function emitSqlite(
       case "residual":
         return `+${render(x.input)}`;
       case "payload":
+        if (x.tag.op === "tag" && x.tag.tag !== "integer") return render(x.input);
         return `CASE WHEN ${render(x.tag)} = 3 THEN printf('%lld', ${render(x.input)}) ELSE ${render(x.input)} END`;
       case "tag":
         if (x.tag === "string") return "1";
@@ -118,12 +121,12 @@ export function emitSqlite(
         return `CASE WHEN ${render(x.input)} THEN 'true' ELSE 'false' END`;
       case "storageGuard": {
         const column = render(x.input);
-        const valid =
-          x.physical === "text"
-            ? `typeof(${column}) = 'text'`
-            : `typeof(${column}) = 'integer'` +
-              (x.physical === "boolean" ? ` AND ${column} IN (0, 1)` : "");
-        return `CASE WHEN ${column} IS NULL THEN 0 WHEN ${valid} THEN 1 ELSE json('invalid SQLite source value') END`;
+        // A malformed JSON literal raises SQLite's standard error for a
+        // value stored with the wrong type. NULL means the fact is absent.
+        if (x.physical === "boolean")
+          return `CASE WHEN typeof(${column}) = 'integer' AND ${column} IN (0, 1) THEN 1 WHEN ${column} IS NULL THEN 0 ELSE json('invalid') END`;
+        const kind = x.physical === "text" ? "text" : "integer";
+        return `CASE typeof(${column}) WHEN '${kind}' THEN 1 WHEN 'null' THEN 0 ELSE json('') END`;
       }
       case "star":
         return "*";
@@ -145,17 +148,22 @@ export function emitSqlite(
         return compound([...x.seeds, ...x.steps], x.distinct, x.seeds.length);
       case "with":
         return withClause(x.ctes, x.recursive) + render(x.body);
+      case "proofReference": {
+        const parts = x.terms.map(pair);
+        if (x.member !== undefined) parts.unshift(String(x.member));
+        return `(${text(x.walk + ":")} || json_array(${parts.join(", ")}))`;
+      }
       case "proofWitness": {
         const step = x.step;
-        const children = x.children.map((c) => `json(${render(c)})`);
+        const children = x.children.map((c) =>
+          c.op === "proofReference" ? render(c) : `json(${render(c)})`,
+        );
         const bindings = step.bindings.map((b) => `json_array(${render(b.name)}, ${pair(b.term)})`);
         return `json_array(${render(step.name)}, ${step.rule}, json_array(${x.terms.map(pair).join(", ")}), json_array(${bindings.join(", ")}), json_array(${children.join(", ")}))`;
       }
-      case "proofCycle":
-        return `NOT EXISTS (SELECT 1 FROM json_tree(${render(x.witness)}) AS witness_node WHERE witness_node.type = 'array' AND (witness_node.value ->> 0) = ${text(x.name)} AND (witness_node.value -> 2) = json_array(${x.terms.map(pair).join(", ")}))`;
       case "proofEntry":
       case "proofAppend":
-        return `json_array(${x.args.map(render).join(", ")})`;
+        return `json_array(${x.args.map((c) => (c.op === "proofReference" ? render(c) : `json(${render(c)})`)).join(", ")})`;
       case "proofContains":
         return `instr(${render(x.ancestry)}, ${render(x.entry)}) > 0`;
       case "proofStep":
@@ -166,14 +174,20 @@ export function emitSqlite(
     }
   };
   function pair(term: ProofTerm): string {
-    return `json_array(${render(term.tag)}, CASE WHEN ${render(term.tag)} = 3 THEN CAST(CAST(${render(term.value)} AS INTEGER) AS TEXT) ELSE CAST(${render(term.value)} AS TEXT) END)`;
+    return `json_array(${render(term.tag)}, CAST(${render(term.value)} AS TEXT))`;
   }
   function select(block: SelectBlock): string {
     let sql =
       "SELECT " + (block.distinct ? "DISTINCT " : "") + block.projection.map(render).join(", ");
     for (const [i, join] of block.from.entries()) {
       sql +=
-        (i === 0 ? " FROM " : join.on.length ? " JOIN " : " CROSS JOIN ") + render(join.source);
+        (i === 0
+          ? " FROM "
+          : join.left
+            ? " LEFT JOIN "
+            : join.on.length
+              ? " JOIN "
+              : " CROSS JOIN ") + render(join.source);
       if (join.on.length) sql += " ON " + join.on.map(render).join(" AND ");
     }
     if (block.tests.length) sql += " WHERE " + block.tests.map(render).join(" AND ");
@@ -220,7 +234,9 @@ export function emitSqlite(
             quote(cte.name) +
             "(" +
             cte.columns.map(quote).join(", ") +
-            ") AS (" +
+            ") AS " +
+            (cte.inlineHint && cte.body.op !== "recursive" ? "NOT MATERIALIZED " : "") +
+            "(" +
             render(cte.body) +
             ")"
           );

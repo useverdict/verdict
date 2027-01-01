@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { CompileError, LexError, ParseError, ProgramValidationError } from "@useverdict/language";
+import {
+  campaignLevel2Bundle,
+  generateLevel1Bundle,
+  assessLevel1Result,
+} from "@useverdict/conformance";
+import { verifyProofWitness, evaluateBundle } from "@useverdict/oracle";
 import type { SemanticBundle } from "@useverdict/oracle";
 import {
   evaluateNegativeVd,
@@ -351,6 +357,33 @@ describe("conformance-worker", () => {
   it("evaluates Level 2 bundles on sqlite-mapped", () => {
     const results = evaluateWithSqliteMapped(makeLevel2Bundle("sqlite"));
     expectOperations(results);
+  });
+
+  it("distinguishes a local join variable from a caller output with the same name", () => {
+    const bundle = generateLevel1Bundle("level1-1", { includeProve: true });
+    const requests = evaluateWithSqliteSplit(bundle);
+    expect(
+      assessLevel1Result("sqlite-split", bundle, evaluateBundle(bundle), { ok: true, requests }),
+    ).toBeNull();
+  });
+
+  it("binds only surviving SQLite inputs after a rule alternative is pruned", () => {
+    const bundle = campaignLevel2Bundle("level2-62", "sqlite", false, true);
+    expect(evaluateWithSqliteMapped(bundle)).toHaveLength(bundle.requests.length);
+  });
+
+  it("verifies comparison and negation proofs alongside positive support steps", () => {
+    const bundle = campaignLevel2Bundle("level2-4", "sqlite", false, true);
+    const results = evaluateWithSqliteMapped(bundle);
+    for (const [i, request] of bundle.requests.entries()) {
+      for (const [j, operation] of request.operations.entries()) {
+        if (operation.kind !== "prove") continue;
+        const result = results[i].operations[j].result;
+        expect(result.kind).toBe("proof");
+        if (result.kind === "proof")
+          expect(verifyProofWitness(bundle, request, operation, result)).toBe(true);
+      }
+    }
   });
 
   it("returns ordered proof steps and paired decisions on SQLite", () => {

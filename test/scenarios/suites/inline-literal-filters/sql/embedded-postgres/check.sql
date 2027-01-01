@@ -3,18 +3,12 @@ SELECT
     SELECT
       1
     FROM
-      "public"."project_roles" AS "s1"
-      CROSS JOIN "public"."project_documents" AS "s2"
+      "public"."project_roles" AS "rel_role_1"
+      JOIN "public"."project_documents" AS "rel_belongs_to_2" ON "rel_belongs_to_2"."project_id" = "rel_role_1"."project_id"
     WHERE
-      "s1"."actor_id" IS NOT NULL
-      AND "s1"."role" IS NOT NULL
-      AND "s1"."project_id" IS NOT NULL
-      AND "s2"."document_id" IS NOT NULL
-      AND "s2"."project_id" IS NOT NULL
-      AND "s2"."project_id" = "s1"."project_id"
-      AND "s1"."role" IN ('admin'::text, 'editor'::text)
-      AND "s1"."actor_id" = $1::text
-      AND "s2"."document_id" = $2::text
+      "rel_role_1"."actor_id" = $1::text
+      AND "rel_belongs_to_2"."document_id" = $2::text
+      AND "rel_role_1"."role" IN ('admin'::text, 'editor'::text)
   ) AS result
 -- Parameters: ["alice","first"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"},{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"identity","type":"Document"},"encodedComponent":"text"}]

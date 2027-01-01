@@ -17,6 +17,27 @@ allow(user, "context", document) if session(user, document);
 `;
 
 describe("createSqlGenerator", () => {
+  it("pushes the caller keys into correlated grants and denials", () => {
+    const g = createSqlGenerator({
+      policy: `
+      @database("postgres")
+      @table("readers", actor: "text", doc: "text") declare grant(User, Document);
+      @table("editors", actor: "text", doc: "text") declare grant(User, Document);
+      @table("blocked", actor: "text", doc: "text") declare blocked(User, Document);
+      allow(u, "view", d) if grant(u,d);
+      deny(u, "view", d) if grant(u,d) and blocked(u,d);
+      `,
+    });
+    const sql = g.inlineSql(
+      "view.sql",
+      "SELECT d.id FROM docs d WHERE verdict.is_authorized(User($1), 'view', Document(d.id), correlated => true)",
+    );
+    expect(sql.match(/"readers"/g)).toHaveLength(2);
+    expect(sql).not.toContain("verdict_shared");
+    expect(sql.match(/"rel_grant_\d+"\."doc"[^=]*= "d"\."id"/g)).toHaveLength(4);
+    expect(sql).toContain("NOT");
+  });
+
   it.each([
     ["independent", "User($7), 'view', Document(d.id)", '"d"."id" IN (', ""],
     ["correlated", "User($7), 'view', Document(d.id), correlated => true", "EXISTS (", ""],

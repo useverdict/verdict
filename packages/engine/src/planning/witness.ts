@@ -19,7 +19,15 @@ export function decodeWitness<B extends SqlBackendTypes = SqliteBackendTypes>(
       };
     const nodes: TraceEvidence["nodes"][number][] = [];
     const term = (pair: Pair) => decodeTerm(pair, encoding);
-    function visit([name, index, tuple, bindings, children]: Witness): string {
+    const visited = new Map<Witness, string>();
+    function visit(node: Witness): string {
+      const prior = visited.get(node);
+      if (prior !== undefined) return prior;
+      const id = assemble(node);
+      visited.set(node, id);
+      return id;
+    }
+    function assemble([name, index, tuple, bindings, children]: Witness): string {
       let supports = children.map(visit);
       if (index >= 0) {
         const body = rules[index]?.body;
@@ -115,17 +123,8 @@ export function decodeWitness<B extends SqlBackendTypes = SqliteBackendTypes>(
     }
     let evidence: TraceEvidence | null = null;
     try {
-      if (rows.length)
-        evidence = {
-          roots: [
-            visit(
-              typeof rows[0].proof_steps === "string"
-                ? JSON.parse(rows[0].proof_steps)
-                : (rows[0].proof_steps as Witness),
-            ),
-          ],
-          nodes,
-        };
+      const root = resolveWitness(rows);
+      if (root) evidence = { roots: [visit(root)], nodes };
     } catch {
       return {
         kind: "success",
@@ -146,4 +145,89 @@ export function decodeWitness<B extends SqlBackendTypes = SqliteBackendTypes>(
       rawMultiplicity: { kind: "unavailable", reason: "Proof output" },
     };
   };
+}
+
+/** Settle each vertex at its minimum derivation depth. A cycle cannot
+ * become ready without an independent seed. */
+function resolveWitness(rows: readonly Record<string, unknown>[]): Witness | undefined {
+  const key = (node: Witness) => JSON.stringify([node[0], node[2]]);
+  const roots: Witness[] = [];
+  const pending: { node: Witness; vertex: string }[] = [];
+  for (const row of rows) {
+    const raw = row.premises ?? row.proof_steps;
+    const decoded = typeof raw === "string" ? JSON.parse(raw) : raw;
+    const node = (row.premises !== undefined ? decoded[0] : decoded) as Witness;
+    if (typeof row.vertex === "string") pending.push({ node, vertex: row.vertex });
+    else if (Number(row.proof_root) === 0) pending.push({ node, vertex: key(node) });
+    else roots.push(node);
+  }
+  if (!roots.length) return;
+  const depths = new Map<Witness, number>();
+  const resolved = new Map<string, Witness>();
+
+  function expand(node: Witness): Witness | undefined {
+    if (typeof node === "string") return resolved.get(node);
+    if (node[1] === -5) return resolved.get(key(node));
+    const children = node[4].map(expand);
+    if (children.some((child) => !child)) return;
+    const expanded: Witness = [node[0], node[1], node[2], node[3], children as Witness[]];
+    let depth = 0;
+    for (const child of expanded[4]) depth = Math.max(depth, depths.get(child)!);
+    depths.set(expanded, depth + 1);
+    return expanded;
+  }
+  // Index each premise once. An edge becomes ready when its last
+  // unresolved premise settles, even for rules with multiple recursive joins.
+  type Edge = { node: Witness; vertex: string; remaining: number; order: string };
+  const waiting = new Map<string, Edge[]>();
+  let ready: Edge[] = [];
+  for (const { node, vertex } of pending) {
+    const edge = { node, vertex, remaining: 0, order: JSON.stringify(node) };
+    const stack = [node];
+    while (stack.length) {
+      const premise = stack.pop()!;
+      if (typeof premise !== "string" && premise[1] !== -5) {
+        stack.push(...premise[4]);
+        continue;
+      }
+      const id = typeof premise === "string" ? premise : key(premise);
+      const dependents = waiting.get(id) ?? [];
+      dependents.push(edge);
+      waiting.set(id, dependents);
+      edge.remaining++;
+    }
+    if (!edge.remaining) ready.push(edge);
+  }
+  while (ready.length) {
+    const layer = new Map<string, Edge>();
+    for (const edge of ready) {
+      const id = edge.vertex;
+      if (resolved.has(id)) continue;
+      const previous = layer.get(id);
+      if (!previous || edge.order < previous.order) layer.set(id, edge);
+    }
+    ready = [];
+    for (const [id, edge] of layer) {
+      resolved.set(id, expand(edge.node)!);
+      for (const dependent of waiting.get(id) ?? []) {
+        if (--dependent.remaining === 0) ready.push(dependent);
+      }
+    }
+  }
+  let best: Witness | undefined;
+  let bestDepth = Infinity;
+  let bestOrder = "";
+  for (const root of roots) {
+    const result = expand(root);
+    if (!result) continue;
+    const depth = depths.get(result)!;
+    const order = JSON.stringify(root);
+    if (depth < bestDepth || (depth === bestDepth && order < bestOrder)) {
+      best = result;
+      bestDepth = depth;
+      bestOrder = order;
+    }
+  }
+  if (best) return best;
+  throw new Error("Missing recursive support");
 }

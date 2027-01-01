@@ -1,207 +1,179 @@
-WITH RECURSIVE -- Recursive predicate: permission/3
-  "verdict_walk_0" (
-    "member",
-    "t0_typeCode",
-    "t0_value",
-    "t1_typeCode",
-    "t1_value",
-    "t2_typeCode",
-    "t2_value"
-  ) AS (
+WITH RECURSIVE
+  "input2" ("k0", "v0", "k1", "v1") AS NOT MATERIALIZED (
     SELECT
-      'permission/3#2' AS "member",
-      "s1"."t1_type_code" AS "t0_typeCode",
-      "s1"."t1_val" AS "t0_value",
-      "s1"."t2_type_code" AS "t1_typeCode",
-      "s1"."t2_val" AS "t1_value",
-      "s1"."t3_type_code" AS "t2_typeCode",
-      "s1"."t3_val" AS "t2_value"
+      "s1"."t1_type_code" AS "k0",
+      "s1"."t1_val" AS "v0",
+      "s1"."t2_type_code" AS "k1",
+      "s1"."t2_val" AS "v1"
     FROM
-      "fact_permission_3" AS "s1"
+      "fact_parent_2" AS "s1"
+  ),
+  -- Recursive predicate: permission/3
+  "verdict_walk_1" ("branch", "k0", "v0", "k1", "v1", "k2", "v2") AS (
+    SELECT
+      0 AS "branch",
+      "s3"."t1_type_code" AS "k0",
+      "s3"."t1_val" AS "v0",
+      "s3"."t2_type_code" AS "k1",
+      "s3"."t2_val" AS "v1",
+      "s3"."t3_type_code" AS "k2",
+      "s3"."t3_val" AS "v2"
+    FROM
+      "fact_permission_3" AS "s3"
     UNION
     SELECT
-      'permission/3#2' AS "member",
-      "s2"."t1_type_code" AS "t0_typeCode",
-      "s2"."t1_val" AS "t0_value",
-      1 AS "t1_typeCode",
-      'read' AS "t1_value",
-      "s2"."t3_type_code" AS "t2_typeCode",
-      "s2"."t3_val" AS "t2_value"
+      0 AS "branch",
+      "s4"."t1_type_code" AS "k0",
+      "s4"."t1_val" AS "v0",
+      1 AS "k1",
+      'read' AS "v1",
+      "s4"."t3_type_code" AS "k2",
+      "s4"."t3_val" AS "v2"
     FROM
-      "fact_role_3" AS "s2"
+      "fact_role_3" AS "s4"
     WHERE
-      "s2"."t2_type_code" = 1
-      AND "s2"."t2_val" = 'member'
-      AND "s2"."t1_type_code" = 17
-      AND "s2"."t3_type_code" = 16
+      "s4"."t2_type_code" = 1
+      AND "s4"."t2_val" = 'member'
+      AND "s4"."t1_type_code" = 17
+      AND "s4"."t3_type_code" = 16
     UNION
     SELECT
-      'permission/3#1' AS "member",
-      "s7"."t1_type_code" AS "t0_typeCode",
-      "s7"."t1_val" AS "t0_value",
-      "s7"."t2_type_code" AS "t1_typeCode",
-      "s7"."t2_val" AS "t1_value",
-      "s7"."t3_type_code" AS "t2_typeCode",
-      "s7"."t3_val" AS "t2_value"
+      1 AS "branch",
+      "s9"."t1_type_code" AS "k0",
+      "s9"."t1_val" AS "v0",
+      "s9"."t2_type_code" AS "k1",
+      "s9"."t2_val" AS "v1",
+      "s9"."t3_type_code" AS "k2",
+      "s9"."t3_val" AS "v2"
     FROM
-      "fact_permission_3" AS "s7"
+      "fact_permission_3" AS "s9"
     UNION
     SELECT
-      'permission/3#1' AS "member",
-      "s8"."t1_type_code" AS "t0_typeCode",
-      "s8"."t1_val" AS "t0_value",
-      1 AS "t1_typeCode",
-      'write' AS "t1_value",
-      "s8"."t3_type_code" AS "t2_typeCode",
-      "s8"."t3_val" AS "t2_value"
+      1 AS "branch",
+      "s10"."t1_type_code" AS "k0",
+      "s10"."t1_val" AS "v0",
+      1 AS "k1",
+      'write' AS "v1",
+      "s10"."t3_type_code" AS "k2",
+      "s10"."t3_val" AS "v2"
     FROM
-      "fact_role_3" AS "s8"
+      "fact_role_3" AS "s10"
     WHERE
-      "s8"."t2_type_code" = 1
-      AND "s8"."t2_val" = 'member'
-      AND "s8"."t1_type_code" = 17
-      AND "s8"."t3_type_code" = 16
+      "s10"."t2_type_code" = 1
+      AND "s10"."t2_val" = 'member'
+      AND "s10"."t1_type_code" = 17
+      AND "s10"."t3_type_code" = 16
     UNION
     SELECT
-      'permission/3#2' AS "member",
-      "r4"."t0_typeCode" AS "t0_typeCode",
-      "r4"."t0_value" AS "t0_value",
-      1 AS "t1_typeCode",
-      'read' AS "t1_value",
-      "s3"."t1_type_code" AS "t2_typeCode",
-      "s3"."t1_val" AS "t2_value"
+      0 AS "branch",
+      "r5"."k0" AS "k0",
+      "r5"."v0" AS "v0",
+      1 AS "k1",
+      'read' AS "v1",
+      "r6"."k0" AS "k2",
+      "r6"."v0" AS "v2"
     FROM
-      "fact_parent_2" AS "s3"
-      CROSS JOIN "verdict_walk_0" AS "r4"
+      "verdict_walk_1" AS "r5"
+      JOIN "input2" AS "r6" ON "r6"."k1" = "r5"."k2"
+      AND "r6"."v1" = "r5"."v2"
     WHERE
-      "s3"."t2_type_code" = 16
-      AND "r4"."member" = 'permission/3#1'
-      AND "r4"."t1_typeCode" = 1
-      AND "r4"."t1_value" = 'write'
-      AND "r4"."t2_typeCode" = "s3"."t2_type_code"
-      AND "r4"."t2_value" = "s3"."t2_val"
-      AND "r4"."t0_typeCode" = 17
-      AND "s3"."t1_type_code" = 16
+      "r5"."branch" = 1
+      AND "r5"."k1" = 1
+      AND "r5"."v1" = 'write'
+      AND "r6"."k1" = 16
+      AND "r5"."k0" = 17
+      AND "r6"."k0" = 16
     UNION
     SELECT
-      'permission/3#2' AS "member",
-      "r6"."t0_typeCode" AS "t0_typeCode",
-      "r6"."t0_value" AS "t0_value",
-      1 AS "t1_typeCode",
-      'read' AS "t1_value",
-      "s5"."t1_type_code" AS "t2_typeCode",
-      "s5"."t1_val" AS "t2_value"
+      0 AS "branch",
+      "r7"."k0" AS "k0",
+      "r7"."v0" AS "v0",
+      1 AS "k1",
+      'read' AS "v1",
+      "r8"."k0" AS "k2",
+      "r8"."v0" AS "v2"
     FROM
-      "fact_parent_2" AS "s5"
-      CROSS JOIN "verdict_walk_0" AS "r6"
+      "verdict_walk_1" AS "r7"
+      JOIN "input2" AS "r8" ON "r8"."k1" = "r7"."k2"
+      AND "r8"."v1" = "r7"."v2"
     WHERE
-      "s5"."t2_type_code" = 16
-      AND "r6"."member" = 'permission/3#1'
-      AND "r6"."t1_typeCode" = 1
-      AND "r6"."t1_value" = 'write'
-      AND "r6"."t2_typeCode" = "s5"."t2_type_code"
-      AND "r6"."t2_value" = "s5"."t2_val"
-      AND "r6"."t0_typeCode" = 17
-      AND "s5"."t1_type_code" = 16
+      "r7"."branch" = 1
+      AND "r7"."k1" = 1
+      AND "r7"."v1" = 'write'
+      AND "r8"."k1" = 16
+      AND "r7"."k0" = 17
+      AND "r8"."k0" = 16
     UNION
     SELECT
-      'permission/3#1' AS "member",
-      "r10"."t0_typeCode" AS "t0_typeCode",
-      "r10"."t0_value" AS "t0_value",
-      1 AS "t1_typeCode",
-      'write' AS "t1_value",
-      "s9"."t1_type_code" AS "t2_typeCode",
-      "s9"."t1_val" AS "t2_value"
+      1 AS "branch",
+      "r11"."k0" AS "k0",
+      "r11"."v0" AS "v0",
+      1 AS "k1",
+      'write' AS "v1",
+      "r12"."k0" AS "k2",
+      "r12"."v0" AS "v2"
     FROM
-      "fact_parent_2" AS "s9"
-      CROSS JOIN "verdict_walk_0" AS "r10"
+      "verdict_walk_1" AS "r11"
+      JOIN "input2" AS "r12" ON "r12"."k1" = "r11"."k2"
+      AND "r12"."v1" = "r11"."v2"
     WHERE
-      "s9"."t2_type_code" = 16
-      AND "r10"."member" = 'permission/3#2'
-      AND "r10"."t1_typeCode" = 1
-      AND "r10"."t1_value" = 'read'
-      AND "r10"."t2_typeCode" = "s9"."t2_type_code"
-      AND "r10"."t2_value" = "s9"."t2_val"
-      AND "r10"."t0_typeCode" = 17
-      AND "s9"."t1_type_code" = 16
+      "r11"."branch" = 0
+      AND "r11"."k1" = 1
+      AND "r11"."v1" = 'read'
+      AND "r12"."k1" = 16
+      AND "r11"."k0" = 17
+      AND "r12"."k0" = 16
   )
 SELECT
   1
-FROM
-  (
-    SELECT
-      "s11"."t1_type_code" AS "t0_typeCode",
-      "s11"."t1_val" AS "t0_value",
-      "s11"."t2_type_code" AS "t1_typeCode",
-      "s11"."t2_val" AS "t1_value",
-      "s11"."t3_type_code" AS "t2_typeCode",
-      "s11"."t3_val" AS "t2_value"
-    FROM
-      "fact_permission_3" AS "s11"
-    UNION ALL
-    SELECT
-      "s12"."t1_type_code" AS "t0_typeCode",
-      "s12"."t1_val" AS "t0_value",
-      1 AS "t1_typeCode",
-      'read' AS "t1_value",
-      "s12"."t3_type_code" AS "t2_typeCode",
-      "s12"."t3_val" AS "t2_value"
-    FROM
-      "fact_role_3" AS "s12"
-    WHERE
-      "s12"."t2_type_code" = 1
-      AND "s12"."t2_val" = 'member'
-      AND "s12"."t1_type_code" = 17
-      AND "s12"."t3_type_code" = 16
-    UNION ALL
-    SELECT
-      "r14"."t0_typeCode" AS "t0_typeCode",
-      "r14"."t0_value" AS "t0_value",
-      1 AS "t1_typeCode",
-      'read' AS "t1_value",
-      "s13"."t1_type_code" AS "t2_typeCode",
-      "s13"."t1_val" AS "t2_value"
-    FROM
-      "fact_parent_2" AS "s13"
-      CROSS JOIN "verdict_walk_0" AS "r14"
-    WHERE
-      "s13"."t2_type_code" = 16
-      AND "r14"."member" = 'permission/3#1'
-      AND "r14"."t1_typeCode" = 1
-      AND "r14"."t1_value" = 'write'
-      AND "r14"."t2_typeCode" = "s13"."t2_type_code"
-      AND "r14"."t2_value" = "s13"."t2_val"
-      AND "r14"."t0_typeCode" = 17
-      AND "s13"."t1_type_code" = 16
-    UNION ALL
-    SELECT
-      "r16"."t0_typeCode" AS "t0_typeCode",
-      "r16"."t0_value" AS "t0_value",
-      1 AS "t1_typeCode",
-      'read' AS "t1_value",
-      "s15"."t1_type_code" AS "t2_typeCode",
-      "s15"."t1_val" AS "t2_value"
-    FROM
-      "fact_parent_2" AS "s15"
-      CROSS JOIN "verdict_walk_0" AS "r16"
-    WHERE
-      "s15"."t2_type_code" = 16
-      AND "r16"."member" = 'permission/3#1'
-      AND "r16"."t1_typeCode" = 1
-      AND "r16"."t1_value" = 'write'
-      AND "r16"."t2_typeCode" = "s15"."t2_type_code"
-      AND "r16"."t2_value" = "s15"."t2_val"
-      AND "r16"."t0_typeCode" = 17
-      AND "s15"."t1_type_code" = 16
-  ) AS "r17"
 WHERE
-  "r17"."t0_typeCode" = 17
-  AND "r17"."t2_typeCode" = 16
-  AND "r17"."t0_typeCode" = 17
-  AND "r17"."t0_value" = ?1
-  AND "r17"."t1_typeCode" = 1
-  AND "r17"."t1_value" = 'read'
-  AND "r17"."t2_typeCode" = 16
-  AND "r17"."t2_value" = ?2
+  (
+    EXISTS (
+      SELECT
+        1
+      FROM
+        "fact_permission_3" AS "s13"
+      WHERE
+        "s13"."t1_type_code" = 17
+        AND "s13"."t1_val" = ?1
+        AND "s13"."t2_type_code" = 1
+        AND "s13"."t2_val" = 'read'
+        AND "s13"."t3_type_code" = 16
+        AND "s13"."t3_val" = ?2
+    )
+    OR EXISTS (
+      SELECT
+        1
+      FROM
+        "fact_role_3" AS "s14"
+      WHERE
+        "s14"."t1_type_code" = 17
+        AND "s14"."t1_val" = ?1
+        AND "s14"."t2_type_code" = 1
+        AND "s14"."t2_val" = 'member'
+        AND "s14"."t3_type_code" = 16
+        AND "s14"."t3_val" = ?2
+    )
+    OR EXISTS (
+      SELECT
+        1
+      FROM
+        "verdict_walk_1" AS "r15"
+        CROSS JOIN "input2" AS "r16"
+      WHERE
+        "r15"."branch" = 1
+        AND "r15"."k0" = 17
+        AND "r15"."v0" = ?1
+        AND "r15"."k1" = 1
+        AND "r15"."v1" = 'write'
+        AND "r16"."k0" = 16
+        AND "r16"."v0" = ?2
+        AND "r16"."k1" = "r15"."k2"
+        AND "r16"."v1" = "r15"."v2"
+        AND "r16"."k1" = 16
+    )
+  )
+  AND ?1 IS NOT NULL
+  AND ?2 IS NOT NULL
 -- Parameters: ["u","start"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]

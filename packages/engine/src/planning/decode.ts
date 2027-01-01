@@ -1,30 +1,26 @@
 import type { EvaluationTermCodec } from "../store/identity-codec.js";
 import { stringifyValues } from "@useverdict/values";
 import type { Bindings, GroundTerm } from "../types.js";
-import type { Decode, SqlRow, Success } from "./contracts.js";
+import type { Decode, Success } from "./contracts.js";
 
 /** Decode one tagged SQL term without changing identity or constant value types. */
-function decodeSqliteTerm(row: SqlRow, index: number, codec?: EvaluationTermCodec): GroundTerm {
+function decodeSqliteTerm(code: unknown, value: unknown, codec?: EvaluationTermCodec): GroundTerm {
   if (!codec) throw Error("Missing identity codec");
-  {
-    const code = row[`t${index}_typeCode`],
-      value = row[`t${index}_val`];
-    if (typeof code !== "number" || !Number.isSafeInteger(code))
-      throw Error("Invalid compact term type code");
-    if (
-      code === 2
-        ? value !== 0 && value !== 1
-        : code === 3
-          ? !(
-              typeof value === "string" ||
-              typeof value === "bigint" ||
-              (typeof value === "number" && Number.isSafeInteger(value))
-            )
-          : typeof value !== "string"
-    )
-      throw Error("Invalid compact term payload");
-    return codec.decode(code, value);
-  }
+  if (typeof code !== "number" || !Number.isSafeInteger(code))
+    throw Error("Invalid compact term type code");
+  if (
+    code === 2
+      ? value !== 0 && value !== 1
+      : code === 3
+        ? !(
+            typeof value === "string" ||
+            typeof value === "bigint" ||
+            (typeof value === "number" && Number.isSafeInteger(value))
+          )
+        : typeof value !== "string"
+  )
+    throw Error("Invalid compact term payload");
+  return codec.decode(code, value);
 }
 
 /** Decodes completed SQL rows only; it does not derive tuples or execute semantic goals. */
@@ -55,11 +51,7 @@ export const decode: Decode = ({ rows, output, values, encoding: codec }) => {
           if (source.kind === "query-slot") term = values[source.querySlot];
           else if (source.kind === "policy-literal") term = source.policyLiteral.value;
           else
-            term = decodeSqliteTerm(
-              { t0_typeCode: row[source.columns.typeCode!], t0_val: row[source.columns.val] },
-              0,
-              codec,
-            );
+            term = decodeSqliteTerm(row[source.columns.typeCode!], row[source.columns.val], codec);
           return [binding.name, term];
         }),
       ) as Bindings,

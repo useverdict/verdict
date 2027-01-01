@@ -1,34 +1,31 @@
-import { isComparisonPredicate } from "./comparisons.js";
+import { isComparisonPredicate } from "./clause-ir/normalize.js";
 import { isIntegerValue, normalizeInteger } from "@useverdict/values";
 import { validateIdentityType } from "../type-symbols.js";
-import { validateConstantValue, type Constant, type Fact } from "../types.js";
+import { validateConstantValue, type Fact } from "../types.js";
 import type { Diagnostic } from "./query-types.js";
 
-/**
- * Checks the rule-input constraints that apply to a captured batch of ground,
- * bodyless facts. Callers check fact shape and reserved runtime names first.
- * @param facts Captured facts in request order.
- * @returns Rule diagnostics in source order.
- * @throws Error when an identity term uses an invalid type.
- */
+/** Check captured facts in order after shape and runtime-name validation. */
 export function diagnoseGroundFactHeads(facts: readonly Fact[]): readonly Diagnostic[] {
   const diagnostics: Diagnostic[] = [];
   for (const [index, fact] of facts.entries()) {
     diagnoseRuleHead(fact.name, index, diagnostics);
     for (const term of fact.terms) {
-      if (term.kind === "identity") validateIdentityType(term.type);
-      else normalizePolicyConstant(term.value, diagnostics);
+      if (term.kind === "identity") {
+        validateIdentityType(term.type);
+        continue;
+      }
+      try {
+        if (isIntegerValue(term.value)) normalizeInteger(term.value);
+        else validateConstantValue(term.value);
+      } catch (error) {
+        diagnostics.push({ code: "invalid-constant", reason: String(error), nodeIds: [] });
+      }
     }
   }
   return diagnostics;
 }
 
-/**
- * Records a diagnostic when a rule head would redefine a built-in comparison.
- * @param name Rule head predicate.
- * @param index Rule index in the input batch.
- * @param diagnostics Diagnostics accumulated in source order.
- */
+/** Built-in comparisons cannot have user-defined producers. */
 export function diagnoseRuleHead(name: string, index: number, diagnostics: Diagnostic[]): void {
   if (isComparisonPredicate(name))
     diagnostics.push({
@@ -36,23 +33,4 @@ export function diagnoseRuleHead(name: string, index: number, diagnostics: Diagn
       reason: "Comparison names cannot be defined by rules.",
       nodeIds: [`clause:${index}`],
     });
-}
-
-/**
- * Validates a source constant and canonicalizes its integer representation.
- * @param value Constant payload.
- * @param diagnostics Diagnostics accumulated in source order.
- * @returns The normalized value, or the original payload after recording an error.
- */
-export function normalizePolicyConstant(
-  value: Constant["value"],
-  diagnostics: Diagnostic[],
-): Constant["value"] {
-  try {
-    if (isIntegerValue(value)) return normalizeInteger(value);
-    validateConstantValue(value);
-  } catch (error) {
-    diagnostics.push({ code: "invalid-constant", reason: String(error), nodeIds: [] });
-  }
-  return value;
 }

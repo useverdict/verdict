@@ -72,7 +72,7 @@ export type PostgresBackendTypes = {
 
 const strategy: Strategy = {
   candidate: "postgres-clause-plan",
-  renderer: "postgres-native-v2",
+  renderer: "postgres-native-v5",
   recursion: "linear-walk-v1",
   rewrites: [],
   applications: [],
@@ -173,6 +173,7 @@ export function createPostgresLowering(
           outer,
           physical,
         })),
+        semantic.result.kind === "proof" ? undefined : context,
       ),
     );
     if (!linearizeClosure(clauses, context))
@@ -281,6 +282,7 @@ export function createPostgresLowering(
           (shape.query.name === "authorize" ||
             shape.query.name.startsWith("__verdict_filter_result") ||
             (shape.query.name === "allow" && clauses.recursive.size > 0))),
+      setOutput: shape.setOutput,
       comments: capabilities.sqlComments,
     };
     const plan = compilerStage("lowering.sql-plan", () => buildSqlPlan(clauses, request));
@@ -351,6 +353,14 @@ export function createPostgresLowering(
     const executable: Executable<PostgresBackendTypes> = {
       version: 1,
       ...finalized,
+      ...(request.distinct &&
+      shape.setOutput &&
+      !plan.validation &&
+      !plan.membership &&
+      ((plan.body.op === "select" && plan.body.block.distinct) ||
+        (plan.body.op === "compound" && plan.body.distinct))
+        ? { distinctOutput: true }
+        : {}),
       ...(empty && check ? { precomputedRows: [{ result: false }] } : {}),
       output: {
         result: semantic.result,

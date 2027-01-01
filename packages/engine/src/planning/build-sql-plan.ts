@@ -1,5 +1,17 @@
-import { foldLiteralJoins } from "./clause-ir/fold.js";
+import { stringifyValues } from "@useverdict/values";
 import {
+  deadColumns,
+  existence,
+  renameColumns,
+  type Row,
+  factorGroundOutputs,
+  factorJoins,
+  simplifyTests,
+  selectBlock,
+  scanKey,
+} from "./branches.js";
+import {
+  contractStep,
   linearStep,
   strictClosure,
   walkSeeds,
@@ -8,13 +20,12 @@ import {
 } from "./clause-ir/walk.js";
 import type { FactSource, WhereExpr } from "../fact-source.js";
 import type { GroundTerm, Term } from "../types.js";
-import { isComparisonPredicate } from "./comparisons.js";
+import { isComparisonPredicate } from "./clause-ir/normalize.js";
 import { relationUses, type Definition } from "./clause-ir/definitions.js";
 import type { Clause } from "./clause-ir/normalize.js";
 import type { ClausePlan, Demand } from "./clause-ir/specialize.js";
-import { deadColumns } from "./projection-pruning.js";
-import { splitStorage } from "./storage-variants.js";
-import { literalStorage, logicalTag, planStorage } from "./storage.js";
+
+import { literalStorage, logicalTag, planStorage, qualifierTag } from "./storage.js";
 import type {
   CompoundArm,
   CTE,
@@ -22,7 +33,6 @@ import type {
   Expr,
   PhysicalType,
   ProofTerm,
-  SelectBlock,
   SqlPlan,
 } from "./sql-plan.js";
 
@@ -53,12 +63,6 @@ export type PlanRequest = {
   setOutput?: boolean;
   rootTable?: { schema: string; table: string; key: string; path: readonly string[] };
 };
-type Row = {
-  from: SelectBlock["from"][number][];
-  tests: Expr[];
-  terms: ProofTerm[];
-  witness?: Expr;
-};
 type Comparison = Extract<Expr, { op: "compare" }>["comparison"];
 const literal = (value: string | number | boolean | bigint | null): Expr => ({
   op: "literal",
@@ -73,9 +77,13 @@ const compare = (left: Expr, right: Expr, comparison: Comparison = "eq"): Expr =
   right,
   comparison,
 });
-const select = (row: Row, projection: Expr[], distinct = false): Expr => ({
+const select = (
+  row: Row,
+  projection: Expr[],
+  distinct = false,
+): Extract<Expr, { op: "select" }> => ({
   op: "select",
-  block: { projection, from: row.from, tests: row.tests, distinct, barrier: false },
+  block: selectBlock(row, projection, distinct),
 });
 const empty = (): Row => ({ from: [], tests: [], terms: [] });
 const same = (a: Expr, b: Expr) => a.op === "tag" && b.op === "tag" && a.tag === b.tag;
@@ -84,14 +92,28 @@ const key = (def: Definition) => `${def.name}/${def.arity}`;
 /** Build reusable select blocks. The only request-specific references are
  * positional origins, resolved by the runtime after template selection. */
 export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
-  // Layout expansion repeats a call across mutually exclusive arms. Count the
-  // original occurrences so that expansion alone cannot force a shared CTE.
   const native = !request.profile.checkStorage && request.profile.useNativeLayouts;
-  if (request.mode !== "proof" && request.profile.arrayUnnest)
-    foldLiteralJoins(plan, request.context);
-  const uses = relationUses(plan.order);
-  if (request.profile.useNativeLayouts && request.maxStorageVariants !== 0)
-    plan = splitStorage(plan, request.maxStorageVariants ?? 256, native ? request.context : []);
+  if (request.maxStorageVariants !== undefined && request.maxStorageVariants > 0) {
+    for (const def of plan.order) {
+      if (
+        def.sources.length > request.maxStorageVariants ||
+        (def.clauses.length > request.maxStorageVariants &&
+          def.clauses.every((c) => c.joins.length === 1) &&
+          new Set(
+            def.clauses.map((c) =>
+              stringifyValues(
+                plan.definitions
+                  .get(c.joins[0].relation!)
+                  ?.sources.map((s) => s.terms.map((t) => t.physicalType)),
+              ),
+            ),
+          ).size > request.maxStorageVariants)
+      )
+        throw new Error(
+          `Predicate ${def.id} exceeds storage variant limit (${request.maxStorageVariants})`,
+        );
+    }
+  }
   const seedsByWalk = walkSeeds(plan);
   const layouts = planStorage(plan.definitions);
   if (native) {
@@ -122,10 +144,16 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
   }
   const ctes: CTE[] = [];
   const validations: Expr[] = [];
+  const validationKeys = new Set<string>();
   const origins: string[] = [];
   const materialized = new Map<string, string>();
+  const seedInputs = new Map<string, string>();
+  const closedGuards = new Map<string, Expr>();
   const reversedRows = new Map<string, Expr>();
   const proof = request.mode === "proof";
+  const decision = request.mode === "check" || request.membership;
+  const setOutput = decision || request.distinct || request.setOutput || request.projection;
+  const publicBag = request.mode === "bindings" && !setOutput && !request.fragment;
   const dead = proof ? new Map<string, Set<number>>() : deadColumns(plan);
   const bindings: string[] = [];
   const root = plan.definitions.get(plan.root)!;
@@ -168,14 +196,19 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     !isComparisonPredicate(root.name) &&
     !(request.projection && plan.recursive.size)
   ) {
-    const body = select({ ...empty(), tests: [literal(false)] }, [
-      alias(
-        request.projectionType
-          ? { op: "cast", physical: request.projectionType, input: literal(null) }
-          : literal(null),
-        "value",
-      ),
-    ]);
+    const body = select(
+      { ...empty(), tests: [literal(false)] },
+      request.fragment
+        ? [literal(1)]
+        : [
+            alias(
+              request.projectionType
+                ? { op: "cast", physical: request.projectionType, input: literal(null) }
+                : literal(null),
+              "value",
+            ),
+          ],
+    );
     return {
       body,
       membership: request.membership,
@@ -190,15 +223,38 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     };
   }
   const reserved = new Set(request.reservedAliases ?? []);
-  for (const arg of request.arguments) if (arg.outer) reserved.add(arg.outer.at(-2)!);
-  if (request.membership?.op === "external") reserved.add(request.membership.path.at(-2)!);
+  for (const def of plan.original?.values() ?? plan.order) {
+    for (const { schema, table } of def.sources) {
+      reserved.add(table);
+      reserved.add(table.split(".").at(-1)!);
+      if (schema) reserved.add(schema + "." + table);
+    }
+  }
+  for (const scan of request.scans.values()) reserved.add(scan.table);
+  for (const arg of request.arguments)
+    if (arg.outer && arg.outer.length > 1) reserved.add(arg.outer.at(-2)!);
+  if (request.membership?.op === "external" && request.membership.path.length > 1)
+    reserved.add(request.membership.path.at(-2)!);
+  const names = new Set([...reserved].map((name) => name.toLowerCase()));
+  /** Allocate in one namespace so a CTE cannot capture an unqualified table. */
+  function reserve(base: string): string {
+    let name = base;
+    let suffix = 0;
+    while (names.has(name.toLowerCase())) name = base + "_" + ++suffix;
+    names.add(name.toLowerCase());
+    return name;
+  }
+  const compactAliases =
+    request.comments ||
+    request.profile.checkStorage ||
+    [...names].some((alias) => /^s\d+$/.test(alias));
   let nextAlias = 0;
   function freshAlias(prefix: string): string {
     let name = prefix + ++nextAlias;
-    while (reserved.has(name)) name = prefix + ++nextAlias;
-    return name;
+    while (names.has(name.toLowerCase())) name = prefix + ++nextAlias;
+    return reserve(name);
   }
-  function bind(origin: string): Expr {
+  function bind(origin: string): Extract<Expr, { op: "bind" }> {
     let index = origins.indexOf(origin);
     if (index === -1) index = origins.push(origin) - 1;
     return { op: "bind", index: index + 1 };
@@ -211,13 +267,14 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
   }
   function parameter(origin: string, type: string): Expr {
     const input = bind(origin);
-    if (native) return { ...input, physical: physicalFor(type) } as Expr;
+    if (native) return { ...input, physical: physicalFor(type) };
     return type === "integer" ? { op: "nativeBound", physical: "integer", input } : input;
   }
   function ground(term: GroundTerm): ProofTerm {
+    const storage = literalStorage(term);
     return {
-      physical: native ? (literalStorage(term).physical as PhysicalType) : undefined,
-      tag: tag(literalStorage(term).tag!),
+      physical: native ? (storage.physical as PhysicalType) : undefined,
+      tag: tag(storage.tag!),
       value: literal(term.kind === "identity" ? term.id : term.value),
     };
   }
@@ -233,7 +290,7 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       return {
         tag: tag(arg.tag!),
         value: arg.physical
-          ? ({ ...bind(`query:${arg.slot}`), physical: arg.physical } as Expr)
+          ? { ...bind(`query:${arg.slot}`), physical: arg.physical }
           : parameter(`query:${arg.slot}`, arg.tag!),
         physical: native ? (arg.physical ?? physicalFor(arg.tag)) : undefined,
       };
@@ -248,7 +305,11 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         .filter((f) => f.name === def.name && f.tags.length === def.arity)
         .map((f) => f.tags[i]),
     );
-    const known = layouts.get(id)?.[i]?.tag;
+    // An empty alternative still has the caller's declared column types.
+    // Keep its typed NULLs compatible with the remaining correlated probes.
+    const known =
+      layouts.get(id)?.[i]?.tag ??
+      (emptyRelations.has(id) ? plan.demands.get(id)?.[i]?.tag : undefined);
     if (def.sources.length && !def.clauses.length) {
       for (const source of def.sources) tags.add(logicalTag(source.terms[i].type));
       if (tags.size === 1) return [...tags][0];
@@ -279,26 +340,32 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
   function columns(id: string): string[] {
     const def = plan.definitions.get(id)!;
     const names: string[] = [];
-    if (plan.components.has(id)) names.push("member");
+    if (plan.components.has(id)) names.push("branch");
     for (let i = 0; i < def.arity; i++) {
       if (dead.get(id)?.has(i)) continue;
-      if (!layout(id, i)) names.push(`t${i}_typeCode`);
-      names.push(`t${i}_value`);
+      if (!layout(id, i)) names.push(`k${i}`);
+      names.push(`v${i}`);
     }
-    if (proof) names.push("witness");
+    if (proof && !plan.recursive.has(id)) names.push("witness");
+    if (plan.components.has(id)) {
+      const width = Math.max(
+        ...plan.components.get(id)!.map((member) => plan.definitions.get(member)!.arity),
+      );
+      for (let i = def.arity; i < width; i++) names.push(`k${i}`, `v${i}`);
+    }
     return names.length ? names : ["unit"];
   }
   function projection(id: string, row: Row): Expr[] {
     const list: Expr[] = [];
     if (plan.components.has(id))
-      list.push(alias(native ? { op: "collate", input: literal(id) } : literal(id), "member"));
+      list.push(alias(literal(plan.components.get(id)!.indexOf(id)), "branch"));
     for (const [i, term] of row.terms.entries()) {
       if (dead.get(id)?.has(i)) continue;
       if (!layout(id, i))
         list.push(
           alias(
             native && plan.recursive.has(id) ? { op: "collate", input: term.tag } : term.tag,
-            `t${i}_typeCode`,
+            `k${i}`,
           ),
         );
       const value = asPhysical(term, storage(id, i));
@@ -307,35 +374,53 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
           native && storage(id, i) === "text" && plan.recursive.has(id)
             ? { op: "collate", input: value }
             : value,
-          `t${i}_value`,
+          `v${i}`,
         ),
       );
     }
-    if (proof && row.witness) list.push(alias(row.witness, "witness"));
+    if (plan.components.has(id)) {
+      for (const name of columns(id).slice(list.length)) list.push(alias(literal(null), name));
+    }
+    if (proof && !plan.recursive.has(id) && row.witness) list.push(alias(row.witness, "witness"));
     return list.length ? list : [alias(literal(1), "unit")];
+  }
+  /** Scope a recursive key to its walk and member, retaining logical tags for dynamic stores. */
+  function proofReference(id: string, terms: ProofTerm[]): Expr {
+    return {
+      op: "proofReference",
+      walk: materialized.get(id)!,
+      member: plan.components.get(id)?.indexOf(id),
+      terms,
+    };
   }
   function reference(id: string, body?: Expr): Row {
     const name = freshAlias("r");
     const source: Expr = body
       ? { op: "derived", body, alias: name, columns: columns(id) }
-      : { op: "table", name: materialized.get(id)!, alias: name };
+      : { op: "table", name: seedInputs.get(id) ?? materialized.get(id)!, alias: name };
     const row = empty();
     row.from.push({ source, on: [] });
-    if (plan.components.has(id)) row.tests.push(compare(column(name, "member"), literal(id)));
+    if (plan.components.has(id))
+      row.tests.push(
+        compare(column(name, "branch"), literal(plan.components.get(id)!.indexOf(id))),
+      );
     row.terms = layouts.get(id)!.map((_, i) =>
       dead.get(id)?.has(i)
         ? { tag: literal(null), value: literal(null) }
         : {
-            tag: layout(id, i) ? tag(layout(id, i)!) : column(name, `t${i}_typeCode`),
-            value: column(name, `t${i}_value`),
+            tag: layout(id, i) ? tag(layout(id, i)!) : column(name, `k${i}`),
+            value: column(name, `v${i}`),
             physical: storage(id, i),
           },
     );
-    if (proof) row.witness = column(name, "witness");
+    if (proof)
+      row.witness = plan.recursive.has(id)
+        ? proofReference(id, row.terms)
+        : column(name, "witness");
     return row;
   }
   function mapped(source: FactSource, keyPosition: number, demand: Demand[]): Row {
-    const name = freshAlias("s");
+    const name = freshAlias(compactAliases ? "s" : `rel_${source.predicate}_`);
     const row = empty();
     // Recursive working rows can refer to ancestors rather than the caller's row.
     const rootTable = plan.recursive.size ? undefined : request.rootTable;
@@ -358,12 +443,12 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       const value: Expr = outer
         ? { op: "external", path: [...outer, term.column] }
         : { op: "mappedColumn", qualifier: name, name: term.column };
+      const logical = logicalTag(term.type);
       row.terms.push({
-        tag: tag(logicalTag(term.type)),
+        tag: tag(logical),
         value,
         physical: native ? (term.physicalType as PhysicalType) : undefined,
       });
-      const logical = logicalTag(term.type);
       if (
         !outer &&
         request.profile.nativeRangeScans &&
@@ -378,7 +463,8 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
             "gte",
           ),
         );
-      else row.tests.push({ op: "notNull", input: value });
+      // SQLite storage guards already reject NULL and validate non-null values.
+      else if (!request.profile.checkStorage) row.tests.push({ op: "notNull", input: value });
       if (term.type.literal !== undefined) {
         const fixed = term.type.literal;
         row.tests.push(
@@ -437,7 +523,7 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     }
     for (const fact of def.facts) rows.push({ ...empty(), terms: fact.terms.map(ground) });
     const contextRows =
-      def.id!.includes(":storage:") && !def.context.length
+      def.id!.includes("#") && !def.context.length
         ? []
         : request.context.filter((f) => f.name === def.name && f.tags.length === def.arity);
     const runtime = def.name.startsWith("verdict_runtime_")
@@ -481,15 +567,15 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       );
       const projected = select(
         { ...empty(), from: [{ source: from, on: [] }] },
-        fields.flatMap((t, i) => [alias(t.tag, `t${i}_typeCode`), alias(t.value, `t${i}_value`)]),
+        fields.flatMap((t, i) => [alias(t.tag, `k${i}`), alias(t.value, `v${i}`)]),
       );
       row.from.push({
         source: { op: "derived", body: projected, alias: name, columns: columns(def.id!) },
         on: [],
       });
       row.terms = fields.map((_, i) => ({
-        tag: column(name, `t${i}_typeCode`),
-        value: column(name, `t${i}_value`),
+        tag: column(name, `k${i}`),
+        value: column(name, `v${i}`),
       }));
       rows.push(row);
     } else if (contextRows.length)
@@ -510,13 +596,82 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       }
     if (proof)
       for (const row of rows) row.witness = witness(def.name, -1, row.terms, new Map(), []);
+    return batchLiterals(def, rows);
+  }
+  /** Combine literal producers before constructing a compound of tables,
+   * rules and request inputs. Preserve the column types for mixed inputs. */
+  function literalRows(id: string, rows: Row[]): Row {
+    const name = freshAlias("v");
+    const output = columns(id);
+    const values = rows.map((row) =>
+      projection(id, row).map((expr) => (expr.op === "alias" ? expr.input : expr)),
+    );
+    const relation = empty();
+    relation.from.push({
+      source: { op: "values", alias: name, columns: output, rows: values },
+      on: [],
+    });
+    return reference(
+      id,
+      select(
+        relation,
+        output.map((field) => column(name, field)),
+        request.mode === "bindings",
+      ),
+    );
+  }
+  function batchLiterals(def: Definition, rows: Row[]): Row[] {
+    if (
+      !proof &&
+      !request.comments &&
+      (request.profile.checkStorage || request.distinct || request.setOutput || request.projection)
+    ) {
+      const constants = rows.filter((row) => !row.from.length && !row.tests.length);
+      if (constants.length > 1) {
+        return [
+          ...rows.filter((row) => row.from.length || row.tests.length),
+          literalRows(def.id!, constants),
+        ];
+      }
+    }
     return rows;
   }
+  function restrictLiterals(row: Row, term: ProofTerm, values: ProofTerm[]): void {
+    if (!same(term.tag, values[0].tag)) row.tests.push(compare(term.tag, values[0].tag));
+    row.tests.push({
+      op: "in",
+      input:
+        term.physical === "text" && request.profile.preserveTextCollation
+          ? { op: "collate", input: term.value }
+          : term.value,
+      values: values.map((v) =>
+        native && v.physical ? { op: "cast", physical: v.physical, input: v.value } : v.value,
+      ),
+    });
+  }
   function equal(row: Row, left: ProofTerm, right: ProofTerm): void {
-    if (!same(left.tag, right.tag)) row.tests.push(compare(left.tag, right.tag));
+    if (left.value.op === "literal" && right.value.op === "literal" && same(left.tag, right.tag)) {
+      if (left.value.value !== right.value.value) row.tests.push(literal(false));
+      return;
+    }
+    if (!same(left.tag, right.tag)) {
+      if (left.tag.op === "tag" && right.tag.op === "tag") {
+        row.tests.push(literal(false));
+        return;
+      }
+      row.tests.push(compare(left.tag, right.tag));
+    }
     if (native) {
-      if (left.tag.op === "tag" && right.tag.op === "tag" && !same(left.tag, right.tag)) return;
       if (left.value === right.value) return;
+      // Native bind slots represent non-null ground terms. The PostgreSQL
+      // backend compacts unused parameters after rendering.
+      if (
+        left.value.op === "bind" &&
+        right.value.op === "bind" &&
+        left.value.index === right.value.index &&
+        left.value.physical === right.value.physical
+      )
+        return;
       const target =
         left.value.op === "bind" || left.value.op === "literal"
           ? (right.physical ?? left.physical)
@@ -552,6 +707,20 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       row.tests.push(compare(input, right.value));
     }
   }
+  /** Bag reads deduplicate a mapped leaf before composing it with other
+   * premises. PostgreSQL can push a range on its projected column through DISTINCT. */
+  function mappedScalar(row: Row, value: Expr): boolean {
+    if (value.op === "mappedColumn") return true;
+    if (!publicBag || value.op !== "column") return false;
+    const source = row.from.find(
+      ({ source }) => source.op === "derived" && source.alias === value.qualifier,
+    )?.source;
+    if (source?.op !== "derived" || source.body.op !== "select" || !source.body.block.distinct)
+      return false;
+    return source.body.block.projection.some(
+      (item) => item.op === "alias" && item.name === value.name && item.input.op === "mappedColumn",
+    );
+  }
   function comparison(
     row: Row,
     a: ProofTerm,
@@ -573,10 +742,15 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
           { op: "identity", input: b.tag },
         ],
       };
-      validations.push({
+      const check: Expr = {
         op: "exists",
         input: select({ ...row, tests: [...row.tests, identity] }, [literal(1)]),
-      });
+      };
+      const signature = stringifyValues(scanKey(check));
+      if (!validationKeys.has(signature)) {
+        validations.push(check);
+        validationKeys.add(signature);
+      }
     }
     if (a.tag.op === "tag" && b.tag.op === "tag" && !same(a.tag, b.tag)) {
       row.tests.push(literal(negated !== (op === "neq")));
@@ -597,10 +771,42 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         right = asPhysical(b, "bigint");
       }
     }
-    const condition: Expr = {
-      op: "and",
-      args: [compare(a.tag, b.tag), compare(left, right, op === "neq" ? "eq" : op)],
-    };
+    if (
+      left.op === "literal" &&
+      right.op === "literal" &&
+      same(a.tag, b.tag) &&
+      (op === "eq" || op === "neq")
+    ) {
+      if ((left.value === right.value) !== (negated !== (op === "eq")))
+        row.tests.push(literal(false));
+      return;
+    }
+    if (native && a.tag.op === "tag" && a.tag.tag === "string" && op !== "eq" && op !== "neq")
+      left = { op: "collate", input: left };
+    if (
+      native &&
+      (op === "neq") !== negated &&
+      same(a.tag, b.tag) &&
+      a.tag.op === "tag" &&
+      (a.tag.tag === "integer" || a.tag.tag === "string")
+    ) {
+      if (mappedScalar(row, right)) [left, right] = [right, left];
+      if (mappedScalar(row, left) && right.op !== "mappedColumn" && right.op !== "column") {
+        if (a.tag.tag === "string") left = { op: "collate", input: left };
+        row.tests.push({
+          op: "or",
+          args: [compare(left, right, "lt"), compare(left, right, "gt")],
+        });
+        return;
+      }
+    }
+    const test = compare(left, right, op === "neq" ? "eq" : op);
+    const condition: Expr = same(a.tag, b.tag)
+      ? test
+      : {
+          op: "and",
+          args: [compare(a.tag, b.tag), test],
+        };
     row.tests.push(negated !== (op === "neq") ? { op: "not", input: condition } : condition);
   }
   function match(
@@ -630,23 +836,47 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
             equal(row, { ...value, value: { op: "residual", input: value.value } }, prior);
           else equal(row, value, prior);
         } else bound.set(term.name, value);
-        if (term.qualifier && term.qualifier !== "any" && term.qualifier !== "primitive") {
-          const type = tag(
-            term.qualifier === "int"
-              ? "integer"
-              : term.qualifier === "string" || term.qualifier === "boolean"
-                ? term.qualifier
-                : `identity:${term.qualifier}`,
-          );
+        const qualifier = qualifierTag(term.qualifier);
+        if (qualifier) {
+          const type = tag(qualifier);
           if (!same(value.tag, type)) row.tests.push(compare(value.tag, type));
         }
       } else if (term.kind !== "runtime") equal(row, value, ground(term));
     }
   }
-  function clauseRow(def: Definition, clause: Clause, captures?: Map<string, ProofTerm>): Row {
-    const row = empty();
-    const bound = new Map<string, ProofTerm>();
+  /** Keep the prefix of a rule when its final value-producing call splits.
+   * Each arm finishes against its own bindings and residual predicates. */
+  function clauseRows(def: Definition, clause: Clause, captures?: Map<string, ProofTerm>): Row[] {
+    const alternatives: Row[] = [];
+    const first = clauseRow(def, clause, captures, alternatives);
+    return [first, ...alternatives];
+  }
+
+  function clauseRow(
+    def: Definition,
+    clause: Clause,
+    captures?: Map<string, ProofTerm>,
+    expansion?: Row[],
+  ): Row {
+    let row = empty();
+    let bound = new Map<string, ProofTerm>();
     const children: Expr[] = [];
+    const consumed = new Set<string>();
+    if (
+      !captures &&
+      !clause.unbound.length &&
+      !proof &&
+      !plan.recursive.has(def.id!) &&
+      !materialized.has(def.id!) &&
+      setOutput
+    ) {
+      for (const [i, t] of clause.head.terms.entries()) {
+        if (t.kind !== "variable") continue;
+        const demand = plan.demands.get(def.id!)?.[i];
+        const fixed = demand && argument(demand);
+        if (fixed && !bound.has(t.name)) bound.set(t.name, fixed);
+      }
+    }
     if (captures)
       for (const t of clause.head.terms) {
         if (t.kind === "variable" && captures.has(t.name)) bound.set(t.name, captures.get(t.name)!);
@@ -660,7 +890,16 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       if (t.kind === "runtime") throw new Error("Unexpanded runtime input");
       return ground(t);
     };
-    const orderedJoins = clause.joins.slice();
+    // A repeated atom with the same variables contributes one existence
+    // obligation. Bag queries and proofs retain every premise occurrence.
+    const seen = new Set<string>();
+    const orderedJoins = clause.joins.filter((join) => {
+      if (proof || !setOutput) return true;
+      const signature = stringifyValues([join.relation, join.predicate.terms]);
+      if (seen.has(signature)) return false;
+      seen.add(signature);
+      return true;
+    });
     for (const assignment of clause.equalities)
       if (assignment.term.kind !== "variable") bound.set(assignment.name, resolve(assignment.term));
     for (const test of clause.tests) {
@@ -709,18 +948,29 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       )
         orderedJoins.reverse();
     }
-    for (const join of orderedJoins) {
+    while (orderedJoins.length) {
+      const rank = (join: Clause["joins"][number]) => {
+        const target = plan.definitions.get(join.relation!)!;
+        if (materialized.has(join.relation!)) return 100;
+
+        if (equalityOnly(target)) return 0;
+        if (target.clauses.length > 1) return target.clauses[0].joins.length ? 1 : 0;
+        return (
+          2 +
+          join.predicate.terms.filter((t) => t.kind !== "variable" || bound.has(t.name)).length +
+          (target.clauses.length && !target.clauses[0].joins.length ? 10 : 0)
+        );
+      };
+      const index = orderedJoins.reduce(
+        (best, j, i) => (rank(j) > rank(orderedJoins[best]) ? i : best),
+        0,
+      );
+      const join = orderedJoins[index];
+      orderedJoins[index] = orderedJoins.at(-1)!;
+      orderedJoins.pop();
       const target = plan.definitions.get(join.relation!)!;
-      if (
-        !proof &&
-        target.clauses.length === 1 &&
-        !target.sources.length &&
-        !target.facts.length &&
-        !target.context.length &&
-        (!request.scans.has(key(target)) || request.scans.get(key(target))?.predicateColumn) &&
-        equalityOnly(target)
-      ) {
-        const terms = join.predicate.terms;
+      const terms = join.predicate.terms;
+      if (!proof && equalityOnly(target)) {
         const known = terms.find((t) => t.kind !== "variable" || bound.has(t.name));
         if (!known) throw new Error("Unbound equality helper");
         const value = resolve(known);
@@ -730,26 +980,217 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         }
         continue;
       }
+
       if (
-        (request.mode === "check" || request.membership) &&
-        !materialized.has(join.relation!) &&
+        setOutput &&
+        terms.length === 1 &&
+        terms[0].kind === "variable" &&
+        bound.has(terms[0].name) &&
         !target.clauses.length &&
-        join.predicate.terms.every((t) => t.kind !== "variable" || bound.has(t.name))
+        !target.sources.length &&
+        !target.facts.length &&
+        !request.scans.has(key(target)) &&
+        request.profile.arrayUnnest
       ) {
-        const probes = producers(target).map((input) => {
-          match(input, join.predicate.terms, input.terms, new Map(bound), join.relation);
-          return { op: "exists" as const, input: select(input, [literal(1)]) };
+        const term = bound.get(terms[0].name)!;
+        const origin = "context-array:" + key(target) + ":0:value";
+        const seen = row.from.some(({ source }) => {
+          if (source.op !== "arrayUnnest") return false;
+          const field = source.columns.find(
+            (c) => c.input.op === "bind" && origins[c.input.index - 1] === origin,
+          );
+          if (!field) return false;
+          const value = column(source.alias, field.name);
+          if (stringifyValues(term.value) === stringifyValues(value)) return true;
+          return row.tests.some(
+            (t) =>
+              t.op === "compare" &&
+              t.comparison === "eq" &&
+              stringifyValues(t.left.op === "collate" ? t.left.input : t.left) ===
+                stringifyValues(value) &&
+              stringifyValues(t.right) === stringifyValues(term.value),
+          );
         });
-        row.tests.push(
-          probes.length === 1
-            ? probes[0]
-            : probes.length
-              ? { op: "or", args: probes }
-              : literal(false),
+        if (seen) continue;
+      }
+      if (
+        setOutput &&
+        !proof &&
+        !hasRequestProducer(target) &&
+        !target.sources.length &&
+        !target.facts.length &&
+        target.clauses.length > 1 &&
+        target.clauses.every(
+          (c) =>
+            !c.joins.length && !c.tests.length && !c.equalities.length && !c.literalFilters.length,
+        )
+      ) {
+        const inputs = terms.map((t) => (t.kind === "variable" ? bound.get(t.name) : resolve(t)));
+        const open = inputs.flatMap((t, i) => (t?.value.op === "literal" ? [] : [i]));
+        const slot = open[0];
+        const input = inputs[slot];
+        if (
+          open.length === 1 &&
+          input?.tag.op === "tag" &&
+          input.tag.tag === "string" &&
+          target.clauses.every((c) =>
+            c.head.terms.every(
+              (t, i) =>
+                t.kind === "constant" &&
+                typeof t.value === "string" &&
+                (i === slot ||
+                  stringifyValues(ground(t).value) === stringifyValues(inputs[i]?.value)),
+            ),
+          )
+        ) {
+          const values = new Set(
+            target.clauses.map((c) => (c.head.terms[slot] as { value: string }).value),
+          );
+          row.tests.push({
+            op: "in",
+            input: request.profile.preserveTextCollation
+              ? { op: "collate", input: input.value }
+              : input.value,
+            values: [...values].map(literal),
+          });
+          continue;
+        }
+      }
+      const localFilter =
+        (decision || (setOutput && request.profile.checkStorage)) &&
+        !proof &&
+        !materialized.has(join.relation!) &&
+        terms.find(
+          (term) =>
+            term.kind === "variable" &&
+            !bound.has(term.name) &&
+            !clause.head.terms.some((t) => t.kind === "variable" && t.name === term.name) &&
+            ![...clause.joins, ...clause.tests].some(
+              (other) =>
+                other !== join &&
+                other.predicate.terms.some((t) => t.kind === "variable" && t.name === term.name),
+            ) &&
+            clause.literalFilters.some((filter) => filter.term.name === term.name),
         );
+      if (
+        localFilter &&
+        localFilter.kind === "variable" &&
+        terms.every(
+          (t) => t.kind !== "variable" || t.name === localFilter.name || bound.has(t.name),
+        )
+      ) {
+        const pos = terms.indexOf(localFilter);
+        const filter = clause.literalFilters.find((f) => f.term.name === localFilter.name)!;
+        const inputs = terms.map((t) => (t === localFilter ? undefined : resolve(t)));
+        const choices = arms(target, inputs);
+        for (const choice of choices) {
+          const term = choice.terms[pos];
+          const values = filter.values.map(ground);
+          restrictLiterals(choice, term, values);
+          match(choice, terms, choice.terms, new Map(bound), join.relation);
+        }
+        if (choices.length === 1) {
+          row.from.push(...choices[0].from);
+          row.tests.push(...choices[0].tests);
+          consumed.add(localFilter.name);
+          continue;
+        }
+        const probe = existence(choices);
+        row.tests.push(probeCondition(probe, true));
+        consumed.add(localFilter.name);
         continue;
       }
-      const input = read(join.relation!);
+      const alternatives =
+        !proof &&
+        !plan.recursive.has(def.id!) &&
+        (target.clauses.length > 0 ||
+          ((decision ||
+            def !== root ||
+            target.sources.every((s) =>
+              s.terms.every((t, i) => t.physicalType === target.sources[0].terms[i].physicalType),
+            )) &&
+            (target.sources.length > 1 ||
+              (target.sources.length > 0 && hasRequestProducer(target)) ||
+              request.scans.has(key(target))))) &&
+        !target.clauses.some((c) => c.unbound.length || c.synthetic) &&
+        setOutput;
+      if (
+        alternatives &&
+        !materialized.has(join.relation!) &&
+        join.predicate.terms.every((t) => t.kind !== "variable" || bound.has(t.name))
+      ) {
+        const args = join.predicate.terms.map(resolve);
+        const closed = independent(args, new Set());
+        const key = stringifyValues([join.relation, args]);
+        const cached = closedGuards.get(key);
+        if (cached !== undefined) {
+          row.tests.push(cached);
+          continue;
+        }
+        const before = validations.length;
+        const choices = arms(target, args);
+        for (const input of choices)
+          match(input, join.predicate.terms, input.terms, new Map(bound), join.relation);
+        const probe = existence(choices);
+        if ((!closed || def.clauses.length === 1) && choices.length === 1) {
+          row.from.push(...probe.from);
+          row.tests.push(...probe.tests);
+          continue;
+        }
+        const guard = probeCondition(probe);
+        if (before === validations.length) closedGuards.set(key, guard);
+        row.tests.push(guard);
+        continue;
+      }
+      let input: Row;
+      if (
+        expansion &&
+        alternatives &&
+        target.clauses.length &&
+        !materialized.has(join.relation!) &&
+        !target.sources.length &&
+        !hasRequestProducer(target) &&
+        !request.comments &&
+        (target.clauses.length === 1 ||
+          (orderedJoins.length === 0 &&
+            (!clause.tests.some((t) => t.negated) ||
+              target.clauses.some((c) => c.joins.some((j) => seedInputs.has(j.relation!)))) &&
+            target.clauses.some((c) =>
+              c.joins.some((j) => {
+                const child = plan.definitions.get(j.relation!)!;
+                return (
+                  child.sources.length > 1 ||
+                  (hasRequestProducer(child) &&
+                    (child.sources.length > 0 || request.scans.has(key(child)))) ||
+                  plan.recursive.has(j.relation!)
+                );
+              }),
+            )))
+      ) {
+        const args = terms.map((t) =>
+          t.kind === "variable" && !bound.has(t.name) ? undefined : resolve(t),
+        );
+        const choices = arms(target, args);
+        if (!choices.length) return { ...empty(), tests: [literal(false)] };
+        if (choices.length > 1 && orderedJoins.length === 0 && choices.length <= 64) {
+          const prefix = row;
+          const bindings = bound;
+          for (const choice of choices.slice(1)) {
+            row = { ...prefix, from: prefix.from.slice(), tests: prefix.tests.slice() };
+            bound = new Map(bindings);
+            row.from.push(...choice.from);
+            row.tests.push(...choice.tests);
+            match(row, terms, choice.terms, bound, join.relation);
+            expansion.push(finish());
+          }
+          row = prefix;
+          bound = bindings;
+        }
+        input =
+          choices.length === 1 || (orderedJoins.length === 0 && choices.length <= 64)
+            ? choices[0]
+            : read(join.relation!);
+      } else input = read(join.relation!);
       row.from.push(...input.from);
       row.tests.push(...input.tests);
       match(row, join.predicate.terms, input.terms, bound, join.relation);
@@ -761,160 +1202,224 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         children.push(witness(seed.name, seed.index, input.terms, bindings, [input.witness]));
       } else if (input.witness) children.push(input.witness);
     }
-    for (const i of clause.unbound) {
-      const term = clause.head.terms[i];
-      const d = plan.demands.get(def.id!)?.[i];
-      const fixed = d && argument(d);
-      if (term.kind === "variable" && bound.has(term.name)) continue;
-      if (term.kind === "variable" && fixed) bound.set(term.name, fixed);
-      else if (term.kind === "variable" && term.name.startsWith("#"))
-        bound.set(term.name, { tag: tag("string"), value: literal("") });
-    }
-    for (const assignment of clause.equalities)
-      bound.set(assignment.name, resolve(assignment.term));
-    for (const filter of clause.literalFilters) {
-      const value = resolve(filter.term);
-      const values = filter.values.map(ground);
-      if (!same(value.tag, values[0].tag)) row.tests.push(compare(value.tag, values[0].tag));
-      const input: Expr =
-        value.physical === "text" && request.profile.preserveTextCollation
-          ? { op: "collate", input: value.value }
-          : value.value;
-      row.tests.push({
-        op: "in",
-        input,
-        values: values.map((v) =>
-          native && v.physical ? { op: "cast", physical: v.physical, input: v.value } : v.value,
-        ),
-      });
-    }
-    for (const test of clause.tests) {
-      const pred = test.predicate;
-      if (!isComparisonPredicate(pred.name)) {
-        const target = plan.definitions.get(test.relation!)!;
+    return finish();
+
+    /** Resolve equalities and correlated tests against the selected arm. */
+    function finish(): Row {
+      for (const i of clause.unbound) {
+        const term = clause.head.terms[i];
+        const d = plan.demands.get(def.id!)?.[i];
+        const fixed = d && argument(d);
+        if (term.kind === "variable" && bound.has(term.name)) continue;
+        if (term.kind === "variable" && fixed) bound.set(term.name, fixed);
+        else if (term.kind === "variable" && term.name.startsWith("#"))
+          bound.set(term.name, { tag: tag("string"), value: literal("") });
+      }
+      for (const assignment of clause.equalities)
+        bound.set(assignment.name, resolve(assignment.term));
+      for (const filter of clause.literalFilters) {
+        if (consumed.has(filter.term.name)) continue;
+        const value = resolve(filter.term);
+        const values = filter.values.map(ground);
         if (proof) {
-          const grounded = pred.terms.every((t) => t.kind !== "variable" || bound.has(t.name));
-          const direct = grounded && !target.clauses.length;
-          children.push(
-            witness(pred.name, direct ? -2 : -3, direct ? pred.terms.map(resolve) : [], bound, []),
-          );
+          // The membership test picks one matching literal from the original disjunction.
+          const matched: ProofTerm =
+            values.length === 1
+              ? values[0]
+              : {
+                  ...values[0],
+                  value: {
+                    op: "case",
+                    branches: values
+                      .slice(1)
+                      // SQL CASE branches store an expression, never a callable.
+                      // oxlint-disable-next-line unicorn/no-thenable
+                      .map((v) => ({ when: compare(value.value, v.value), then: v.value })),
+                    otherwise: values[0].value,
+                  },
+                };
+          children.push(witness("eq", -4, [value, matched], new Map(), []));
         }
-        if (
-          !target.clauses.length &&
-          !target.sources.length &&
-          !target.facts.length &&
-          !request.scans.has(key(target)) &&
-          !request.context.some((f) => f.name === target.name) &&
-          !(request.profile.arrayUnnest && target.context.length)
-        )
-          continue;
-        if (
-          target.clauses.some((c) => c.synthetic || c.unbound.length) &&
-          !materialized.has(test.relation!)
-        ) {
-          const probes: Expr[] = producers(target).map((input) => {
-            match(input, pred.terms, input.terms, new Map(bound), test.relation);
-            return { op: "exists", input: select(input, [literal(1)]) };
-          });
-          for (const c of target.clauses) {
-            if (c.joins.some((j) => emptyRelations.has(j.relation!))) continue;
-            const captures = new Map(bound);
-            const probeBindings = new Map(bound);
-            for (const [pos, t] of clause.head.terms.entries()) {
-              if (t.kind !== "variable") continue;
-              const demand = plan.demands.get(def.id!)?.[pos];
-              const fixed = demand && argument(demand);
-              if (fixed) probeBindings.set(t.name, fixed);
-            }
-            for (const i of c.unbound) {
-              const t = c.head.terms[i];
-              const arg = pred.terms[i];
-              if (t.kind === "variable" && (arg.kind !== "variable" || probeBindings.has(arg.name)))
-                captures.set(
-                  t.name,
-                  arg.kind === "variable" ? probeBindings.get(arg.name)! : resolve(arg),
-                );
-            }
-            const inner = clauseRow(target, c, captures);
-            match(inner, pred.terms, inner.terms, probeBindings, test.relation);
-            probes.push({ op: "exists", input: select(inner, [literal(1)]) });
+        restrictLiterals(row, value, values);
+      }
+      for (const test of clause.tests) {
+        const pred = test.predicate;
+        if (!isComparisonPredicate(pred.name)) {
+          const target = plan.definitions.get(test.relation!)!;
+          if (proof) {
+            const grounded = pred.terms.every((t) => t.kind !== "variable" || bound.has(t.name));
+            const direct = grounded && !target.clauses.length;
+            children.push(
+              witness(
+                pred.name,
+                direct ? -2 : -3,
+                direct ? pred.terms.map(resolve) : [],
+                bound,
+                [],
+              ),
+            );
           }
-          if (probes.length)
-            row.tests.push({
-              op: "not",
-              input: probes.length === 1 ? probes[0] : { op: "or", args: probes },
+          if (
+            !target.clauses.length &&
+            !target.sources.length &&
+            !target.facts.length &&
+            !request.scans.has(key(target)) &&
+            !request.context.some((f) => f.name === target.name) &&
+            !(request.profile.arrayUnnest && target.context.length)
+          )
+            continue;
+          if (
+            target.clauses.some((c) => c.synthetic || c.unbound.length) &&
+            !materialized.has(test.relation!)
+          ) {
+            const probes: Expr[] = producers(target).map((input) => {
+              match(input, pred.terms, input.terms, new Map(bound), test.relation);
+              return { op: "exists", input: select(input, [literal(1)]) };
             });
+            for (const c of target.clauses) {
+              if (c.joins.some((j) => emptyRelations.has(j.relation!))) continue;
+              const captures = new Map<string, ProofTerm>();
+              const probeBindings = new Map(bound);
+              for (const [pos, t] of clause.head.terms.entries()) {
+                if (t.kind !== "variable") continue;
+                const demand = plan.demands.get(def.id!)?.[pos];
+                const fixed = demand && argument(demand);
+                if (fixed) probeBindings.set(t.name, fixed);
+              }
+              for (const i of c.unbound) {
+                const t = c.head.terms[i];
+                const arg = pred.terms[i];
+                if (
+                  t.kind === "variable" &&
+                  (arg.kind !== "variable" || probeBindings.has(arg.name))
+                )
+                  captures.set(
+                    t.name,
+                    arg.kind === "variable" ? probeBindings.get(arg.name)! : resolve(arg),
+                  );
+              }
+              const inner = clauseRow(target, c, captures);
+              match(inner, pred.terms, inner.terms, probeBindings, test.relation);
+              probes.push({ op: "exists", input: select(inner, [literal(1)]) });
+            }
+            if (probes.length)
+              row.tests.push({
+                op: "not",
+                input: probes.length === 1 ? probes[0] : { op: "or", args: probes },
+              });
+            continue;
+          }
+          // A correlated anti-join succeeds only when every alternative misses.
+          // Match the caller's terms inside each probe to keep the join keys local.
+          if (!materialized.has(test.relation!) && (!proof || !target.clauses.length)) {
+            const args = pred.terms.map((t) =>
+              t.kind === "variable" && !bound.has(t.name) ? undefined : resolve(t),
+            );
+            const guardKey =
+              !proof && args.every(Boolean)
+                ? stringifyValues(["not", test.relation, args])
+                : undefined;
+            const cached = guardKey ? closedGuards.get(guardKey) : undefined;
+            if (cached !== undefined) {
+              row.tests.push(cached);
+              continue;
+            }
+            const before = validations.length;
+            const choices = arms(target, proof ? undefined : args);
+            for (const input of choices)
+              match(input, pred.terms, input.terms, new Map(bound), test.relation);
+            const probe = existence(
+              choices,
+              false,
+              native && plan.recursive.size > 0 && !!request.setOutput,
+            );
+            if (probe.from.length) {
+              const input = select(probe, [literal(1)]);
+              if (
+                native &&
+                plan.recursive.size > 0 &&
+                request.setOutput &&
+                probe.from.length === 1 &&
+                probe.tests.filter((t) => t.op === "compare" && t.right.op === "column").length > 1
+              )
+                input.block.barrier = true;
+              row.tests.push({ op: "not", input: { op: "exists", input } });
+            } else if (probe.tests.length)
+              row.tests.push({
+                op: "not",
+                input: probe.tests.length === 1 ? probe.tests[0] : { op: "and", args: probe.tests },
+              });
+            else row.tests.push(literal(false));
+            if (guardKey && before === validations.length)
+              closedGuards.set(guardKey, row.tests.at(-1)!);
+            continue;
+          }
+          const inner = read(test.relation!);
+          match(inner, pred.terms, inner.terms, new Map(bound), test.relation);
+          row.tests.push({
+            op: "not",
+            input: { op: "exists", input: select(inner, [literal(1)]) },
+          });
           continue;
         }
-        const inner = read(test.relation!);
-        match(inner, pred.terms, inner.terms, new Map(bound), test.relation);
-        row.tests.push({ op: "not", input: { op: "exists", input: select(inner, [literal(1)]) } });
-        continue;
-      }
-      if (
-        test.negated &&
-        pred.name === "eq" &&
-        pred.terms.some((t) => t.kind === "variable" && !bound.has(t.name))
-      ) {
-        row.tests.push(literal(false));
-        continue;
-      }
-      if (
-        pred.name === "eq" &&
-        !test.negated &&
-        pred.terms.every((t) => t.kind === "variable" && !bound.has(t.name))
-      )
-        continue;
-      const a = resolve(pred.terms[0]),
-        b = resolve(pred.terms[1]);
-      const op = pred.name as Comparison;
-      if (proof)
-        children.push(
-          witness(op, test.negated ? -3 : -4, [a, b], test.negated ? bound : new Map(), []),
-        );
-      comparison(row, a, b, op, test.negated, !captures);
-    }
-    row.terms = clause.head.terms.map(resolve);
-    for (const [i, term] of clause.head.terms.entries()) {
-      if (
-        term.kind !== "variable" ||
-        !term.qualifier ||
-        ["any", "primitive"].includes(term.qualifier)
-      )
-        continue;
-      const expected = tag(
-        term.qualifier === "int"
-          ? "integer"
-          : term.qualifier === "boolean" || term.qualifier === "string"
-            ? term.qualifier
-            : `identity:${term.qualifier}`,
-      );
-      if (!same(row.terms[i].tag, expected)) row.tests.push(compare(row.terms[i].tag, expected));
-    }
-    if (request.profile.nativeRangeScans && !plan.recursive.has(def.id!)) {
-      const joined = new Set<string>();
-      for (const test of row.tests) {
-        if (test.op !== "compare" || test.comparison !== "eq") continue;
-        const left = test.left.op === "collate" ? test.left.input : test.left;
         if (
-          left.op === "mappedColumn" &&
-          (test.right.op === "mappedColumn" || test.right.op === "column")
+          test.negated &&
+          pred.name === "eq" &&
+          pred.terms.some((t) => t.kind === "variable" && !bound.has(t.name))
+        ) {
+          row.tests.push(literal(false));
+          continue;
+        }
+        if (
+          pred.name === "eq" &&
+          !test.negated &&
+          pred.terms.every((t) => t.kind === "variable" && !bound.has(t.name))
         )
-          joined.add(left.qualifier);
+          continue;
+        const a = resolve(pred.terms[0]),
+          b = resolve(pred.terms[1]);
+        const op = pred.name as Comparison;
+        if (proof)
+          children.push(
+            witness(op, test.negated ? -3 : -4, [a, b], test.negated ? bound : new Map(), []),
+          );
+        comparison(row, a, b, op, test.negated, !captures);
       }
-      row.terms = row.terms.map((t) =>
-        t.value.op === "mappedColumn" && joined.has(t.value.qualifier)
-          ? { ...t, value: { op: "residual", input: t.value } }
-          : t,
-      );
+      row.terms = clause.head.terms.map(resolve);
+      for (const [i, term] of clause.head.terms.entries()) {
+        if (term.kind !== "variable") continue;
+        const qualifier = qualifierTag(term.qualifier);
+        if (!qualifier) continue;
+        const expected = tag(qualifier);
+        if (!same(row.terms[i].tag, expected)) row.tests.push(compare(row.terms[i].tag, expected));
+      }
+      if (request.profile.nativeRangeScans && !plan.recursive.has(def.id!)) {
+        const joined = new Set<string>();
+        for (const test of row.tests) {
+          if (test.op !== "compare" || test.comparison !== "eq") continue;
+          const left = test.left.op === "collate" ? test.left.input : test.left;
+          if (
+            left.op === "mappedColumn" &&
+            (test.right.op === "mappedColumn" || test.right.op === "column")
+          )
+            joined.add(left.qualifier);
+        }
+        row.terms = row.terms.map((t) =>
+          t.value.op === "mappedColumn" && joined.has(t.value.qualifier)
+            ? { ...t, value: { op: "residual", input: t.value } }
+            : t,
+        );
+      }
+      if (proof) {
+        row.witness = witness(def.name, clause.index, row.terms, bound, children);
+      }
+      return row;
     }
-    if (proof) {
-      if (plan.recursive.has(def.id!))
-        for (const child of children)
-          row.tests.push({ op: "proofCycle", witness: child, name: def.name, terms: row.terms });
-      row.witness = witness(def.name, clause.index, row.terms, bound, children);
-    }
-    return row;
+  }
+  function probeCondition(probe: Row, group = false): Expr {
+    if (probe.from.length) return { op: "exists", input: select(probe, [literal(1)]) };
+    if (!group && probe.tests.length === 1) return probe.tests[0];
+    return { op: "and", args: probe.tests };
   }
   function hasRequestProducer(def: Definition): boolean {
     return (
@@ -972,17 +1477,16 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     );
     return doc ? [summary, doc, ...filters] : [summary, ...filters];
   }
-  function arms(def: Definition): Row[] {
+  function arms(def: Definition, inputs?: (ProofTerm | undefined)[]): Row[] {
+    if (seedInputs.has(def.id!)) return [reference(def.id!)];
     const base = producers(def);
-    const setSource =
-      request.mode === "bindings" &&
-      !request.setOutput &&
-      !request.distinct &&
-      !request.fragment &&
-      !request.projection &&
-      !request.membership &&
-      !plan.recursive.has(plan.root);
-    if (setSource && def.clauses.length && def.sources.length && base.length) {
+    if (
+      publicBag &&
+      !plan.recursive.has(plan.root) &&
+      def.clauses.length &&
+      def.sources.length &&
+      base.length
+    ) {
       const arms = base.map((row) => ({ body: select(row, projection(def.id!, row)), notes: [] }));
       base.splice(
         0,
@@ -995,25 +1499,54 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         ),
       );
     }
-    return [
+    const rows = batchLiterals(def, [
       ...base,
       ...def.clauses
         .filter((c) => !c.joins.some((j) => emptyRelations.has(j.relation!)))
-        .map((c) => clauseRow(def, c)),
-    ];
+        .flatMap((c) => {
+          if (!inputs) return clauseRows(def, c);
+          const captures = new Map<string, ProofTerm>();
+          for (const [i, term] of c.head.terms.entries()) {
+            if (term.kind === "variable" && inputs[i] && !captures.has(term.name))
+              captures.set(term.name, inputs[i]!);
+          }
+          return clauseRows(def, c, captures);
+        }),
+    ]).filter((row) => !row.tests.some((test) => test.op === "literal" && test.value === false));
+    // A mixed-layout result already projects the native values as text.
+    // Use that same expression when selecting a driver from an equality.
+    if (
+      native &&
+      def === root &&
+      request.mode === "bindings" &&
+      request.setOutput &&
+      !request.projection
+    ) {
+      for (const row of rows)
+        row.terms = row.terms.map((term, i) => {
+          if (term.physical !== "uuid" || storage(def.id!, i) !== "text") return term;
+          return { ...term, value: asPhysical(term, "text"), physical: "text" };
+        });
+    }
+    if (
+      def === root &&
+      request.mode === "bindings" &&
+      (request.setOutput || request.projection || request.distinct)
+    )
+      factorGroundOutputs(rows);
+    // Large bags use the emitter's bounded compound grouping and its
+    // explicit arm limit. Avoid building a long OR chain for those queries.
+    return !proof && !request.comments && rows.length > 1 && (rows.length <= 64 || setOutput)
+      ? factorJoins(rows, freshAlias, !!setOutput)
+      : rows;
   }
   function read(id: string): Row {
-    if (materialized.has(id)) return reference(id, reversedRows.get(id));
+    if (materialized.has(id) || seedInputs.has(id)) return reference(id, reversedRows.get(id));
     const def = plan.definitions.get(id)!;
     const rows = arms(def);
     if (rows.length === 1) {
       if (
-        request.mode === "bindings" &&
-        !request.distinct &&
-        !request.setOutput &&
-        !request.membership &&
-        !request.projection &&
-        !request.fragment &&
+        publicBag &&
         !plan.recursive.has(plan.root) &&
         !def.clauses.length &&
         def.sources.length &&
@@ -1021,6 +1554,9 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       )
         return reference(id, select(rows[0], projection(id, rows[0]), true));
       return rows[0];
+    }
+    if (rows.length > 1 && !proof && rows.every((row) => !row.from.length && !row.tests.length)) {
+      return literalRows(id, rows);
     }
     const compound = rows.map((row, i) => ({
       body: select(row, projection(id, row)),
@@ -1030,10 +1566,16 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     return reference(id, {
       op: "compound",
       arms: compound,
-      distinct: !def.clauses.length && request.mode === "bindings",
+      distinct:
+        !def.clauses.length &&
+        request.mode === "bindings" &&
+        !request.setOutput &&
+        !request.distinct &&
+        !request.membership &&
+        !request.projection,
     });
   }
-  function emptySelect(id: string): Expr {
+  function emptySelect(id: string): Extract<Expr, { op: "select" }> {
     return select(
       { ...empty(), tests: [literal(false)] },
       columns(id).map((name) => {
@@ -1041,8 +1583,8 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         const physical =
           name === "witness"
             ? "proof"
-            : name.endsWith("_value")
-              ? storage(id, Number(name.slice(1, name.indexOf("_"))))!
+            : name.startsWith("v")
+              ? storage(id, Number(name.slice(1)))!
               : "text";
         const value: Expr = { op: "cast", physical, input: literal(null) };
         return alias(physical === "text" ? { op: "collate", input: value } : value, name);
@@ -1065,6 +1607,178 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       return { op: "exists", input: select(probe, [literal(1)]) };
     });
     row.tests.push(probes.length === 1 ? probes[0] : { op: "or", args: probes });
+  }
+
+  /** An invariant position is copied unchanged along every recursive edge. */
+  function invariantPosition(def: Definition, pos: number): boolean {
+    return def.clauses.every((c) =>
+      c.joins.every((j) => {
+        if (j.relation !== def.id) return true;
+        const head = c.head.terms[pos],
+          prior = j.predicate.terms[pos];
+        return head.kind === "variable" && prior.kind === "variable" && prior.name === head.name;
+      }),
+    );
+  }
+
+  /** A pure leaf can supply several independently bound callers, including
+   * a walk seed and a recursive step. Count inlined calls before planning
+   * the walks and share only identical producer sets and column layouts. */
+  function prepareSharedInputs(): void {
+    if (proof || request.comments || !setOutput) return;
+    const uses = new Map<string, number>();
+    const directUses = relationUses(plan.order);
+    const positive = new Set(
+      plan.order.flatMap((d) => d.clauses.flatMap((c) => c.joins.map((j) => j.relation))),
+    );
+    const widths = new Map<string, number>();
+    for (const def of plan.order) {
+      if (plan.recursive.has(def.id!)) continue;
+      const width = def.clauses.reduce(
+        (n, clause) => n + (widths.get(clause.joins[0]?.relation ?? "") ?? 1),
+        0,
+      );
+      if (width > 1) widths.set(def.id!, width);
+    }
+    const groups = new Map<string, Definition[]>();
+    for (const def of plan.order.slice().reverse()) {
+      const id = def.id!;
+      const count = plan.recursive.has(id) ? 1 : (uses.get(id) ?? 1);
+      for (const clause of def.clauses) {
+        const seen = new Set<string>();
+        for (const call of [...clause.joins, ...clause.tests]) {
+          if (!call.relation) continue;
+          const signature = stringifyValues([
+            call.relation,
+            call.predicate.terms,
+            "negated" in call && call.negated,
+          ]);
+          if (seen.has(signature)) continue;
+          seen.add(signature);
+          uses.set(call.relation, (uses.get(call.relation) ?? 0) + count);
+        }
+      }
+      // A value-producing first call can expand the surrounding clause.
+      // Each expanded arm evaluates its remaining tests independently.
+      if (request.mode === "bindings" && !plan.recursive.has(id)) {
+        for (const clause of def.clauses) {
+          const width = widths.get(clause.joins[0]?.relation ?? "");
+          if (!width) continue;
+          for (const test of clause.tests) {
+            if (!test.relation) continue;
+            uses.set(test.relation, (uses.get(test.relation) ?? 0) + count * (width - 1));
+          }
+        }
+      }
+      if (
+        id === plan.root ||
+        def.clauses.length ||
+        def.facts.length ||
+        (!def.sources.length && !request.scans.has(key(def))) ||
+        def.sources.some((source) => source.table === request.rootTable?.table)
+      )
+        continue;
+      const signature = stringifyValues([key(def), def.sources, def.context, layouts.get(id)]);
+      const group = groups.get(signature) ?? [];
+      group.push(def);
+      groups.set(signature, group);
+    }
+    for (const group of groups.values()) {
+      const count = group.reduce((n, def) => n + (uses.get(def.id!) ?? 0), 0);
+      if (count < 2) continue;
+      const target = group[0];
+      const context =
+        (request.profile.arrayUnnest && target.context.length > 0) ||
+        request.context.some(
+          (fact) => fact.name === target.name && fact.tags.length === target.arity,
+        );
+      const multi =
+        target.sources.length > 1 ||
+        (context && (target.sources.length || request.scans.has(key(target))));
+      const direct = group.reduce((n, def) => n + (directUses.get(def.id!) ?? 0), 0);
+      const singleNegative = direct === 1 && !positive.has(target.id!);
+      if (target.sources.length <= 1 && singleNegative && (multi || !plan.recursive.size)) continue;
+      if (!multi && count <= 3) continue;
+      if (!plan.recursive.size) {
+        if (
+          request.fragment &&
+          !context &&
+          group.some((def) => plan.demands.get(def.id!)?.some((d) => d.outer))
+        )
+          continue;
+        if (multi) {
+          const [first, ...others] = target.sources;
+          if (
+            others.some((source) =>
+              source.terms.some((term, i) => term.physicalType !== first.terms[i].physicalType),
+            )
+          )
+            continue;
+        } else {
+          if (
+            group.length > 1 &&
+            !request.scans.has(key(target)) &&
+            group.some((def) => positive.has(def.id!))
+          )
+            continue;
+          if (group.some((def) => plan.demands.get(def.id!)?.some((d) => d.literal))) continue;
+          if (direct <= 3 && !request.profile.checkStorage && count <= 4 && !request.setOutput)
+            continue;
+          if (
+            direct === 1 &&
+            plan.demands.get(target.id!)?.every((d) => d.slot !== undefined || d.literal || d.outer)
+          )
+            continue;
+        }
+      }
+      const rows = producers(target);
+      if (!rows.length) continue;
+      const name = shareInput(target.id!, rows, "input");
+      for (const def of group) seedInputs.set(def.id!, name);
+    }
+  }
+
+  /** Share only a demand-restricted walk input. The guard applies to each
+   * physical alternative before concatenation, including context producers. */
+  function prepareSeedInput(def: Definition, clause: Clause): void {
+    const join = clause.joins[0];
+    const id = join.relation!;
+    const target = plan.definitions.get(id)!;
+    if (
+      !proof ||
+      seedInputs.has(id) ||
+      target.clauses.length ||
+      plan.components.has(def.id!) ||
+      request.comments ||
+      target.sources.length < 2
+    )
+      return;
+    if (relationUses(plan.order).get(id) !== 1) return;
+    const demand = plan.demands.get(def.id!)!;
+    const fixed = join.predicate.terms.flatMap((term, i) => {
+      if (term.kind !== "variable") return [];
+      const pos = clause.head.terms.findIndex((t) => t.kind === "variable" && t.name === term.name);
+      if (pos < 0 || demand[pos]?.slot === undefined || !invariantPosition(def, pos)) return [];
+
+      return [{ i, input: argument(demand[pos])! }];
+    });
+    if (!fixed.length) return;
+    const rows = producers(target);
+    for (const row of rows) for (const { i, input } of fixed) equal(row, row.terms[i], input);
+    seedInputs.set(id, shareInput(id, rows, "proof_seed"));
+  }
+
+  /** Keep each physical scan's predicates inside its own arm. */
+  function shareInput(id: string, rows: Row[], prefix: string): string {
+    const name = freshAlias(prefix);
+    const arms = rows.map((row) => ({ body: select(row, projection(id, row)), notes: [] }));
+    ctes.push({
+      name,
+      columns: columns(id),
+      inlineHint: request.profile.materializationHints,
+      body: arms.length === 1 ? arms[0].body : { op: "compound", distinct: false, arms },
+    });
+    return name;
   }
 
   /** For strict closure the first hop, rather than the candidate itself,
@@ -1090,7 +1804,11 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       const candidate = previous?.terms[step.moving] ?? argument(demand)!;
       equal(edge, edge.terms[step.from], previous?.terms[1 - step.moving] ?? candidate);
       const next = edge.terms[1 - step.from];
-      if (previous && request.profile.lateralInRecursiveStep) {
+      if (
+        previous &&
+        request.profile.lateralInRecursiveStep &&
+        edge.from.some((j) => j.source.op !== "table")
+      ) {
         const name = freshAlias("hop");
         const body = select(edge, [alias(next.value, "node")]);
         previous.from.push({ source: { op: "lateral", body, alias: name }, on: [] });
@@ -1153,16 +1871,23 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       physical,
     });
     const next = asPhysical(edge.terms[1 - step.from], physical);
-    const hop = freshAlias("hop");
-    work.from.push({
-      source: { op: "lateral", alias: hop, body: select(edge, [alias(next, "node")]) },
-      on: [],
-    });
+    let output = next;
+    if (edge.from.length === 1 && edge.from[0].source.op === "table") {
+      work.from.push(...edge.from);
+      work.tests.push(...edge.tests);
+    } else {
+      const hop = freshAlias("hop");
+      work.from.push({
+        source: { op: "lateral", alias: hop, body: select(edge, [alias(next, "node")]) },
+        on: [],
+      });
+      output = column(hop, "node");
+    }
     const body: Expr = {
       op: "recursive",
       distinct: true,
       seeds: [{ body: first, notes: [] }],
-      steps: [{ body: select(work, [column(hop, "node")]), notes: [] }],
+      steps: [{ body: select(work, [output]), notes: [] }],
     };
     ctes.push({ name, columns: ["node"], body, label: "Reverse predicate: " + key(def) });
     const arms = def.clauses
@@ -1172,6 +1897,11 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         const aliasName = freshAlias("w");
         const probe = empty();
         probe.from.push({ source: { op: "table", name, alias: aliasName }, on: [] });
+        const fixed = plan.demands.get(id)!;
+        for (const [i, d] of fixed.entries()) {
+          if (i !== step.moving && d.slot !== undefined && d.tag)
+            equal(row, row.terms[i], argument(d)!);
+        }
         equal(row, row.terms[step.moving], {
           tag: tag(demand.tag!),
           value: column(aliasName, "node"),
@@ -1179,8 +1909,18 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         });
         row.terms[step.moving] = { ...input, value, physical };
         const match = freshAlias("seed");
+        const seedProbe = select(row, projection(id, row));
+        // A fully bound probe can stop at the first matching seed for this node.
+        if (fixed.length === def.arity && fixed.every((d) => d.slot !== undefined || d.outer)) {
+          seedProbe.block.limit = 1;
+        }
         probe.from.push({
-          source: { op: "lateral", alias: match, body: select(row, projection(id, row)) },
+          source: {
+            op: "lateral",
+            alias: match,
+            body: seedProbe,
+            fence: false,
+          },
           on: [],
         });
         return {
@@ -1210,15 +1950,13 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         ...arm.body,
         block: {
           ...block,
-          from: block.from.filter((j) => j.source.op !== "table" || j.source.name !== name),
+          // The work table lives outside the lateral probe. Its join predicates
+          // become correlated filters inside the probe.
+          tests: [...block.from.flatMap((j) => j.on), ...block.tests],
+          from: block.from.filter((j) => j !== source).map((j) => ({ ...j, on: [] })),
         },
       });
-      function rename(input: unknown): void {
-        if (!input || typeof input !== "object") return;
-        if ("qualifier" in input && input.qualifier === old) input.qualifier = work;
-        for (const v of Object.values(input)) rename(v);
-      }
-      rename(body);
+      if (old) renameColumns(body, new Map([[old, work]]));
       return { ...arm, body };
     });
     const row = empty();
@@ -1240,17 +1978,21 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       },
     ];
   }
+  prepareSharedInputs();
   for (const def of plan.order) {
     const id = def.id!;
-    const recursive = plan.recursive.has(id);
+    if (!plan.recursive.has(id) || materialized.has(id)) continue;
     const group = plan.components.get(id);
-    const step = recursive ? linearStep(def) : undefined;
+    const step = linearStep(def);
     const closure = step && strictClosure(def, step);
     const walkInputs = seedsByWalk.get(id);
-    if (group && materialized.has(id)) continue;
-    if (emptyRelations.has(id) || (!recursive && ((uses.get(id) ?? 0) <= 1 || !def.clauses.length)))
-      continue;
-    const name = recursive ? `verdict_walk_${ctes.length}` : `verdict_shared_${ctes.length}`;
+    const restrict = walkInputs?.every(
+      ({ joins }) =>
+        joins.length === 1 && !hasRequestProducer(plan.definitions.get(joins[0].relation!)!),
+    );
+    let index = ctes.length;
+    while (names.has(`verdict_walk_${index}`)) index++;
+    const name = reserve(`verdict_walk_${index}`);
     const members = group ?? [id];
     for (const member of members) materialized.set(member, name);
     const reversed = closure && step && !hasRequestProducer(def) && reverseClosure(id, step);
@@ -1264,26 +2006,32 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       continue;
     }
     if (step && !closure && reverseWalk(def, step, name)) continue;
+    const contracted =
+      step && !proof && !group && !hasRequestProducer(plan.definitions.get(step.edge)!)
+        ? contractStep(plan, step)
+        : undefined;
     const seeds: CompoundArm[] = [];
     const steps: CompoundArm[] = [];
     for (const member of members) {
       const producer = plan.definitions.get(member)!;
-      if (producer.arity !== def.arity) throw new Error("Recursive members require equal arity");
+
       for (const row of producers(producer))
         seeds.push({ body: select(row, projection(member, row)), notes: [] });
       for (const clause of producer.clauses) {
-        if (clause.joins.some((j) => emptyRelations.has(j.relation!)) && !recursive) continue;
-        const row = clauseRow(producer, clause);
-        if (step && clause !== step.rule && !proof && !request.fragment && !walkInputs) {
+        const recursiveArm = clause.joins.some((j) => members.includes(j.relation!));
+        if (!recursiveArm && clause.joins.some((j) => emptyRelations.has(j.relation!))) continue;
+        if (clause.joins.length === 1 && !members.includes(clause.joins[0].relation!))
+          prepareSeedInput(producer, clause);
+        const row = clauseRow(producer, contracted && step?.rule === clause ? contracted : clause);
+        if (!recursiveArm && !group && !request.fragment && !walkInputs) {
           const demand = plan.demands.get(id)!;
           for (const [i, d] of demand.entries()) {
-            if (i === step.moving || d.slot === undefined || !d.tag) continue;
+            if (d.slot === undefined || !d.tag || !invariantPosition(producer, i)) continue;
             const input = argument(d);
             if (input) equal(row, row.terms[i], input);
           }
         }
-        const recursiveArm = clause.joins.some((j) => members.includes(j.relation!));
-        if (!recursiveArm && walkInputs && !proof && !request.fragment)
+        if (!recursiveArm && walkInputs && restrict && !request.fragment)
           restrictSeeds(row, walkInputs);
         const arm = {
           body: select(row, projection(member, row)),
@@ -1294,19 +2042,24 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       }
     }
     if (!seeds.length) seeds.push({ body: emptySelect(id), notes: [] });
+    if (!steps.length) {
+      ctes.push({
+        name,
+        columns: columns(id),
+        body: { op: "compound", arms: seeds, distinct: true },
+      });
+      continue;
+    }
     const recursiveSteps =
-      request.profile.lateralInRecursiveStep && steps.length > 0
+      request.profile.lateralInRecursiveStep && (steps.length > 1 || (steps.length === 1 && !step))
         ? lateralSteps(name, steps)
         : steps;
-    const body: Expr = recursive
-      ? { op: "recursive", seeds, steps: recursiveSteps, distinct: true }
-      : { op: "compound", arms: seeds, distinct: false };
+    const body: Expr = { op: "recursive", seeds, steps: recursiveSteps, distinct: true };
     ctes.push({
       name,
       columns: columns(id),
       body,
-      label: `${recursive ? "Recursive" : "Shared"} predicate: ${key(def)}`,
-      ...(closure && request.profile.materializationHints ? { inlineHint: true } : {}),
+      label: `Recursive predicate: ${key(def)}`,
     });
   }
   const rows = materialized.has(plan.root) ? [read(plan.root)] : arms(root);
@@ -1418,6 +2171,85 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       notes: [...notes(root.clauses[result.length]), ...(!result.length ? inlineNotes : [])],
     });
   }
+  // Recursive working rows contain only relation keys. Reapply each rule once
+  // to the fixed point to collect shallow support edges for the decoder.
+  if (proof && plan.recursive.size) {
+    const candidates = result.splice(0);
+    const goals = candidates.map((arm, index) => {
+      if (arm.body.op !== "select") return arm;
+      const block = {
+        ...arm.body.block,
+        limit: 1,
+        projection: [
+          alias(literal(null), "vertex"),
+          alias({ op: "proofEntry", args: [rows[index].witness!] }, "premises"),
+          alias(literal(index), "candidate"),
+        ],
+      };
+      const limited: Expr = { op: "select", block };
+      if (candidates.length === 1) return { ...arm, body: limited };
+      const name = reserve(`proof_candidate_${index}`);
+      const columns = ["vertex", "premises", "candidate"];
+      const source: Expr = { op: "derived", alias: name, body: limited, columns };
+      return {
+        ...arm,
+        body: select(
+          { ...empty(), from: [{ source, on: [] }] },
+          columns.map((field) => column(name, field)),
+        ),
+      };
+    });
+    const goal = empty();
+    const goalName = reserve("proof_goals");
+    const goalAlias = reserve("g");
+    goal.from.push({ source: { op: "table", name: goalName, alias: goalAlias }, on: [] });
+    ctes.push({
+      name: goalName,
+      materialized: true,
+      columns: ["vertex", "premises", "candidate"],
+      body:
+        goals.length === 1
+          ? goals[0].body
+          : goals.length
+            ? { op: "compound", arms: goals, distinct: false }
+            : select({ ...empty(), tests: [literal(false)] }, [
+                literal(null),
+                literal(null),
+                literal(null),
+              ]),
+    });
+    result.push({
+      body: select(goal, [column(goalAlias, "vertex"), column(goalAlias, "premises")]),
+      notes: [],
+    });
+    const dependencies = goals.map(({ body }) => walkDependencies(ctes, body));
+    for (const def of plan.order) {
+      if (!plan.recursive.has(def.id!)) continue;
+      const ids = dependencies.flatMap((walks, i) =>
+        walks.has(materialized.get(def.id!)!) ? [literal(i)] : [],
+      );
+      if (!ids.length) continue;
+      const gate: Expr = {
+        op: "exists",
+        input: select(
+          { ...goal, tests: [{ op: "in", input: column(goalAlias, "candidate"), values: ids }] },
+          [literal(1)],
+        ),
+      };
+      const candidates = producers(def);
+      for (const clause of def.clauses) candidates.push(clauseRow(def, clause));
+      for (const row of candidates) {
+        row.tests.push(gate);
+        result.push({
+          body: select(row, [
+            alias(proofReference(def.id!, row.terms), "vertex"),
+            alias({ op: "proofEntry", args: [row.witness!] }, "premises"),
+          ]),
+          notes: [],
+        });
+      }
+    }
+  }
   let body: Expr =
     result.length === 1
       ? result[0].body
@@ -1426,18 +2258,36 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
             op: "compound",
             arms: result,
             distinct:
-              !!request.distinct ||
-              !root.clauses.length ||
-              root.clauses.some((c) => c.joins.some((j) => j.predicate.name === root.name)),
+              !proof &&
+              (!!request.distinct ||
+                !root.clauses.length ||
+                root.clauses.some((c) => c.joins.some((j) => j.predicate.name === root.name))),
           }
         : select({ ...empty(), tests: [literal(false)] }, [alias(literal(null), "value")]);
+  // A check asks only whether an arm succeeds. Keep each alternative local
+  // to its own probe so the database can stop after the first match.
+  if (
+    request.mode === "check" &&
+    !request.comments &&
+    !request.membership &&
+    !request.projection &&
+    result.length > 1
+  ) {
+    const probe = existence(rows);
+    body = select(probe, [literal(1)]);
+    result.splice(0, result.length, { body, notes: [] });
+  }
+  if (request.fragment && !request.membership && !request.projection && body.op === "select")
+    body.block.projection = [literal(1)];
   if (request.comments && result.length === 1 && result[0].notes.length)
     body = { op: "compound", arms: result, distinct: false };
   let validation: SqlPlan["validation"];
   if (validations.length && !request.fragment && !request.projection) {
     const markerColumn = "invalid_identity_operand";
     const payload = proof
-      ? ["proof_steps"]
+      ? plan.recursive.size
+        ? ["vertex", "premises"]
+        : ["proof_steps"]
       : request.mode === "bindings" && bindings.length
         ? bindings.flatMap((_, i) => [`t${i}_typeCode`, `t${i}_val`])
         : ["unit"];
@@ -1456,7 +2306,75 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         },
       };
     });
-    body = { op: "compound", arms: [{ body: invalid, notes: [] }, ...valid], distinct: false };
+    if (request.mode === "check" && !request.comments) {
+      // A check needs only one row. A failed validation takes precedence
+      // even when an alternative would otherwise authorize the request.
+      const invalidInput: Expr = { op: "or", args: validations };
+      const matched: Expr = { op: "exists", input: body };
+      body = select({ ...empty(), tests: [{ op: "or", args: [invalidInput, matched] }] }, [
+        alias(
+          {
+            op: "case",
+            // The SQL CASE arm holds an expression rather than a callback.
+            // oxlint-disable-next-line unicorn/no-thenable
+            branches: [{ when: invalidInput, then: literal(1) }],
+            otherwise: literal(0),
+          },
+          markerColumn,
+        ),
+        literal(1),
+      ]);
+    } else if (
+      request.mode === "bindings" &&
+      request.profile.checkStorage &&
+      bindings.length &&
+      !request.comments
+    ) {
+      // The one-row guard preserves validation even when no tuple matched.
+      // Every binding has a non-null type code, so a null code identifies
+      // the unmatched side of the left join.
+      const guard = freshAlias("guard");
+      const tuples = freshAlias("tuples");
+      const marker = column(guard, markerColumn);
+      const guardRow = select(empty(), [
+        alias(
+          {
+            op: "case",
+            // oxlint-disable-next-line unicorn/no-thenable
+            branches: [{ when: { op: "or", args: validations }, then: literal(1) }],
+            otherwise: literal(0),
+          },
+          markerColumn,
+        ),
+      ]);
+      body = select(
+        {
+          ...empty(),
+          from: [
+            {
+              source: { op: "derived", body: guardRow, alias: guard, columns: [markerColumn] },
+              on: [],
+            },
+            {
+              source: { op: "derived", body, alias: tuples, columns: payload },
+              left: true,
+              on: [compare(marker, literal(0))],
+            },
+          ],
+          tests: [
+            {
+              op: "or",
+              args: [
+                compare(marker, literal(1)),
+                { op: "notNull", input: column(tuples, payload[0]) },
+              ],
+            },
+          ],
+        },
+        [alias(marker, markerColumn), ...payload.map((name) => alias(column(tuples, name), name))],
+      );
+    } else
+      body = { op: "compound", arms: [{ body: invalid, notes: [] }, ...valid], distinct: false };
     validation = {
       markerColumn,
       markerIndex: 0,
@@ -1464,12 +2382,18 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       rowWidth: payload.length + 1,
     };
   }
+  // Specialization can eliminate a call after its walk has been planned.
+  // Keep the transitive dependencies of the surviving result and guards.
+  const used = walkDependencies(ctes, [body, gates, request.membership]);
+  const reachable = ctes.filter((cte) => used.has(cte.name));
+  if (request.profile.checkStorage || reachable.length !== ctes.length)
+    compactBindings(origins, [reachable, body, gates, request.membership]);
   return {
     validation,
     membership: request.membership,
     body,
-    ctes,
-    recursive: plan.recursive.size > 0,
+    ctes: reachable,
+    recursive: reachable.some((cte) => cte.body.op === "recursive"),
     gates,
     wrapExists: !!request.fragment,
     offset: 0,
@@ -1477,6 +2401,38 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     bindings,
     maxCompoundTerms: request.profile.maxCompoundTerms,
   };
+}
+
+/** Follow references in reverse dependency order, including nested probes. */
+function walkDependencies(ctes: CTE[], root: unknown): Set<string> {
+  const walks = new Set<string>();
+  function collect(value: unknown): void {
+    if (!value || typeof value !== "object") return;
+    if ("op" in value && value.op === "table" && "name" in value && typeof value.name === "string")
+      walks.add(value.name);
+    for (const child of Object.values(value)) collect(child);
+  }
+  collect(root);
+  for (const cte of ctes.slice().reverse()) if (walks.has(cte.name)) collect(cte.body);
+  return walks;
+}
+
+/** Number surviving slots in output order. Repeated uses
+ * can share the same expression object, so rewrite each bind just once. */
+function compactBindings(origins: string[], roots: unknown[]): void {
+  const binds = new Set<Extract<Expr, { op: "bind" }>>();
+  function collect(value: unknown): void {
+    if (!value || typeof value !== "object") return;
+    if ("op" in value && value.op === "bind") binds.add(value as Extract<Expr, { op: "bind" }>);
+    else for (const child of Object.values(value)) collect(child);
+  }
+  collect(roots);
+  const slots = new Map<number, number>();
+  const old = origins.splice(0);
+  for (const bind of binds) {
+    if (!slots.has(bind.index)) slots.set(bind.index, origins.push(old[bind.index - 1]));
+    bind.index = slots.get(bind.index)!;
+  }
 }
 
 function witness(
@@ -1501,14 +2457,13 @@ function where(
   outer?: readonly string[],
   collate = true,
 ): Expr {
-  if (filter.kind !== "cmp")
-    return {
-      op: filter.kind,
-      args: [
-        where(filter.left, qualifier, outer, collate),
-        where(filter.right, qualifier, outer, collate),
-      ],
-    };
+  if (filter.kind !== "cmp") {
+    const args = [
+      where(filter.left, qualifier, outer, collate),
+      where(filter.right, qualifier, outer, collate),
+    ];
+    return { op: filter.kind, args: filter.kind === "and" ? simplifyTests(args) : args };
+  }
   const input: Expr = {
     op: "residual",
     input: outer

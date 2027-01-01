@@ -39,7 +39,10 @@ export class Statements {
     try {
       await conn.query("SET LOCAL enable_seqscan = off");
       for (const { sql, params } of queries) {
-        const result = await conn.query(`EXPLAIN (FORMAT JSON, COSTS OFF) ${sql}`, params);
+        const result = await conn.query(
+          `EXPLAIN (ANALYZE, FORMAT JSON, COSTS OFF, TIMING OFF) ${sql}`,
+          params,
+        );
         telemetry.explain.push(...result.rows[0]["QUERY PLAN"]);
       }
     } finally {
