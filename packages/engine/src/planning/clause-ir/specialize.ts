@@ -38,6 +38,7 @@ export function specializeClauses(
   context?: readonly { name: string; tags: readonly string[] }[],
 ): ClausePlan {
   const originalProgram = program;
+  const mappedSet = context && [...program.values()].some((d) => d.sources.length);
   program = expandVariants(program, root, context);
   const layouts = planStorage(program);
   const definitions = new Map<string, Definition>();
@@ -64,7 +65,16 @@ export function specializeClauses(
     const feasible = original.clauses.flatMap((c) => {
       if (!matches(c.head.terms, demand)) return [];
       const inferred = bindings(c, [], layouts);
-      if (!c.head.terms.every((term, i) => compatible(constraint(term, inferred), demand[i])))
+      if (
+        !c.head.terms.every(
+          (term, i) =>
+            (mappedSet &&
+              i === 1 &&
+              (original.name === "allow" || original.name === "deny") &&
+              term.kind === "variable") ||
+            compatible(constraint(term, inferred), demand[i]),
+        )
+      )
         return [];
       const clause = {
         ...c,

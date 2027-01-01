@@ -26,7 +26,7 @@ const maxProductArms = 8;
 
 /** Expand small products in source order. Keep larger factors as local relations
  * so each derivation still contributes one row to a bag projection. */
-export function normalizeRule(rule: Rule, index: number): Clause[] {
+export function normalizeRule(rule: Rule, index: number, preserveAlternatives = false): Clause[] {
   const clauses: Clause[] = [];
   let next = 0;
   function helper(arms: Factor[][], terms: Variable[]): Factor[][] {
@@ -44,7 +44,7 @@ export function normalizeRule(rule: Rule, index: number): Clause[] {
       return [[{ kind: "not", condition: inner }]];
     }
     if (body.kind === "or") {
-      const folded = foldAlternatives(body, `#literal_${index}_${++next}`);
+      const folded = !preserveAlternatives && foldAlternatives(body, `#literal_${index}_${++next}`);
       if (folded) return [folded];
       return body.conditions.flatMap((child) => expand(child, outer));
     }
@@ -70,6 +70,11 @@ export function normalizeRule(rule: Rule, index: number): Clause[] {
         continue;
       }
       const filter = literalGroup(child, siblings);
+      if (preserveAlternatives && filter && siblings.slice(i + 1).some((c) => positive(c))) {
+        const choices = expand(child, outer);
+        arms = arms.flatMap((left) => choices.map((right) => [...left, ...right]));
+        continue;
+      }
       if (filter) {
         for (const arm of arms) arm.push({ kind: "filter", filter });
         continue;
@@ -94,7 +99,14 @@ export function normalizeRule(rule: Rule, index: number): Clause[] {
   const outer = names({ kind: "predicate", predicate: rule.head });
   const arms = rule.body ? expand(rule.body, outer) : [[]];
   for (const arm of arms) clauses.push(lower(rule.head, arm, index, false, rule.provenance));
-  return clauses;
+  if (!preserveAlternatives) return clauses;
+  const seen = new Set<string>();
+  return clauses.filter(({ joins, tests, head, equalities, literalFilters }) => {
+    const key = stringifyValues([head, joins, tests, equalities, literalFilters]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Replace a single changing literal in otherwise identical positive calls.

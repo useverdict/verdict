@@ -58,6 +58,7 @@ export type Expr =
       alias: string;
       columns: readonly { name: string; physical: PhysicalType; input: Expr }[];
     }
+  | { op: "arrayItem"; input: Expr; physical: PhysicalType }
   | { op: "arrayScan"; input: Expr; alias: string }
   | { op: "arrayField"; qualifier: string; position: number }
   | { op: "payload"; input: Expr; tag: Expr }
@@ -102,6 +103,7 @@ export type Expr =
   | { op: "lateral"; body: Expr; alias: string; fence?: boolean }
   | { op: "derived"; body: Expr; alias: string; columns: readonly string[] }
   | { op: "select"; block: SelectBlock }
+  | { op: "except"; allow: Expr; deny: Expr }
   | { op: "compound"; arms: readonly CompoundArm[]; distinct: boolean }
   | {
       op: "recursive";

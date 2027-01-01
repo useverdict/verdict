@@ -126,12 +126,21 @@ export function createPostgresLowering(
   return (semantic, capabilities) => {
     const shape = semantic.specialization;
     const composition = capabilities.composition;
-    const definitions = buildDefinitions({
+    const program = {
+      preserveAlternatives:
+        !capabilities.sqlComments &&
+        capabilities.sources.length > 0 &&
+        semantic.result.kind !== "proof" &&
+        (semantic.result.kind === "check" ||
+          !!composition ||
+          !!shape.setOutput ||
+          shape.query.name === "authorize"),
       rules,
       sources: capabilities.sources.filter((s) => !isRuntimePredicate(s.predicate)),
       context: capabilities.contextDeclarations,
       unrestrictedArity: true,
-    });
+    };
+    const definitions = buildDefinitions(program);
     const root = `${shape.query.name}/${shape.query.arity}`;
     if (!definitions.has(root))
       definitions.set(root, { ...shape.query, clauses: [], facts: [], sources: [], context: [] });
@@ -361,7 +370,11 @@ export function createPostgresLowering(
         (plan.body.op === "compound" && plan.body.distinct))
         ? { distinctOutput: true }
         : {}),
-      ...(empty && check ? { precomputedRows: [{ result: false }] } : {}),
+      ...(empty &&
+      (!composition || composition.kind === "enumerate") &&
+      semantic.result.kind !== "proof"
+        ? { precomputedRows: check ? [{ result: false }] : [] }
+        : {}),
       output: {
         result: semantic.result,
         bindings: output.map((term, i) => ({

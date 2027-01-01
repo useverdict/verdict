@@ -303,7 +303,12 @@ export function simplifyTests(tests: Expr[]): Expr[] {
 
 /** Keep the shared inputs outside the alternatives. A remaining scan is a
  * correlated existence probe, while an input-free branch is a predicate. */
-export function existence(rows: Row[], retainAlternatives = false, correlate = false): Row {
+export function existence(
+  rows: Row[],
+  retainAlternatives = false,
+  correlate = false,
+  guards?: ReadonlySet<Expr>,
+): Row {
   const common: Row = { from: [], tests: [], terms: [] };
   if (!rows.length) {
     common.tests.push({ op: "literal", value: false });
@@ -317,27 +322,35 @@ export function existence(rows: Row[], retainAlternatives = false, correlate = f
   const sharedScans = new Set(common.from.map((j) => stringifyValues(j)));
   const sharedChecks = new Set(common.tests.map((t) => stringifyValues(t)));
   const alternatives: Expr[] = [];
+  const groups = new Map<Expr | undefined, Expr[]>();
   for (const row of rows) {
     const from = row.from.filter((j) => !sharedScans.has(stringifyValues(j)));
     const tests = row.tests.filter((t) => !sharedChecks.has(stringifyValues(t)));
+    const guard = guards && tests.findLast((t) => guards.has(t));
+    if (guard) tests.splice(tests.lastIndexOf(guard), 1);
+    const conditions = groups.get(guard) ?? [];
+    groups.set(guard, conditions);
+    const choices = guards ? conditions : alternatives;
     if (!from.length && !tests.length) {
-      if (!retainAlternatives) return common;
-      alternatives.push({ op: "literal", value: true });
+      if (!retainAlternatives && !guard) return common;
+      choices.push({ op: "literal", value: true });
       continue;
     }
     if (from.length) {
-      const guards = tests.filter(
-        (t) =>
-          !references(t, from) &&
-          rows.some((other) => other !== row && other.tests.some((test) => test === t)),
-      );
+      const shared = guards
+        ? []
+        : tests.filter(
+            (t) =>
+              !references(t, from) &&
+              rows.some((other) => other !== row && other.tests.some((test) => test === t)),
+          );
       const probe: Expr = {
         op: "exists",
         input: {
           op: "select",
           block: {
             from,
-            tests: simplifyTests(tests.filter((t) => !guards.includes(t))),
+            tests: simplifyTests(tests.filter((t) => !shared.includes(t))),
             projection: [{ op: "literal", value: 1 }],
             distinct: false,
             barrier:
@@ -348,11 +361,93 @@ export function existence(rows: Row[], retainAlternatives = false, correlate = f
           },
         },
       };
-      alternatives.push(guards.length ? { op: "and", args: [...guards, probe] } : probe);
-    } else alternatives.push(tests.length === 1 ? tests[0] : { op: "and", args: tests });
+      choices.push(shared.length ? { op: "and", args: [...shared, probe] } : probe);
+    } else choices.push(tests.length === 1 ? tests[0] : { op: "and", args: tests });
   }
-  common.tests.push(disjunction(alternatives));
+  if (guards) {
+    for (const [guard, probes] of groups) {
+      const choices = mergeProbes(probes);
+      const condition: Expr = choices.length === 1 ? choices[0] : { op: "or", args: choices };
+      alternatives.push(
+        !guard
+          ? condition
+          : choices.some((t) => t.op === "literal" && t.value === true)
+            ? guard
+            : { op: "and", args: [guard, condition] },
+      );
+    }
+    common.tests.push(
+      alternatives.length === 1 ? alternatives[0] : { op: "or", args: alternatives },
+    );
+  } else common.tests.push(disjunction(alternatives));
   return common;
+}
+
+/** Fold one varying literal per physical scan. Normalize only the local
+ * alias so correlated columns and parameter origins remain part of the key. */
+function mergeProbes(choices: Expr[]): Expr[] {
+  const groups = new Map<string, { values: Expr[]; index: number }>();
+  const result: Expr[] = [];
+  for (const choice of choices) {
+    if (choice.op !== "exists" || choice.input.op !== "select") {
+      result.push(choice);
+      continue;
+    }
+    const block = choice.input.block;
+    const scan = block.from[0];
+    if (block.from.length !== 1 || scan.source.op !== "table" || scan.on.length) {
+      result.push(choice);
+      continue;
+    }
+    const local = scan.source.alias;
+    const keys = block.tests.flatMap((test, slot) => {
+      if (test.op !== "compare" || test.comparison !== "eq" || test.right.op !== "literal")
+        return [];
+      const left = test.left.op === "collate" ? test.left.input : test.left;
+      if (left.op !== "mappedColumn" || left.qualifier !== local) return [];
+      const tests = block.tests.slice();
+      tests[slot] = { ...test, right: { op: "literal", value: null } };
+      return [
+        {
+          key: stringifyValues([slot, scanKey({ op: "select", block: { ...block, tests } })]),
+          test,
+          slot,
+        },
+      ];
+    });
+    const match = keys.find(({ key }) => groups.has(key));
+    if (!match) {
+      for (const { key, test } of keys)
+        groups.set(key, { values: [test.right], index: result.length });
+      result.push(choice);
+      continue;
+    }
+    const group = groups.get(match.key)!;
+    const first = result[group.index];
+    if (first.op !== "exists" || first.input.op !== "select") continue;
+    const tests = first.input.block.tests.slice();
+    const original = tests[match.slot];
+    if (original.op !== "compare" && original.op !== "in") {
+      result.push(choice);
+      continue;
+    }
+    if (original.op === "compare") {
+      for (const [key, candidate] of groups)
+        if (candidate.index === group.index && key !== match.key) groups.delete(key);
+    }
+    if (!group.values.some((v) => stringifyValues(v) === stringifyValues(match.test.right)))
+      group.values.push(match.test.right);
+    tests[match.slot] = {
+      op: "in",
+      input: original.op === "compare" ? original.left : original.input,
+      values: group.values,
+    };
+    result[group.index] = {
+      ...first,
+      input: { ...first.input, block: { ...first.input.block, tests } },
+    };
+  }
+  return result;
 }
 
 /** A probe with keys from two different outer scans needs its own plan.

@@ -21,6 +21,8 @@ export function buildDefinitions(program: {
   facts?: readonly Fact[];
   unrestrictedArity?: boolean;
 }): Map<string, Definition> {
+  const preserveAlternatives =
+    "preserveAlternatives" in program && program.preserveAlternatives === true;
   const definitions = new Map<string, Definition>();
   function declare(name: string, arity: number, synthetic = false): Definition {
     if (!program.unrestrictedArity && !synthetic && (arity < 1 || arity > 3))
@@ -38,7 +40,7 @@ export function buildDefinitions(program: {
     declare(context.predicate, context.terms.length).context.push(context);
   for (const fact of program.facts ?? []) declare(fact.name, fact.terms.length).facts.push(fact);
   for (const [index, rule] of program.rules.entries()) {
-    for (const clause of normalizeRule(rule, index)) {
+    for (const clause of normalizeRule(rule, index, preserveAlternatives)) {
       if (!program.unrestrictedArity) validateClause(clause);
       declare(clause.head.name, clause.head.terms.length, clause.synthetic).clauses.push(clause);
       for (const { predicate } of inputs(clause)) {

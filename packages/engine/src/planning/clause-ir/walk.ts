@@ -10,6 +10,14 @@ export type LinearStep = { moving: number; edge: string; from: number; rule: Cla
 /** Recognize a single self-reference with one changing position. The edge
  * starts at the new head value and ends at the previous working value. */
 export function linearStep(definition: Definition): LinearStep | undefined {
+  return findLinearStep(definition, false);
+}
+
+/** A reverse walk can evaluate invariant filters on the reached base rows. */
+export function findLinearStep(
+  definition: Definition,
+  allowInvariantFilters: boolean,
+): LinearStep | undefined {
   if (definition.arity < 1 || definition.arity > 3) return;
   const id = definition.id ?? `${definition.name}/${definition.arity}`;
   const steps = definition.clauses.filter((c) =>
@@ -19,9 +27,9 @@ export function linearStep(definition: Definition): LinearStep | undefined {
   const rule = steps[0];
   if (
     rule.joins.length !== 2 ||
-    rule.tests.length ||
+    (!allowInvariantFilters && rule.tests.length) ||
     rule.equalities.length ||
-    rule.literalFilters.length
+    (!allowInvariantFilters && rule.literalFilters.length)
   )
     return;
   const self = rule.joins.find((j) => (j.relation ?? getPredicateId(j.predicate)) === id)!;
@@ -45,6 +53,16 @@ export function linearStep(definition: Definition): LinearStep | undefined {
     return;
   const from = edge.predicate.terms.findIndex((t) => sameVariable(t, head[moving]));
   if (from < 0 || !sameVariable(edge.predicate.terms[1 - from], prior[moving])) return;
+  if (allowInvariantFilters) {
+    const changes = [head[moving], prior[moving]];
+    if (
+      rule.tests.some((t) =>
+        t.predicate.terms.some((v) => changes.some((c) => sameVariable(c, v))),
+      ) ||
+      rule.literalFilters.some((f) => changes.some((c) => sameVariable(c, f.term)))
+    )
+      return;
+  }
   return { moving, edge: edge.relation ?? getPredicateId(edge.predicate), from, rule };
 }
 

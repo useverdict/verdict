@@ -311,7 +311,7 @@ it("validates nullable mapped values once per column without accepting malformed
   expect(sql).not.toContain("IS NOT NULL");
 });
 
-it("shares a context array and a mapped table across role projections", () => {
+it("reuses the context bind across independent role projections", () => {
   const actor = { kind: "variable", name: "actor" } as const;
   const org = { kind: "variable", name: "org" } as const;
   const doc = { kind: "variable", name: "doc" } as const;
@@ -347,16 +347,15 @@ it("shares a context array and a mapped table across role projections", () => {
     context: [{ name: "active", tags: ["identity:Org"] }],
     arguments: [{ variable: "actor" }, { variable: "role" }, { variable: "doc" }],
   });
-  expect(plan.body).toMatchObject({
-    op: "select",
-    block: {
-      from: [
-        { source: { op: "arrayUnnest" } },
-        { source: { op: "table", name: "grants" } },
-        { source: { op: "values" } },
-      ],
+  const arm = {
+    body: {
+      op: "select",
+      block: {
+        from: [{ source: { op: "arrayUnnest" } }, { source: { op: "table", name: "grants" } }],
+      },
     },
-  });
+  };
+  expect(plan.body).toMatchObject({ op: "compound", arms: [arm, arm] });
   expect(plan.origins).toEqual(["context-array:active/1:0:value"]);
 });
 
@@ -456,7 +455,7 @@ it("preserves separate mapped columns across different predicates", () => {
 });
 
 it.each([false, true])(
-  "keeps mixed physical inputs local to repeated joins (bound: %s)",
+  "shares mixed physical inputs across repeated joins (bound: %s)",
   (bound) => {
     const x = { kind: "variable", name: "x" } as const;
     const y = { kind: "variable", name: "y" } as const;
@@ -497,12 +496,13 @@ it.each([false, true])(
       scans: new Map(),
       arguments: [bound ? args[0] : { variable: "x" }, { variable: "y" }],
     });
-    expect(plan.ctes).toEqual([]);
+    expect(plan.ctes).toHaveLength(1);
+    const [source] = plan.ctes;
+    expect(source).toMatchObject({ inlineHint: true, body: { op: "compound" } });
+    const scan = { source: { op: "table", name: source.name } };
     expect(plan.body).toMatchObject({
       op: "select",
-      block: {
-        from: [{ source: { op: "derived" } }, { source: { op: "derived" } }],
-      },
+      block: { from: [scan, scan] },
     });
   },
 );
@@ -881,7 +881,7 @@ it("deduplicates results when direct rules cover helper alternatives", () => {
   expect(sql).not.toContain("verdict_shared");
 });
 
-it("shares a projected source when only one alternative needs another join", () => {
+it("keeps distinct joins in projected alternatives", () => {
   const x = { kind: "variable", name: "x" } as const;
   const call = (name: string) => ({ kind: "predicate" as const, predicate: { name, terms: [x] } });
   const definitions = buildDefinitions({
@@ -932,5 +932,5 @@ it("shares a projected source when only one alternative needs another join", () 
       .map((row) => row.t0_val)
       .sort(),
   ).toEqual(["a", "b"]);
-  expect(sql).not.toContain("UNION");
+  expect(sql).toContain("UNION");
 });

@@ -420,7 +420,9 @@ function literalAssumptions(
     const i = slot.argumentPosition;
     if (input.correlatedArgument === i || input.parameterizedPositions?.includes(i)) continue;
     const arg = input.query.terms[i];
-    if (arg.kind !== "constant") continue;
+    // Blood uses the empty string for an open demand. Keep its value in the
+    // bind slot and let the final equality distinguish it from other strings.
+    if (arg.kind !== "constant" || arg.value === "") continue;
     const seen = new Set<string>();
     const literals: GroundTerm[] = [];
     let open = false;

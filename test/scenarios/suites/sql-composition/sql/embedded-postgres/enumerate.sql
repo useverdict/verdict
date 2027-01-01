@@ -21,19 +21,21 @@ FROM
           JOIN "public"."parents" AS "rel_parent_3" ON "rel_parent_3"."parent" = "r2"."v1"
         WHERE
           "rel_parent_3"."child" IS NOT NULL
+      ) (
+        SELECT DISTINCT
+          "r4"."v1" AS "value"
+        FROM
+          "verdict_walk_0" AS "r4"
+        WHERE
+          "r4"."v0" = $2::text
       )
-    SELECT DISTINCT
-      "r4"."v1" AS "value"
-    FROM
-      "verdict_walk_0" AS "r4"
-    WHERE
-      "r4"."v0" = $2::text
-      AND NOT (
-        (
-          'alice' = $2::text
-          AND 'blocked' = "r4"."v1"
-        )
-      )
+    EXCEPT
+    (
+      SELECT
+        'blocked' AS "value"
+      WHERE
+        'alice' = $2::text
+    )
   ) AS verdict_values
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"}]

@@ -12,6 +12,17 @@ import {
 
 vi.setConfig({ testTimeout: 60000 });
 
+it("returns a static denial without issuing a query", async () => {
+  const session = { query: vi.fn(async () => ({ rows: [{ result: false }] })) };
+  const template = {
+    sql: "SELECT FALSE AS result",
+    parameterOrigins: [],
+    comparisonValidation: false,
+  };
+  expect(await execCheck(session, template, [])).toBe(false);
+  expect(session.query).not.toHaveBeenCalled();
+});
+
 it("filters distinct candidates in one statement while retaining input duplicates", async () => {
   const db = new PGlite();
   const statements: string[] = [];
