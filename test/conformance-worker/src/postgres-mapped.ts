@@ -451,7 +451,7 @@ async function inlineSql(
     const type = op.resourceType;
     const sql = generator.inlineSql(
       "ids.sql",
-      `SELECT ids.* FROM ${host} CROSS JOIN LATERAL verdict.authorized_ids(${actor}, ${action(op.action)}, ${type}${globals}) AS ids`,
+      `SELECT ids.value FROM ${host} CROSS JOIN verdict.authorized_ids(${actor}, ${action(op.action)}, ${type}${globals}) AS ids`,
     );
     const result = await conn.query(sql, params);
     const values = result.rows.map((row) => decodePgCell(Object.values(row)[0], type));

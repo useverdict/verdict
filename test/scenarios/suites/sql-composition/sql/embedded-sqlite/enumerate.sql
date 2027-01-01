@@ -3,65 +3,57 @@ SELECT
 FROM
   (
     WITH RECURSIVE -- Recursive predicate: readable/2
-      "verdict_walk_0" ("t0_value", "t1_value") AS (
+      "verdict_walk_0" ("v0", "v1") AS (
         SELECT
-          "s1"."actor" AS "t0_value",
-          "s1"."resource" AS "t1_value"
+          "s1"."actor" AS "v0",
+          "s1"."resource" AS "v1"
         FROM
           "grants" AS "s1"
         WHERE
           "s1"."actor" >= ''
-          AND CASE
-            WHEN "s1"."actor" IS NULL THEN 0
-            WHEN typeof("s1"."actor") = 'text' THEN 1
-            ELSE json('invalid SQLite source value')
+          AND CASE typeof("s1"."actor")
+            WHEN 'text' THEN 1
+            WHEN 'null' THEN 0
+            ELSE json('')
           END
-          AND "s1"."resource" IS NOT NULL
-          AND CASE
-            WHEN "s1"."resource" IS NULL THEN 0
-            WHEN typeof("s1"."resource") = 'text' THEN 1
-            ELSE json('invalid SQLite source value')
+          AND CASE typeof("s1"."resource")
+            WHEN 'text' THEN 1
+            WHEN 'null' THEN 0
+            ELSE json('')
           END
           AND "s1"."actor" COLLATE BINARY = ?2
         UNION
         SELECT
-          "r3"."t0_value" AS "t0_value",
-          "s2"."child" AS "t1_value"
+          "r2"."v0" AS "v0",
+          "s3"."child" AS "v1"
         FROM
-          "parents" AS "s2"
-          CROSS JOIN "verdict_walk_0" AS "r3"
+          "verdict_walk_0" AS "r2"
+          JOIN "parents" AS "s3" ON "s3"."parent" COLLATE BINARY = "r2"."v1"
         WHERE
-          "s2"."child" IS NOT NULL
-          AND CASE
-            WHEN "s2"."child" IS NULL THEN 0
-            WHEN typeof("s2"."child") = 'text' THEN 1
-            ELSE json('invalid SQLite source value')
+          CASE typeof("s3"."child")
+            WHEN 'text' THEN 1
+            WHEN 'null' THEN 0
+            ELSE json('')
           END
-          AND "s2"."parent" >= ''
-          AND CASE
-            WHEN "s2"."parent" IS NULL THEN 0
-            WHEN typeof("s2"."parent") = 'text' THEN 1
-            ELSE json('invalid SQLite source value')
+          AND "s3"."parent" >= ''
+          AND CASE typeof("s3"."parent")
+            WHEN 'text' THEN 1
+            WHEN 'null' THEN 0
+            ELSE json('')
           END
-          AND "r3"."t1_value" = "s2"."parent"
       )
     SELECT DISTINCT
-      "r4"."t1_value" AS "value"
+      "r4"."v1" AS "value"
     FROM
       "verdict_walk_0" AS "r4"
     WHERE
-      NOT (
-        EXISTS (
-          SELECT
-            1
-          WHERE
-            'alice' = "r4"."t0_value"
-            AND 'read' = 'read'
-            AND 'blocked' = "r4"."t1_value"
+      "r4"."v0" = ?2
+      AND NOT (
+        (
+          'alice' = ?2
+          AND 'blocked' = "r4"."v1"
         )
       )
-      AND "r4"."t0_value" = ?2
-      AND 'read' = 'read'
   ) AS verdict_values
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"}]

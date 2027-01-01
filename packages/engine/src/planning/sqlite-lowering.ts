@@ -18,7 +18,7 @@ import type {
   SqlLowering,
   Strategy,
 } from "./contracts.js";
-import { planArguments } from "./arguments.js";
+import { planArguments } from "./query.js";
 import { decode } from "./decode.js";
 import { decodeWitness } from "./witness.js";
 
@@ -45,7 +45,7 @@ export type SqliteLoweringOptions = {
 
 const baseStrategy: Strategy = {
   candidate: "B0",
-  renderer: "sqlite-clause-plan-v2",
+  renderer: "sqlite-clause-plan-v5",
   recursion: "linear-walk-v1",
   rewrites: [],
   applications: [],
@@ -251,6 +251,7 @@ export function createSqliteLowering(
           otherLiteral,
           outer,
         })),
+        plan.result.kind === "proof" ? undefined : context,
       ),
     );
     if (!linearizeClosure(selected, context))

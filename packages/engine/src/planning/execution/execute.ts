@@ -6,7 +6,6 @@ import {
 } from "./preparation-cache.js";
 import type { GroundTerm, Query, Term } from "../../types.js";
 import type {
-  CacheMode,
   Executable,
   ExecutionLimits,
   ExecutionOutcome,
@@ -189,13 +188,14 @@ export function createSqlPreparationStages<B extends SqlBackendTypes = SqliteBac
   const sqlLowering = createSqlLowering(dependencies);
   const semanticCache = createSemanticPreparationCache(planPreparation, limits.maxSemanticEntries);
   const sqlCache = createSqlLoweringCache(sqlLowering, limits.maxSqlEntries, limits.maxSqlBytes);
+  const mode = dependencies.cacheMode;
   const prepareSemantic = createSemanticPreparation(
     dependencies,
-    usesSemanticCache(dependencies.cacheMode) ? semanticCache.prepare : planPreparation,
+    mode === "semantic-only" || mode === "both" ? semanticCache.prepare : planPreparation,
   );
   const prepareExecutable = createExecutablePreparation(
     dependencies,
-    usesSqlCache(dependencies.cacheMode) ? sqlCache.prepare : sqlLowering,
+    mode === "SQL-only" || mode === "both" ? sqlCache.prepare : sqlLowering,
   );
   return {
     compileProgram: dependencies.compileProgram,
@@ -517,16 +517,6 @@ function validateLimits(limits: ExecutionLimits): Failure | null {
   return null;
 }
 
-/** Returns whether the selected mode permits semantic-template reuse. */
-function usesSemanticCache(mode: CacheMode): boolean {
-  return mode === "semantic-only" || mode === "both";
-}
-
-/** Returns whether the selected mode permits SQL-template reuse. */
-function usesSqlCache(mode: CacheMode): boolean {
-  return mode === "SQL-only" || mode === "both";
-}
-
 /** Converts a specialized plan into the identity that a producer must declare before a cache lookup. */
 function actualSemanticIdentity(plan: PreparedQuery): SemanticCacheIdentity {
   return {
@@ -701,53 +691,36 @@ function bindParameters<B extends SqlBackendTypes = SqliteBackendTypes>(
       parameters.push(encoded.value);
       continue;
     }
+    let value: Immutable<GroundTerm>;
     if (reference.kind === "context-term") {
-      const value =
+      const term =
         capabilities.contextFacts?.[reference.factIndex]?.terms[reference.argumentPosition];
-      if (!value || !isGroundTerm(value))
+      if (!isGroundTerm(term))
         return invalidFailure(
           "invalid-context-term",
           "A context parameter has no ground fact term.",
         );
-      const encoded = invoke(() =>
-        backend.encodeComponent(value, reference.encodedComponent, encoding),
-      );
-      if (isFailure(encoded)) return encoded;
-      parameters.push(encoded.value);
-      continue;
-    }
-    if (reference.kind === "policy-literal") {
-      if (!isGroundTerm(reference.policyLiteral.value)) {
+      value = term;
+    } else if (reference.kind === "policy-literal") {
+      value = reference.policyLiteral.value;
+      if (!isGroundTerm(value))
         return invalidFailure(
           "invalid-policy-literal",
           "The executable contains a non-ground policy literal parameter.",
         );
-      }
-      const value = invoke(() =>
-        backend.encodeComponent(
-          reference.policyLiteral.value,
-          reference.encodedComponent,
-          encoding,
-        ),
-      );
-      if (isFailure(value)) return value;
-      parameters.push(value.value);
-      continue;
-    }
-
-    const value = values[reference.querySlot];
-    const declaredType = slotTypes.get(reference.querySlot);
-    if (!value || !declaredType) {
-      return invalidFailure(
-        "missing-parameter-slot",
-        `The executable references unknown query slot ${reference.querySlot}.`,
-      );
-    }
-    if (!matchesGroundType(value, declaredType) || !matchesGroundType(value, reference.type)) {
-      return invalidFailure(
-        "parameter-type-mismatch",
-        `The executable parameter for slot ${reference.querySlot} has an incompatible type.`,
-      );
+    } else {
+      value = values[reference.querySlot];
+      const declaredType = slotTypes.get(reference.querySlot);
+      if (!value || !declaredType)
+        return invalidFailure(
+          "missing-parameter-slot",
+          `The executable references unknown query slot ${reference.querySlot}.`,
+        );
+      if (!matchesGroundType(value, declaredType) || !matchesGroundType(value, reference.type))
+        return invalidFailure(
+          "parameter-type-mismatch",
+          `The executable parameter for slot ${reference.querySlot} has an incompatible type.`,
+        );
     }
     const encoded = invoke(() =>
       backend.encodeComponent(value, reference.encodedComponent, encoding),
@@ -880,7 +853,10 @@ function limitDistinctBindings<B extends SqlBackendTypes>(
 ): PreparedSql<B> | Failure {
   if (input.distinctLimit === undefined) return prepared;
   const bound = input.distinctLimit === 0 ? "" : ` LIMIT ${input.distinctLimit}`;
-  const sql = `SELECT DISTINCT * FROM (${prepared.executable.sql}) AS "verdict_distinct_bindings"${bound}`;
+  const projection = '"verdict_distinct_bindings".*';
+  const sql = prepared.executable.distinctOutput
+    ? prepared.executable.sql + bound
+    : `SELECT DISTINCT ${projection} FROM (${prepared.executable.sql}) AS "verdict_distinct_bindings"${bound}`;
   if (utf8.encode(sql).byteLength > input.capabilities.limits.maxSqlBytes)
     return unsupportedFailure(
       "sql-length-limit-exceeded",

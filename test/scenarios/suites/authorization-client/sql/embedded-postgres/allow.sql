@@ -8,81 +8,66 @@ SELECT
           $1::text IS NOT NULL
         UNION
         SELECT
-          "hop3"."node"
+          "rel_parent_2"."parent"
         FROM
           "verdict_walk_0" AS "w1"
-          CROSS JOIN LATERAL (
-            SELECT
-              "s2"."parent" AS "node"
-            FROM
-              "public"."parents" AS "s2"
-            WHERE
-              "s2"."child" IS NOT NULL
-              AND "s2"."parent" IS NOT NULL
-              AND "s2"."child" = "w1"."node"
-            OFFSET
-              0
-          ) AS "hop3"
+          JOIN "public"."parents" AS "rel_parent_2" ON "rel_parent_2"."child" = "w1"."node"
+        WHERE
+          "rel_parent_2"."parent" IS NOT NULL
       )
     SELECT
       1
     FROM
       (
         SELECT
-          "seed6"."t0_value",
-          "seed6"."t1_value"
+          "seed5"."v0",
+          "seed5"."v1"
         FROM
-          "verdict_walk_0" AS "w5"
+          "verdict_walk_0" AS "w4"
           CROSS JOIN LATERAL (
             SELECT
-              "s4"."user_id" COLLATE "C" AS "t0_value",
-              $1::text COLLATE "C" AS "t1_value"
+              "rel_direct_grant_3"."user_id" COLLATE "C" AS "v0",
+              $1::text COLLATE "C" AS "v1"
             FROM
-              "public"."direct_grants" AS "s4"
+              "public"."direct_grants" AS "rel_direct_grant_3"
             WHERE
-              "s4"."user_id" IS NOT NULL
-              AND "s4"."document_id" IS NOT NULL
-              AND "s4"."document_id" = "w5"."node"
-            OFFSET
-              0
-          ) AS "seed6"
+              "rel_direct_grant_3"."user_id" = $2::text
+              AND "rel_direct_grant_3"."document_id" = "w4"."node"
+            LIMIT
+              1
+          ) AS "seed5"
         UNION
         SELECT
-          "seed9"."t0_value",
-          "seed9"."t1_value"
+          "seed8"."v0",
+          "seed8"."v1"
         FROM
-          "verdict_walk_0" AS "w8"
+          "verdict_walk_0" AS "w7"
           CROSS JOIN LATERAL (
             SELECT
-              "s7"."user_id" COLLATE "C" AS "t0_value",
-              $1::text COLLATE "C" AS "t1_value"
+              "rel_shared_grant_6"."user_id" COLLATE "C" AS "v0",
+              $1::text COLLATE "C" AS "v1"
             FROM
-              "public"."shared_grants" AS "s7"
+              "public"."shared_grants" AS "rel_shared_grant_6"
             WHERE
-              "s7"."user_id" IS NOT NULL
-              AND "s7"."document_id" IS NOT NULL
-              AND "s7"."document_id" = "w8"."node"
-            OFFSET
-              0
-          ) AS "seed9"
-      ) AS "r10"
+              "rel_shared_grant_6"."user_id" = $2::text
+              AND "rel_shared_grant_6"."document_id" = "w7"."node"
+            LIMIT
+              1
+          ) AS "seed8"
+      ) AS "r9"
     WHERE
-      NOT (
+      "r9"."v0" = $2::text
+      AND "r9"."v1" = $1::text
+      AND NOT (
         EXISTS (
           SELECT
             1
           FROM
-            "public"."blocks" AS "s11"
+            "public"."blocks" AS "rel_blocked_10"
           WHERE
-            "s11"."user_id" IS NOT NULL
-            AND "s11"."document_id" IS NOT NULL
-            AND "s11"."user_id" = "r10"."t0_value"
-            AND 'read' = 'read'
-            AND "s11"."document_id" = "r10"."t1_value"
+            "rel_blocked_10"."user_id" = $2::text
+            AND "rel_blocked_10"."document_id" = $1::text
         )
       )
-      AND "r10"."t0_value" = $2::text
-      AND 'read' = 'read'
-      AND "r10"."t1_value" = $1::text
   ) AS result
 -- Parameters: ["leaf","alice"]

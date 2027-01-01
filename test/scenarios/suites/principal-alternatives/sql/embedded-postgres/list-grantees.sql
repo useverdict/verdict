@@ -1,35 +1,35 @@
 SELECT
   'identity:ServiceAccount' AS "t0_tag",
-  "r2"."t0_value" AS "t0_value"
+  "r2"."v0" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "s1"."service_id" AS "t0_value",
-      "s1"."document_id" AS "t1_value"
+      "rel_grantee_1"."service_id" AS "v0",
+      "rel_grantee_1"."document_id" AS "v1"
     FROM
-      "public"."service_grants" AS "s1"
+      "public"."service_grants" AS "rel_grantee_1"
     WHERE
-      "s1"."service_id" IS NOT NULL
-      AND "s1"."document_id" IS NOT NULL
+      "rel_grantee_1"."service_id" IS NOT NULL
+      AND "rel_grantee_1"."document_id" IS NOT NULL
   ) AS "r2"
 WHERE
-  "r2"."t1_value" = $1::text
+  "r2"."v1" = $1::text
 UNION ALL
 SELECT
   'identity:User' AS "t0_tag",
-  "r4"."t0_value" AS "t0_value"
+  "r4"."v0" AS "t0_value"
 FROM
   (
     SELECT DISTINCT
-      "s3"."user_id" AS "t0_value",
-      "s3"."document_id" AS "t1_value"
+      "rel_grantee_3"."user_id" AS "v0",
+      "rel_grantee_3"."document_id" AS "v1"
     FROM
-      "public"."user_grants" AS "s3"
+      "public"."user_grants" AS "rel_grantee_3"
     WHERE
-      "s3"."user_id" IS NOT NULL
-      AND "s3"."document_id" IS NOT NULL
+      "rel_grantee_3"."user_id" IS NOT NULL
+      AND "rel_grantee_3"."document_id" IS NOT NULL
   ) AS "r4"
 WHERE
-  "r4"."t1_value" = $1::text
+  "r4"."v1" = $1::text
 -- Parameters: ["draft"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"identity","type":"Document"},"encodedComponent":"text"}]

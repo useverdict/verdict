@@ -60,7 +60,9 @@ function runSuite(id, label, requested, args, names, compileError) {
   const start = performance.now();
   const initialCount = requested;
   const replay = args.includes("--replay-baseline") && id.startsWith("level");
-  const aotBudget = id === "level2-pg" && !replay ? 2 : initialCount;
+  const aotBudget = args.includes("--aot-seeds")
+    ? Number(args[args.indexOf("--aot-seeds") + 1])
+    : initialCount;
   const result = compileError
     ? { error: compileError }
     : spawnSync(executable, [...cliArgs, ...args, "--json"], {
@@ -75,6 +77,30 @@ function runSuite(id, label, requested, args, names, compileError) {
       throw new Error(result.error?.message ?? `Process terminated by ${result.signal}`);
     }
     summary = JSON.parse(result.stdout);
+    if (args[0].endsWith("fanout")) {
+      const measurements = args.includes("sqlite") ? summary.steps : summary.actualRows;
+      const ids = Object.keys(measurements);
+      if (
+        !Array.isArray(summary.issues) ||
+        ids.length > requested ||
+        (!summary.fatal && ids.length !== requested) ||
+        ids.some(
+          (key) =>
+            !key.startsWith(names[0] + "/") ||
+            !Number.isFinite(measurements[key]) ||
+            measurements[key] < 0,
+        )
+      )
+        throw new Error("Invalid fan-out measurements");
+      const failed = ids.filter((id) =>
+        summary.issues.some((issue) => issue.startsWith(id + " ")),
+      ).length;
+      const passed = ids.length - failed;
+      console.log(JSON.stringify({ actualRows: summary.actualRows, steps: summary.steps }));
+      summary.completed = requested;
+      summary.requested = requested;
+      summary.scores = { [names[0]]: { passed, failed: requested - passed } };
+    }
     if (summary.issues?.length) diagnostics.push(...summary.issues);
     if (replay && summary.requested > requested) requested = summary.requested;
     const requiresGates = id.startsWith("level") || id.startsWith("scenarios");
@@ -116,7 +142,7 @@ function runSuite(id, label, requested, args, names, compileError) {
       ),
     };
   }
-  const suiteName = id.startsWith("level1") ? "level1" : id;
+  const suiteName = id.startsWith("level1") ? "level1" : id.replace(/-inline$/, "");
   const scenarioIds = id.startsWith("scenarios")
     ? scenarios(id.split("-")[1]).map((b) => b.seed)
     : null;
@@ -175,7 +201,7 @@ function runSuite(id, label, requested, args, names, compileError) {
   const aotTargets = targets.filter((t) => t.target.startsWith("postgres-aot-"));
   suite.targets = targets.filter((t) => !aotTargets.includes(t));
   const count = summary.aotRequested;
-  const aotId = id + "-aot";
+  const aotId = suiteName + "-aot";
   const aotLabel = label + " AOT";
   const completed = Math.min(...aotTargets.map((t) => t.completed));
   return [
@@ -183,7 +209,7 @@ function runSuite(id, label, requested, args, names, compileError) {
     {
       ...suite,
       id: aotId,
-      ...(id === "level2-pg" ? { replayedSeeds: count - aotBudget } : {}),
+      ...(id.startsWith("level2-pg") ? { replayedSeeds: count - aotBudget } : {}),
       label: aotLabel,
       requested: count,
       completed,
@@ -201,22 +227,27 @@ function runPass(pass, compileError) {
   const start = performance.now();
   const full = pass === "full";
   const [l1, pg, sqlite, negative] = full ? [250, 250, 125, 500] : [25, 25, 25, 150];
-  const gates = full ? [...baselineArgs, "--replay-baseline"] : baselineArgs;
-  const pgTargets = [
-    "postgres-mapped",
-    "sqlgen-inline",
-    "postgres-aot-specialized",
-    "postgres-aot-shared",
+  const gates = [
+    ...baselineArgs,
+    ...(full ? ["--replay-baseline"] : []),
+    "--quality-gates",
+    "--max-union-branches",
+    "10",
+    "--max-repeated-table-refs",
+    "4",
+    "--max-sql-bytes",
+    "12000",
   ];
-  const pgWorkers = [
-    ...worker("postgres-mapped"),
+  const inlineTargets = ["sqlgen-inline", "postgres-aot-specialized", "postgres-aot-shared"];
+  const inlineWorkers = [
     ...worker("sqlgen-inline", "--inline-sql"),
     "--aot-worker",
     "postgres-aot=node ./test/conformance-worker/dist/cli.js --aot-batch",
   ];
-  const campaign = (args, seeds) => [
+  const campaign = (args, seeds, prove = true) => [
     ...args,
     ...(args[0] === "negative" ? [] : gates),
+    ...(prove && args[0] !== "negative" ? ["--include-prove"] : []),
     "--seeds",
     String(seeds),
     "--out-dir",
@@ -256,11 +287,21 @@ function runPass(pass, compileError) {
       "level2-pg",
       "Level 2 PostgreSQL",
       pg,
+      campaign(["level2", "--dialect", "pg", ...worker("postgres-mapped")], pg),
+      ["postgres-mapped"],
+    ],
+    [
+      "level2-pg-inline",
+      "Level 2 PostgreSQL inline SQL",
+      pg,
+      // The CLI generates one operation batch for every worker in a campaign.
+      // Keep the AOT checks on the same seeds without requesting proof methods.
       campaign(
-        ["level2", "--dialect", "pg", ...pgWorkers, "--aot-seeds", full ? String(pg) : "2"],
+        ["level2", "--dialect", "pg", ...inlineWorkers, "--aot-seeds", full ? String(pg) : "2"],
         pg,
+        false,
       ),
-      pgTargets,
+      inlineTargets,
     ],
     [
       "level2-sqlite",
@@ -273,8 +314,8 @@ function runPass(pass, compileError) {
       "scenarios-pg",
       "PostgreSQL scenarios",
       19,
-      ["scenarios", "--dialect", "pg", ...pgWorkers, ...gates],
-      pgTargets,
+      ["scenarios", "--dialect", "pg", ...worker("postgres-mapped"), ...inlineWorkers, ...gates],
+      ["postgres-mapped", ...inlineTargets],
     ],
     [
       "scenarios-sqlite",
@@ -291,6 +332,35 @@ function runPass(pass, compileError) {
       ["ts-negative"],
     ],
   ];
+  definitions.push([
+    "fanout",
+    "PostgreSQL fan-out",
+    8,
+    ["fanout", ...worker("postgres-mapped"), "--rows", "5000", "--max-actual-rows", "50"],
+    ["postgres-mapped"],
+  ]);
+  for (const [target, dialect, level] of [
+    ["postgres-mapped", "pg", "2"],
+    ["sqlite-mapped", "sqlite", "2"],
+    ["postgres-1to1", "pg", "1"],
+    ["sqlite-split", "sqlite", "1"],
+  ]) {
+    definitions.push([
+      "prove-fanout-" + target,
+      "Proof fan-out " + target,
+      8,
+      [
+        "prove-fanout",
+        ...worker(target),
+        "--dialect",
+        dialect,
+        "--level",
+        level,
+        ...(dialect === "pg" ? ["--max-actual-rows", "5000"] : []),
+      ],
+      [target],
+    ]);
+  }
   const suites = [];
   for (const args of definitions) suites.push(...runSuite(...args, compileError));
   const report = buildConformanceReport({

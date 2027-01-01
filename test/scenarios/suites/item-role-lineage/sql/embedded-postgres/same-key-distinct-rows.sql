@@ -3,21 +3,13 @@ SELECT
     SELECT
       1
     FROM
-      "public"."item_shares" AS "s1"
+      "public"."item_shares" AS "rel_has_viewer_1"
+      CROSS JOIN "public"."item_shares" AS "rel_has_editor_2"
     WHERE
-      "s1"."role" = 'viewer'
-      AND "s1"."item_id" IS NOT NULL
-      AND EXISTS (
-        SELECT
-          1
-        FROM
-          "public"."item_shares" AS "s2"
-        WHERE
-          "s2"."role" = 'editor'
-          AND "s2"."item_id" IS NOT NULL
-          AND "s2"."item_id" = "s1"."item_id"
-      )
-      AND "s1"."item_id" = $1::uuid
+      "rel_has_viewer_1"."role" = 'viewer'
+      AND "rel_has_viewer_1"."item_id" = $1::uuid
+      AND "rel_has_editor_2"."role" = 'editor'
+      AND "rel_has_editor_2"."item_id" = $1::uuid
   ) AS result
 -- Parameters: ["00000000-0000-0000-0000-000000000006"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"Item"},"encodedComponent":"uuid"}]

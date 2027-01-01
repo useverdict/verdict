@@ -316,7 +316,8 @@ const smokeReport = (reproducerCount: number) => {
       suite("reproducers", "TypeScript reproducers", reproducerCount, ["ts-reproducers"]),
       suite("level1-pg", "Level 1 PostgreSQL", 25, ["postgres-1to1"]),
       suite("level1-sqlite", "Level 1 SQLite", 25, ["sqlite-split"]),
-      suite("level2-pg", "Level 2 PostgreSQL", 25, ["postgres-mapped", "sqlgen-inline"]),
+      suite("level2-pg", "Level 2 PostgreSQL", 25, ["postgres-mapped"]),
+      suite("level2-pg-inline", "Level 2 PostgreSQL inline SQL", 25, ["sqlgen-inline"]),
       suite("level2-pg-aot", "Level 2 PostgreSQL AOT", 2, [
         "postgres-aot-specialized",
         "postgres-aot-shared",
@@ -328,6 +329,10 @@ const smokeReport = (reproducerCount: number) => {
         "postgres-aot-shared",
       ]),
       suite("scenarios-sqlite", "SQLite scenarios", 19, ["sqlite-mapped"]),
+      suite("fanout", "PostgreSQL fan-out", 8, ["postgres-mapped"]),
+      ...["postgres-mapped", "sqlite-mapped", "postgres-1to1", "sqlite-split"].map((target) =>
+        suite("prove-fanout-" + target, "Proof fan-out " + target, 8, [target]),
+      ),
       suite("negative", "Negative strict", 150, ["ts-negative"]),
     ],
   });

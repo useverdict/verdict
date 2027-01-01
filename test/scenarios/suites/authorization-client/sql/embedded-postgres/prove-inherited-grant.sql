@@ -1,252 +1,311 @@
 WITH RECURSIVE
-  "verdict_walk_0" ("t0_value", "t1_value", "witness") AS (
+  "verdict_walk_0" ("v0", "v1") AS (
     (
       SELECT
-        "s1"."user_id" COLLATE "C" AS "t0_value",
-        "s1"."document_id" COLLATE "C" AS "t1_value",
-        jsonb_build_array(
-          'readable',
-          0,
-          jsonb_build_array(
-            jsonb_build_array('identity:User', ("s1"."user_id")::text),
-            jsonb_build_array('identity:Document', ("s1"."document_id")::text)
-          ),
-          jsonb_build_array(
-            jsonb_build_array(
-              'user',
-              jsonb_build_array('identity:User', ("s1"."user_id")::text)
-            ),
-            jsonb_build_array(
-              'document',
-              jsonb_build_array('identity:Document', ("s1"."document_id")::text)
-            )
-          ),
-          jsonb_build_array(
-            jsonb_build_array(
-              'direct_grant',
-              -1,
-              jsonb_build_array(
-                jsonb_build_array('identity:User', ("s1"."user_id")::text),
-                jsonb_build_array('identity:Document', ("s1"."document_id")::text)
-              ),
-              jsonb_build_array(),
-              jsonb_build_array()
-            )
-          )
-        ) AS "witness"
+        "rel_direct_grant_1"."user_id" COLLATE "C" AS "v0",
+        "rel_direct_grant_1"."document_id" COLLATE "C" AS "v1"
       FROM
-        "public"."direct_grants" AS "s1"
+        "public"."direct_grants" AS "rel_direct_grant_1"
       WHERE
-        "s1"."user_id" IS NOT NULL
-        AND "s1"."document_id" IS NOT NULL
-        AND NOT EXISTS (
-          SELECT
-            1
-          FROM
-            jsonb_path_query(
-              jsonb_build_array(
-                'direct_grant',
-                -1,
-                jsonb_build_array(
-                  jsonb_build_array('identity:User', ("s1"."user_id")::text),
-                  jsonb_build_array('identity:Document', ("s1"."document_id")::text)
-                ),
-                jsonb_build_array(),
-                jsonb_build_array()
-              ),
-              'strict $.** ? (@.type() == "array" && @[0] == $name)',
-              jsonb_build_object('name', 'readable')
-            ) AS witness_node
-          WHERE
-            witness_node -> 2 = jsonb_build_array(
-              jsonb_build_array('identity:User', ("s1"."user_id")::text),
-              jsonb_build_array('identity:Document', ("s1"."document_id")::text)
-            )
-        )
+        "rel_direct_grant_1"."document_id" IS NOT NULL
+        AND "rel_direct_grant_1"."user_id" = $1::text
       UNION
       SELECT
-        "s2"."user_id" COLLATE "C" AS "t0_value",
-        "s2"."document_id" COLLATE "C" AS "t1_value",
-        jsonb_build_array(
-          'readable',
-          0,
-          jsonb_build_array(
-            jsonb_build_array('identity:User', ("s2"."user_id")::text),
-            jsonb_build_array('identity:Document', ("s2"."document_id")::text)
-          ),
-          jsonb_build_array(
-            jsonb_build_array(
-              'user',
-              jsonb_build_array('identity:User', ("s2"."user_id")::text)
-            ),
-            jsonb_build_array(
-              'document',
-              jsonb_build_array('identity:Document', ("s2"."document_id")::text)
-            )
-          ),
-          jsonb_build_array(
-            jsonb_build_array(
-              'shared_grant',
-              -1,
-              jsonb_build_array(
-                jsonb_build_array('identity:User', ("s2"."user_id")::text),
-                jsonb_build_array('identity:Document', ("s2"."document_id")::text)
-              ),
-              jsonb_build_array(),
-              jsonb_build_array()
-            )
-          )
-        ) AS "witness"
+        "rel_shared_grant_2"."user_id" COLLATE "C" AS "v0",
+        "rel_shared_grant_2"."document_id" COLLATE "C" AS "v1"
       FROM
-        "public"."shared_grants" AS "s2"
+        "public"."shared_grants" AS "rel_shared_grant_2"
       WHERE
-        "s2"."user_id" IS NOT NULL
-        AND "s2"."document_id" IS NOT NULL
-        AND NOT EXISTS (
-          SELECT
-            1
-          FROM
-            jsonb_path_query(
-              jsonb_build_array(
-                'shared_grant',
-                -1,
-                jsonb_build_array(
-                  jsonb_build_array('identity:User', ("s2"."user_id")::text),
-                  jsonb_build_array('identity:Document', ("s2"."document_id")::text)
-                ),
-                jsonb_build_array(),
-                jsonb_build_array()
-              ),
-              'strict $.** ? (@.type() == "array" && @[0] == $name)',
-              jsonb_build_object('name', 'readable')
-            ) AS witness_node
-          WHERE
-            witness_node -> 2 = jsonb_build_array(
-              jsonb_build_array('identity:User', ("s2"."user_id")::text),
-              jsonb_build_array('identity:Document', ("s2"."document_id")::text)
-            )
-        )
+        "rel_shared_grant_2"."document_id" IS NOT NULL
+        AND "rel_shared_grant_2"."user_id" = $1::text
     )
     UNION
     SELECT
-      "hop6"."t0_value",
-      "hop6"."t1_value",
-      "hop6"."witness"
+      "r3"."v0" COLLATE "C" AS "v0",
+      "rel_parent_4"."child" COLLATE "C" AS "v1"
     FROM
-      "verdict_walk_0" AS "w5"
-      CROSS JOIN LATERAL (
-        SELECT
-          "w5"."t0_value" COLLATE "C" AS "t0_value",
-          "s3"."child" COLLATE "C" AS "t1_value",
+      "verdict_walk_0" AS "r3"
+      JOIN "public"."parents" AS "rel_parent_4" ON "rel_parent_4"."parent" = "r3"."v1"
+    WHERE
+      "rel_parent_4"."child" IS NOT NULL
+  ),
+  "proof_goals" ("vertex", "premises", "candidate") AS MATERIALIZED (
+    SELECT
+      NULL AS "vertex",
+      jsonb_build_array(
+        jsonb_build_array(
+          'allow',
+          2,
           jsonb_build_array(
-            'readable',
-            1,
+            jsonb_build_array('identity:User', concat("r5"."v0")),
+            jsonb_build_array('string', concat('read')),
+            jsonb_build_array('identity:Document', concat("r5"."v1"))
+          ),
+          jsonb_build_array(
             jsonb_build_array(
-              jsonb_build_array('identity:User', ("w5"."t0_value")::text),
-              jsonb_build_array('identity:Document', ("s3"."child")::text)
+              'user',
+              jsonb_build_array('identity:User', concat("r5"."v0"))
             ),
             jsonb_build_array(
-              jsonb_build_array(
-                'document',
-                jsonb_build_array('identity:Document', ("s3"."child")::text)
-              ),
-              jsonb_build_array(
-                'ancestor',
-                jsonb_build_array('identity:Document', ("s3"."parent")::text)
-              ),
-              jsonb_build_array(
-                'user',
-                jsonb_build_array('identity:User', ("w5"."t0_value")::text)
-              )
-            ),
-            jsonb_build_array(
-              jsonb_build_array(
-                'parent',
-                -1,
-                jsonb_build_array(
-                  jsonb_build_array('identity:Document', ("s3"."child")::text),
-                  jsonb_build_array('identity:Document', ("s3"."parent")::text)
-                ),
-                jsonb_build_array(),
-                jsonb_build_array()
-              ),
-              "w5"."witness"
+              'document',
+              jsonb_build_array('identity:Document', concat("r5"."v1"))
             )
-          ) AS "witness"
-        FROM
-          "public"."parents" AS "s3"
-        WHERE
-          "s3"."child" IS NOT NULL
-          AND "s3"."parent" IS NOT NULL
-          AND "w5"."t1_value" = "s3"."parent"
-          AND NOT EXISTS (
-            SELECT
-              1
-            FROM
-              jsonb_path_query(
-                jsonb_build_array(
-                  'parent',
-                  -1,
-                  jsonb_build_array(
-                    jsonb_build_array('identity:Document', ("s3"."child")::text),
-                    jsonb_build_array('identity:Document', ("s3"."parent")::text)
-                  ),
-                  jsonb_build_array(),
-                  jsonb_build_array()
-                ),
-                'strict $.** ? (@.type() == "array" && @[0] == $name)',
-                jsonb_build_object('name', 'readable')
-              ) AS witness_node
-            WHERE
-              witness_node -> 2 = jsonb_build_array(
-                jsonb_build_array('identity:User', ("w5"."t0_value")::text),
-                jsonb_build_array('identity:Document', ("s3"."child")::text)
-              )
+          ),
+          jsonb_build_array(
+            (
+              'verdict_walk_0:' || jsonb_build_array(
+                jsonb_build_array('identity:User', concat("r5"."v0")),
+                jsonb_build_array('identity:Document', concat("r5"."v1"))
+              )::text
+            )
           )
-          AND NOT EXISTS (
-            SELECT
-              1
-            FROM
-              jsonb_path_query(
-                "w5"."witness",
-                'strict $.** ? (@.type() == "array" && @[0] == $name)',
-                jsonb_build_object('name', 'readable')
-              ) AS witness_node
-            WHERE
-              witness_node -> 2 = jsonb_build_array(
-                jsonb_build_array('identity:User', ("w5"."t0_value")::text),
-                jsonb_build_array('identity:Document', ("s3"."child")::text)
-              )
-          )
-        OFFSET
-          0
-      ) AS "hop6"
+        )
+      ) AS "premises",
+      0 AS "candidate"
+    FROM
+      "verdict_walk_0" AS "r5"
+    WHERE
+      "r5"."v0" = $1::text
+      AND 'read' = $2::text
+      AND "r5"."v1" = $3::text
+    LIMIT
+      1
   )
 SELECT
-  jsonb_build_array(
-    'allow',
-    2,
-    jsonb_build_array(
-      jsonb_build_array('identity:User', ("r7"."t0_value")::text),
-      jsonb_build_array('string', ('read')::text),
-      jsonb_build_array('identity:Document', ("r7"."t1_value")::text)
-    ),
-    jsonb_build_array(
+  "g"."vertex",
+  "g"."premises"
+FROM
+  "proof_goals" AS "g"
+UNION ALL
+SELECT
+  (
+    'verdict_walk_0:' || jsonb_build_array(
       jsonb_build_array(
-        'user',
-        jsonb_build_array('identity:User', ("r7"."t0_value")::text)
+        'identity:User',
+        concat("rel_direct_grant_6"."user_id")
       ),
       jsonb_build_array(
-        'document',
-        jsonb_build_array('identity:Document', ("r7"."t1_value")::text)
+        'identity:Document',
+        concat("rel_direct_grant_6"."document_id")
       )
-    ),
-    jsonb_build_array("r7"."witness")
-  ) AS "proof_steps"
+    )::text
+  ) AS "vertex",
+  jsonb_build_array(
+    jsonb_build_array(
+      'readable',
+      0,
+      jsonb_build_array(
+        jsonb_build_array(
+          'identity:User',
+          concat("rel_direct_grant_6"."user_id")
+        ),
+        jsonb_build_array(
+          'identity:Document',
+          concat("rel_direct_grant_6"."document_id")
+        )
+      ),
+      jsonb_build_array(
+        jsonb_build_array(
+          'user',
+          jsonb_build_array(
+            'identity:User',
+            concat("rel_direct_grant_6"."user_id")
+          )
+        ),
+        jsonb_build_array(
+          'document',
+          jsonb_build_array(
+            'identity:Document',
+            concat("rel_direct_grant_6"."document_id")
+          )
+        )
+      ),
+      jsonb_build_array(
+        jsonb_build_array(
+          'direct_grant',
+          -1,
+          jsonb_build_array(
+            jsonb_build_array(
+              'identity:User',
+              concat("rel_direct_grant_6"."user_id")
+            ),
+            jsonb_build_array(
+              'identity:Document',
+              concat("rel_direct_grant_6"."document_id")
+            )
+          ),
+          jsonb_build_array(),
+          jsonb_build_array()
+        )
+      )
+    )
+  ) AS "premises"
 FROM
-  "verdict_walk_0" AS "r7"
+  "public"."direct_grants" AS "rel_direct_grant_6"
 WHERE
-  "r7"."t0_value" = $1::text
-  AND 'read' = $2::text
-  AND "r7"."t1_value" = $3::text
+  "rel_direct_grant_6"."user_id" IS NOT NULL
+  AND "rel_direct_grant_6"."document_id" IS NOT NULL
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      "proof_goals" AS "g"
+    WHERE
+      "g"."candidate" IN (0)
+  )
+UNION ALL
+SELECT
+  (
+    'verdict_walk_0:' || jsonb_build_array(
+      jsonb_build_array(
+        'identity:User',
+        concat("rel_shared_grant_7"."user_id")
+      ),
+      jsonb_build_array(
+        'identity:Document',
+        concat("rel_shared_grant_7"."document_id")
+      )
+    )::text
+  ) AS "vertex",
+  jsonb_build_array(
+    jsonb_build_array(
+      'readable',
+      0,
+      jsonb_build_array(
+        jsonb_build_array(
+          'identity:User',
+          concat("rel_shared_grant_7"."user_id")
+        ),
+        jsonb_build_array(
+          'identity:Document',
+          concat("rel_shared_grant_7"."document_id")
+        )
+      ),
+      jsonb_build_array(
+        jsonb_build_array(
+          'user',
+          jsonb_build_array(
+            'identity:User',
+            concat("rel_shared_grant_7"."user_id")
+          )
+        ),
+        jsonb_build_array(
+          'document',
+          jsonb_build_array(
+            'identity:Document',
+            concat("rel_shared_grant_7"."document_id")
+          )
+        )
+      ),
+      jsonb_build_array(
+        jsonb_build_array(
+          'shared_grant',
+          -1,
+          jsonb_build_array(
+            jsonb_build_array(
+              'identity:User',
+              concat("rel_shared_grant_7"."user_id")
+            ),
+            jsonb_build_array(
+              'identity:Document',
+              concat("rel_shared_grant_7"."document_id")
+            )
+          ),
+          jsonb_build_array(),
+          jsonb_build_array()
+        )
+      )
+    )
+  ) AS "premises"
+FROM
+  "public"."shared_grants" AS "rel_shared_grant_7"
+WHERE
+  "rel_shared_grant_7"."user_id" IS NOT NULL
+  AND "rel_shared_grant_7"."document_id" IS NOT NULL
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      "proof_goals" AS "g"
+    WHERE
+      "g"."candidate" IN (0)
+  )
+UNION ALL
+SELECT
+  (
+    'verdict_walk_0:' || jsonb_build_array(
+      jsonb_build_array('identity:User', concat("r8"."v0")),
+      jsonb_build_array(
+        'identity:Document',
+        concat("rel_parent_9"."child")
+      )
+    )::text
+  ) AS "vertex",
+  jsonb_build_array(
+    jsonb_build_array(
+      'readable',
+      1,
+      jsonb_build_array(
+        jsonb_build_array('identity:User', concat("r8"."v0")),
+        jsonb_build_array(
+          'identity:Document',
+          concat("rel_parent_9"."child")
+        )
+      ),
+      jsonb_build_array(
+        jsonb_build_array(
+          'user',
+          jsonb_build_array('identity:User', concat("r8"."v0"))
+        ),
+        jsonb_build_array(
+          'ancestor',
+          jsonb_build_array('identity:Document', concat("r8"."v1"))
+        ),
+        jsonb_build_array(
+          'document',
+          jsonb_build_array(
+            'identity:Document',
+            concat("rel_parent_9"."child")
+          )
+        )
+      ),
+      jsonb_build_array(
+        (
+          'verdict_walk_0:' || jsonb_build_array(
+            jsonb_build_array('identity:User', concat("r8"."v0")),
+            jsonb_build_array('identity:Document', concat("r8"."v1"))
+          )::text
+        ),
+        jsonb_build_array(
+          'parent',
+          -1,
+          jsonb_build_array(
+            jsonb_build_array(
+              'identity:Document',
+              concat("rel_parent_9"."child")
+            ),
+            jsonb_build_array(
+              'identity:Document',
+              concat("rel_parent_9"."parent")
+            )
+          ),
+          jsonb_build_array(),
+          jsonb_build_array()
+        )
+      )
+    )
+  ) AS "premises"
+FROM
+  "verdict_walk_0" AS "r8"
+  JOIN "public"."parents" AS "rel_parent_9" ON "rel_parent_9"."parent" = "r8"."v1"
+WHERE
+  "rel_parent_9"."child" IS NOT NULL
+  AND EXISTS (
+    SELECT
+      1
+    FROM
+      "proof_goals" AS "g"
+    WHERE
+      "g"."candidate" IN (0)
+  )
 -- Parameters: ["alice","read","leaf"]

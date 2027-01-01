@@ -1,334 +1,197 @@
 SELECT
   EXISTS (
-    WITH
-      "verdict_shared_0" ("t0_value", "t1_value") AS (
-        SELECT
-          "s1"."user_id" AS "t0_value",
-          "s1"."organization_id" AS "t1_value"
-        FROM
-          "public"."organization_roles" AS "s1"
-        WHERE
-          "s1"."user_id" IS NOT NULL
-          AND "s1"."role" IS NOT NULL
-          AND "s1"."organization_id" IS NOT NULL
-          AND "s1"."role" IN ('staff'::text, 'admin'::text)
-      ),
-      "verdict_shared_1" ("t0_value", "t1_value") AS (
-        SELECT
-          "s2"."user_id" AS "t0_value",
-          "s2"."organization_id" AS "t1_value"
-        FROM
-          "public"."organization_roles" AS "s2"
-        WHERE
-          "s2"."user_id" IS NOT NULL
-          AND "s2"."role" IS NOT NULL
-          AND "s2"."organization_id" IS NOT NULL
-      )
     SELECT
       1
     FROM
-      unnest($1::uuid[]) AS "a3" ("v0")
-      CROSS JOIN "public"."active_users" AS "s4"
-      CROSS JOIN "public"."items" AS "s5"
-      CROSS JOIN (
-        SELECT
-          "r34"."t0_value" AS "t0_value",
-          'view' AS "t1_value",
-          "s6"."descendant_id" AS "t2_value"
-        FROM
-          "public"."item_lineage" AS "s6"
-          CROSS JOIN (
-            SELECT
-              "s7"."user_id" AS "t0_value",
-              "s7"."role" AS "t1_value",
-              "s7"."item_id" AS "t2_value"
-            FROM
-              "public"."item_shares" AS "s7"
-            WHERE
-              "s7"."user_id" IS NOT NULL
-              AND "s7"."role" IS NOT NULL
-              AND "s7"."item_id" IS NOT NULL
-              AND "s7"."role" IN ('viewer'::text, 'editor'::text)
-            UNION ALL
-            SELECT
-              "s9"."user_id" AS "t0_value",
-              "s8"."role" AS "t1_value",
-              "s8"."item_id" AS "t2_value"
-            FROM
-              "public"."team_shares" AS "s8"
-              CROSS JOIN "public"."team_roles" AS "s9"
-            WHERE
-              "s8"."item_id" IS NOT NULL
-              AND "s8"."role" IS NOT NULL
-              AND "s8"."team_id" IS NOT NULL
-              AND "s9"."user_id" IS NOT NULL
-              AND "s9"."role" IS NOT NULL
-              AND "s9"."team_id" IS NOT NULL
-              AND "s9"."team_id" = "s8"."team_id"
-              AND "s8"."role" IN ('viewer'::text, 'editor'::text)
-              AND "s9"."role" IN ('member'::text, 'lead'::text)
-            UNION ALL
-            SELECT
-              "s12"."user_id" AS "t0_value",
-              "s10"."role" AS "t1_value",
-              "s10"."item_id" AS "t2_value"
-            FROM
-              "public"."group_shares" AS "s10"
-              CROSS JOIN "public"."group_profiles" AS "s11"
-              CROSS JOIN "public"."linked_profiles" AS "s12"
-            WHERE
-              "s10"."item_id" IS NOT NULL
-              AND "s10"."role" IS NOT NULL
-              AND "s10"."group_id" IS NOT NULL
-              AND "s11"."profile_id" IS NOT NULL
-              AND "s11"."group_id" IS NOT NULL
-              AND "s11"."group_id" = "s10"."group_id"
-              AND "s12"."user_id" IS NOT NULL
-              AND "s12"."profile_id" IS NOT NULL
-              AND "s12"."profile_id" = "s11"."profile_id"
-              AND "s10"."role" IN ('viewer'::text, 'editor'::text)
-            UNION ALL
-            SELECT
-              "s14"."user_id" AS "t0_value",
-              'editor' AS "t1_value",
-              "s13"."item_id" AS "t2_value"
-            FROM
-              "public"."team_root_folders" AS "s13"
-              CROSS JOIN "public"."team_roles" AS "s14"
-            WHERE
-              "s13"."item_id" IS NOT NULL
-              AND "s13"."team_id" IS NOT NULL
-              AND "s14"."user_id" IS NOT NULL
-              AND "s14"."role" IS NOT NULL
-              AND "s14"."team_id" IS NOT NULL
-              AND "s14"."team_id" = "s13"."team_id"
-              AND "s14"."role" IN ('lead'::text, 'owner'::text)
-            UNION ALL
-            SELECT
-              "s16"."user_id" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s15"."item_id" AS "t2_value"
-            FROM
-              "public"."team_root_folders" AS "s15"
-              CROSS JOIN "public"."team_roles" AS "s16"
-            WHERE
-              "s15"."item_id" IS NOT NULL
-              AND "s15"."team_id" IS NOT NULL
-              AND "s16"."user_id" IS NOT NULL
-              AND "s16"."role" IS NOT NULL
-              AND "s16"."team_id" IS NOT NULL
-              AND "s16"."team_id" = "s15"."team_id"
-              AND "s16"."role" IN ('member'::text, 'lead'::text)
-            UNION ALL
-            SELECT
-              "s17"."user_id" AS "t0_value",
-              'editor' AS "t1_value",
-              "s17"."item_id" AS "t2_value"
-            FROM
-              "public"."personal_root_folders" AS "s17"
-            WHERE
-              "s17"."item_id" IS NOT NULL
-              AND "s17"."user_id" IS NOT NULL
-            UNION ALL
-            SELECT
-              "s18"."user_id" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s18"."item_id" AS "t2_value"
-            FROM
-              "public"."archive_root_folders" AS "s18"
-            WHERE
-              "s18"."item_id" IS NOT NULL
-              AND "s18"."user_id" IS NOT NULL
-            UNION ALL
-            SELECT
-              "r21"."t0_value" AS "t0_value",
-              'viewer' AS "t1_value",
-              "s20"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a19" ("v0")
-              CROSS JOIN "public"."module_root_folders" AS "s20"
-              CROSS JOIN "verdict_shared_0" AS "r21"
-            WHERE
-              "s20"."item_id" IS NOT NULL
-              AND "s20"."module" IS NOT NULL
-              AND "s20"."organization_id" IS NOT NULL
-              AND "s20"."module" = 'org_files'
-              AND "s20"."organization_id" = "a19"."v0"
-              AND "r21"."t1_value" = "a19"."v0"
-            UNION ALL
-            SELECT
-              "r24"."t0_value" AS "t0_value",
-              'editor' AS "t1_value",
-              "s23"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a22" ("v0")
-              CROSS JOIN "public"."module_root_folders" AS "s23"
-              CROSS JOIN "verdict_shared_0" AS "r24"
-            WHERE
-              "s23"."item_id" IS NOT NULL
-              AND "s23"."module" IS NOT NULL
-              AND "s23"."organization_id" IS NOT NULL
-              AND "s23"."module" = 'shared_templates'
-              AND "s23"."organization_id" = "a22"."v0"
-              AND "r24"."t1_value" = "a22"."v0"
-            UNION ALL
-            SELECT
-              "r27"."t0_value" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s26"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a25" ("v0")
-              CROSS JOIN "public"."module_root_folders" AS "s26"
-              CROSS JOIN "verdict_shared_0" AS "r27"
-            WHERE
-              "s26"."item_id" IS NOT NULL
-              AND "s26"."module" IS NOT NULL
-              AND "s26"."organization_id" IS NOT NULL
-              AND "s26"."organization_id" = "a25"."v0"
-              AND "r27"."t1_value" = "a25"."v0"
-              AND "s26"."module" IN ('projects'::text, 'notes'::text, 'archives'::text)
-            UNION ALL
-            SELECT
-              "r30"."t0_value" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s29"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a28" ("v0")
-              CROSS JOIN "public"."module_root_folders" AS "s29"
-              CROSS JOIN "verdict_shared_1" AS "r30"
-            WHERE
-              "s29"."item_id" IS NOT NULL
-              AND "s29"."module" IS NOT NULL
-              AND "s29"."organization_id" IS NOT NULL
-              AND "s29"."module" = 'workspaces'
-              AND "s29"."organization_id" = "a28"."v0"
-              AND "r30"."t1_value" = "a28"."v0"
-            UNION ALL
-            SELECT
-              "r33"."t0_value" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s32"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a31" ("v0")
-              CROSS JOIN "public"."organization_system_folders" AS "s32"
-              CROSS JOIN "verdict_shared_0" AS "r33"
-            WHERE
-              "s32"."item_id" IS NOT NULL
-              AND "s32"."organization_id" IS NOT NULL
-              AND "s32"."organization_id" = "a31"."v0"
-              AND "r33"."t1_value" = "a31"."v0"
-          ) AS "r34"
-        WHERE
-          "s6"."descendant_id" IS NOT NULL
-          AND "s6"."ancestor_id" IS NOT NULL
-          AND "r34"."t2_value" = "s6"."ancestor_id"
-          AND "r34"."t1_value" IN ('viewer'::text, 'editor'::text)
-        UNION ALL
-        SELECT
-          "r48"."t0_value" AS "t0_value",
-          'view' AS "t1_value",
-          "s35"."id" AS "t2_value"
-        FROM
-          "public"."items" AS "s35"
-          CROSS JOIN (
-            SELECT
-              "s37"."user_id" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s36"."item_id" AS "t2_value"
-            FROM
-              "public"."team_root_folders" AS "s36"
-              CROSS JOIN "public"."team_roles" AS "s37"
-            WHERE
-              "s36"."item_id" IS NOT NULL
-              AND "s36"."team_id" IS NOT NULL
-              AND "s37"."user_id" IS NOT NULL
-              AND "s37"."role" IS NOT NULL
-              AND "s37"."team_id" IS NOT NULL
-              AND "s37"."team_id" = "s36"."team_id"
-              AND "s37"."role" IN ('member'::text, 'lead'::text)
-            UNION ALL
-            SELECT
-              "s38"."user_id" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s38"."item_id" AS "t2_value"
-            FROM
-              "public"."archive_root_folders" AS "s38"
-            WHERE
-              "s38"."item_id" IS NOT NULL
-              AND "s38"."user_id" IS NOT NULL
-            UNION ALL
-            SELECT
-              "r41"."t0_value" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s40"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a39" ("v0")
-              CROSS JOIN "public"."module_root_folders" AS "s40"
-              CROSS JOIN "verdict_shared_0" AS "r41"
-            WHERE
-              "s40"."item_id" IS NOT NULL
-              AND "s40"."module" IS NOT NULL
-              AND "s40"."organization_id" IS NOT NULL
-              AND "s40"."organization_id" = "a39"."v0"
-              AND "r41"."t1_value" = "a39"."v0"
-              AND "s40"."module" IN ('projects'::text, 'notes'::text, 'archives'::text)
-            UNION ALL
-            SELECT
-              "r44"."t0_value" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s43"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a42" ("v0")
-              CROSS JOIN "public"."module_root_folders" AS "s43"
-              CROSS JOIN "verdict_shared_1" AS "r44"
-            WHERE
-              "s43"."item_id" IS NOT NULL
-              AND "s43"."module" IS NOT NULL
-              AND "s43"."organization_id" IS NOT NULL
-              AND "s43"."module" = 'workspaces'
-              AND "s43"."organization_id" = "a42"."v0"
-              AND "r44"."t1_value" = "a42"."v0"
-            UNION ALL
-            SELECT
-              "r47"."t0_value" AS "t0_value",
-              'folder_viewer' AS "t1_value",
-              "s46"."item_id" AS "t2_value"
-            FROM
-              unnest($1::uuid[]) AS "a45" ("v0")
-              CROSS JOIN "public"."organization_system_folders" AS "s46"
-              CROSS JOIN "verdict_shared_0" AS "r47"
-            WHERE
-              "s46"."item_id" IS NOT NULL
-              AND "s46"."organization_id" IS NOT NULL
-              AND "s46"."organization_id" = "a45"."v0"
-              AND "r47"."t1_value" = "a45"."v0"
-          ) AS "r48"
-        WHERE
-          "s35"."kind" = 'folder'
-          AND "s35"."id" IS NOT NULL
-          AND "r48"."t1_value" = 'folder_viewer'
-          AND "r48"."t2_value" = "s35"."id"
-      ) AS "r49"
+      "public"."active_users" AS "rel_is_active_1"
+      CROSS JOIN "public"."items" AS "rel_belongs_to_2"
+      JOIN unnest($3::uuid[]) AS "a3" ("v0") ON "a3"."v0" = "rel_belongs_to_2"."organization_id"
     WHERE
-      "s4"."user_id" IS NOT NULL
-      AND "s5"."id" IS NOT NULL
-      AND "s5"."organization_id" IS NOT NULL
-      AND "s5"."organization_id" = "a3"."v0"
-      AND "r49"."t0_value" = "s4"."user_id"
-      AND "r49"."t2_value" = "s5"."id"
+      "rel_is_active_1"."user_id" = $1::uuid
+      AND "rel_belongs_to_2"."id" = $2::uuid
+      AND (
+        EXISTS (
+          SELECT
+            1
+          FROM
+            "public"."item_lineage" AS "rel_is_within_4"
+          WHERE
+            "rel_is_within_4"."ancestor_id" IS NOT NULL
+            AND "rel_is_within_4"."descendant_id" = $2::uuid
+            AND (
+              (
+                EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "public"."item_shares" AS "rel_user_share_5"
+                  WHERE
+                    "rel_user_share_5"."user_id" = $1::uuid
+                    AND "rel_user_share_5"."item_id" = "rel_is_within_4"."ancestor_id"
+                    AND "rel_user_share_5"."role" IN ('viewer'::text, 'editor'::text)
+                )
+                OR EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "public"."team_shares" AS "rel_shared_with_team_6"
+                    CROSS JOIN "public"."team_roles" AS "rel_has_team_role_7"
+                  WHERE
+                    "rel_shared_with_team_6"."item_id" = "rel_is_within_4"."ancestor_id"
+                    AND "rel_has_team_role_7"."role" IN ('member'::text, 'lead'::text)
+                    AND "rel_has_team_role_7"."user_id" = $1::uuid
+                    AND "rel_has_team_role_7"."team_id" = "rel_shared_with_team_6"."team_id"
+                    AND "rel_shared_with_team_6"."role" IN ('viewer'::text, 'editor'::text)
+                )
+                OR EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "public"."group_shares" AS "rel_shared_with_group_8"
+                    CROSS JOIN "public"."linked_profiles" AS "rel_linked_profile_9"
+                    CROSS JOIN "public"."group_profiles" AS "rel_group_profile_10"
+                  WHERE
+                    "rel_shared_with_group_8"."item_id" = "rel_is_within_4"."ancestor_id"
+                    AND "rel_linked_profile_9"."user_id" = $1::uuid
+                    AND "rel_group_profile_10"."profile_id" = "rel_linked_profile_9"."profile_id"
+                    AND "rel_group_profile_10"."group_id" = "rel_shared_with_group_8"."group_id"
+                    AND "rel_shared_with_group_8"."role" IN ('viewer'::text, 'editor'::text)
+                )
+                OR EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "public"."team_root_folders" AS "rel_team_root_folder_11"
+                    CROSS JOIN "public"."team_roles" AS "rel_has_team_role_12"
+                  WHERE
+                    "rel_team_root_folder_11"."item_id" = "rel_is_within_4"."ancestor_id"
+                    AND "rel_has_team_role_12"."role" IN ('lead'::text, 'owner'::text)
+                    AND "rel_has_team_role_12"."user_id" = $1::uuid
+                    AND "rel_has_team_role_12"."team_id" = "rel_team_root_folder_11"."team_id"
+                    AND 'editor' IN ('viewer'::text, 'editor'::text)
+                )
+                OR EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "public"."personal_root_folders" AS "rel_personal_root_folder_13"
+                  WHERE
+                    "rel_personal_root_folder_13"."item_id" = "rel_is_within_4"."ancestor_id"
+                    AND "rel_personal_root_folder_13"."user_id" = $1::uuid
+                    AND 'editor' IN ('viewer'::text, 'editor'::text)
+                )
+                OR EXISTS (
+                  SELECT
+                    1
+                  FROM
+                    "public"."module_root_folders" AS "rel_module_root_folder_14"
+                    CROSS JOIN "public"."organization_roles" AS "rel_has_org_role_15"
+                    CROSS JOIN unnest($3::uuid[]) AS "a16" ("v0")
+                    CROSS JOIN (
+                      VALUES
+                        (0, 'viewer'),
+                        (1, 'editor')
+                    ) AS "v20" ("arm", "v1")
+                  WHERE
+                    "rel_module_root_folder_14"."module" IS NOT NULL
+                    AND "rel_module_root_folder_14"."item_id" = "rel_is_within_4"."ancestor_id"
+                    AND "rel_has_org_role_15"."role" IN ('staff'::text, 'admin'::text)
+                    AND "rel_has_org_role_15"."user_id" = $1::uuid
+                    AND "rel_has_org_role_15"."organization_id" = "rel_module_root_folder_14"."organization_id"
+                    AND "a16"."v0" = "rel_module_root_folder_14"."organization_id"
+                    AND (
+                      (
+                        "v20"."arm" = 0
+                        AND "rel_module_root_folder_14"."module" = 'org_files'
+                      )
+                      OR (
+                        "v20"."arm" = 1
+                        AND "rel_module_root_folder_14"."module" = 'shared_templates'
+                      )
+                    )
+                    AND "v20"."v1" IN ('viewer'::text, 'editor'::text)
+                )
+              )
+            )
+        )
+        OR EXISTS (
+          SELECT
+            1
+          FROM
+            "public"."items" AS "rel_is_folder_21"
+          WHERE
+            "rel_is_folder_21"."kind" = 'folder'
+            AND "rel_is_folder_21"."id" = $2::uuid
+            AND (
+              EXISTS (
+                SELECT
+                  1
+                FROM
+                  "public"."team_root_folders" AS "rel_team_root_folder_22"
+                  CROSS JOIN "public"."team_roles" AS "rel_has_team_role_23"
+                WHERE
+                  "rel_team_root_folder_22"."item_id" = $2::uuid
+                  AND "rel_has_team_role_23"."role" IN ('member'::text, 'lead'::text)
+                  AND "rel_has_team_role_23"."user_id" = $1::uuid
+                  AND "rel_has_team_role_23"."team_id" = "rel_team_root_folder_22"."team_id"
+              )
+              OR EXISTS (
+                SELECT
+                  1
+                FROM
+                  "public"."archive_root_folders" AS "rel_archive_root_folder_24"
+                WHERE
+                  "rel_archive_root_folder_24"."item_id" = $2::uuid
+                  AND "rel_archive_root_folder_24"."user_id" = $1::uuid
+              )
+              OR EXISTS (
+                SELECT
+                  1
+                FROM
+                  "public"."module_root_folders" AS "rel_module_root_folder_25"
+                  CROSS JOIN "public"."organization_roles" AS "rel_has_org_role_26"
+                  CROSS JOIN unnest($3::uuid[]) AS "a27" ("v0")
+                WHERE
+                  "rel_module_root_folder_25"."module" IS NOT NULL
+                  AND "rel_module_root_folder_25"."item_id" = $2::uuid
+                  AND "rel_has_org_role_26"."role" IS NOT NULL
+                  AND "rel_has_org_role_26"."user_id" = $1::uuid
+                  AND "rel_has_org_role_26"."organization_id" = "rel_module_root_folder_25"."organization_id"
+                  AND "a27"."v0" = "rel_module_root_folder_25"."organization_id"
+                  AND (
+                    (
+                      "rel_has_org_role_26"."role" IN ('staff'::text, 'admin'::text)
+                      AND "rel_module_root_folder_25"."module" IN ('projects'::text, 'notes'::text, 'archives'::text)
+                    )
+                    OR "rel_module_root_folder_25"."module" = 'workspaces'
+                  )
+              )
+              OR EXISTS (
+                SELECT
+                  1
+                FROM
+                  "public"."organization_system_folders" AS "rel_org_system_folder_31"
+                  CROSS JOIN "public"."organization_roles" AS "rel_has_org_role_32"
+                  CROSS JOIN unnest($3::uuid[]) AS "a33" ("v0")
+                WHERE
+                  "rel_org_system_folder_31"."item_id" = $2::uuid
+                  AND "rel_has_org_role_32"."role" IN ('staff'::text, 'admin'::text)
+                  AND "rel_has_org_role_32"."user_id" = $1::uuid
+                  AND "rel_has_org_role_32"."organization_id" = "rel_org_system_folder_31"."organization_id"
+                  AND "a33"."v0" = "rel_org_system_folder_31"."organization_id"
+              )
+            )
+        )
+      )
       AND NOT (
         EXISTS (
           SELECT
             1
           FROM
-            "public"."suspended_users" AS "s50"
+            "public"."suspended_users" AS "rel_is_suspended_35"
           WHERE
-            "s50"."user_id" IS NOT NULL
-            AND "s50"."user_id" = $2::uuid
+            "rel_is_suspended_35"."user_id" = $1::uuid
         )
       )
-      AND "s4"."user_id" = $2::uuid
-      AND "r49"."t1_value" = 'view'
-      AND "s5"."id" = $3::uuid
   ) AS result
--- Parameters: ["{\"00000000-0000-0000-0000-000000000098\"}","00000000-0000-0000-0000-000000000091","00000000-0000-0000-0000-000000000004"]
+-- Parameters: ["00000000-0000-0000-0000-000000000091","00000000-0000-0000-0000-000000000004","{\"00000000-0000-0000-0000-000000000098\"}"]

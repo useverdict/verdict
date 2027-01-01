@@ -147,7 +147,7 @@ it("falls back when a mapped resource walk cannot fit the bind budget", () => {
   expect(statements).toHaveLength(1);
   expect(statements[0].parameters.length).toBeLessThanOrEqual(3);
   expect(statements[0].parameters).toEqual(["alice"]);
-  expect(statements[0].sql).toContain("'read'");
+  expect(statements[0].sql).not.toContain("'read' = 'read'");
 });
 
 it("reuses typed context SQL for empty and populated multi-column inputs", async () => {

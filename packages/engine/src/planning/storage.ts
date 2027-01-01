@@ -58,7 +58,7 @@ export function literalStorage(term: GroundTerm): Storage {
 }
 
 /** Match the first positive binding used for the projected column. */
-export function project(clause: Clause, layouts: Map<string, Layout>): Layout {
+function project(clause: Clause, layouts: Map<string, Layout>): Layout {
   const bound = new Map<string, Storage | undefined>();
   for (const { predicate, relation } of clause.joins) {
     const input = layouts.get(relation ?? getPredicateId(predicate))!;
@@ -89,4 +89,11 @@ function merge(layout: Layout, incoming: Layout): boolean {
     }
   }
   return changed;
+}
+
+/** Open and primitive qualifiers do not select a single logical layout. */
+export function qualifierTag(q?: string): string | undefined {
+  if (!q || q === "any" || q === "primitive") return;
+  if (q === "int") return "integer";
+  return q === "string" || q === "boolean" ? q : `identity:${q}`;
 }

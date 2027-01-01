@@ -3,53 +3,37 @@ SELECT
 FROM
   (
     WITH RECURSIVE
-      "verdict_walk_0" ("t0_value", "t1_value") AS (
+      "verdict_walk_0" ("v0", "v1") AS (
         SELECT
-          "s1"."actor" COLLATE "C" AS "t0_value",
-          "s1"."resource" COLLATE "C" AS "t1_value"
+          "rel_grant_1"."actor" COLLATE "C" AS "v0",
+          "rel_grant_1"."resource" COLLATE "C" AS "v1"
         FROM
-          "public"."grants" AS "s1"
+          "public"."grants" AS "rel_grant_1"
         WHERE
-          "s1"."actor" IS NOT NULL
-          AND "s1"."resource" IS NOT NULL
-          AND "s1"."actor" = $2::text
+          "rel_grant_1"."resource" IS NOT NULL
+          AND "rel_grant_1"."actor" = $2::text
         UNION
         SELECT
-          "hop5"."t0_value",
-          "hop5"."t1_value"
+          "r2"."v0" COLLATE "C" AS "v0",
+          "rel_parent_3"."child" COLLATE "C" AS "v1"
         FROM
-          "verdict_walk_0" AS "w4"
-          CROSS JOIN LATERAL (
-            SELECT
-              "w4"."t0_value" COLLATE "C" AS "t0_value",
-              "s2"."child" COLLATE "C" AS "t1_value"
-            FROM
-              "public"."parents" AS "s2"
-            WHERE
-              "s2"."child" IS NOT NULL
-              AND "s2"."parent" IS NOT NULL
-              AND "w4"."t1_value" = "s2"."parent"
-            OFFSET
-              0
-          ) AS "hop5"
+          "verdict_walk_0" AS "r2"
+          JOIN "public"."parents" AS "rel_parent_3" ON "rel_parent_3"."parent" = "r2"."v1"
+        WHERE
+          "rel_parent_3"."child" IS NOT NULL
       )
     SELECT DISTINCT
-      "r6"."t1_value" AS "value"
+      "r4"."v1" AS "value"
     FROM
-      "verdict_walk_0" AS "r6"
+      "verdict_walk_0" AS "r4"
     WHERE
-      NOT (
-        EXISTS (
-          SELECT
-            1
-          WHERE
-            'alice' = "r6"."t0_value"
-            AND 'read' = 'read'
-            AND 'blocked' = "r6"."t1_value"
+      "r4"."v0" = $2::text
+      AND NOT (
+        (
+          'alice' = $2::text
+          AND 'blocked' = "r4"."v1"
         )
       )
-      AND "r6"."t0_value" = $2::text
-      AND 'read' = 'read'
   ) AS verdict_values
 -- Parameters: ["alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"text"}]

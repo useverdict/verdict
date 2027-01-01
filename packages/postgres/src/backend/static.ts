@@ -178,36 +178,6 @@ export function createPostgresStaticCompiler(
     return !!semantic.plan.clauses?.recursive.size;
   }
 
-  function compileCorrelatedDecision(
-    query: Query,
-    request: PostgresStaticCompileRequest,
-    shape: SqlCompositionShape,
-    parameterizedPositions?: readonly number[],
-  ): string {
-    if (query.name !== "authorize") {
-      return prepareStatement(query, request, shape, "check", false, parameterizedPositions);
-    }
-    const allow = prepareStatement(
-      { name: "allow", terms: query.terms },
-      request,
-      shape,
-      "check",
-      false,
-      parameterizedPositions,
-    );
-    if (allow === "FALSE") return "FALSE";
-    const deny = prepareStatement(
-      { name: "deny", terms: query.terms },
-      request,
-      shape,
-      "check",
-      false,
-      parameterizedPositions,
-    );
-    if (deny === "FALSE") return allow;
-    return `EXISTS (SELECT 1 WHERE (${allow}) AND NOT (${deny}))`;
-  }
-
   function compile(request: PostgresStaticCompileRequest): string {
     checkDependencies(request);
 
@@ -282,7 +252,7 @@ export function createPostgresStaticCompiler(
           actorColumn: outerActor.reference,
           actorPhysicalType: outerActor.physical,
         };
-        return compileCorrelatedDecision({ ...request.query, terms }, request, shape, [
+        return prepareStatement({ ...request.query, terms }, request, shape, "check", false, [
           ...paramPositions,
         ]);
       }
@@ -322,7 +292,7 @@ export function createPostgresStaticCompiler(
         position: outer.position,
         column: outer.reference,
       };
-      return compileCorrelatedDecision({ ...request.query, terms }, request, shape, [
+      return prepareStatement({ ...request.query, terms }, request, shape, "check", false, [
         ...paramPositions,
       ]);
     }

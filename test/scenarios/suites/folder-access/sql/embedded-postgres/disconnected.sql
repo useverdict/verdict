@@ -8,48 +8,38 @@ SELECT
           $1::text IS NOT NULL
         UNION
         SELECT
-          "hop3"."node"
+          "rel_parent_2"."parent"
         FROM
           "verdict_walk_0" AS "w1"
-          CROSS JOIN LATERAL (
-            SELECT
-              "s2"."parent" AS "node"
-            FROM
-              "public"."parents" AS "s2"
-            WHERE
-              "s2"."child" IS NOT NULL
-              AND "s2"."parent" IS NOT NULL
-              AND "s2"."child" = "w1"."node"
-            OFFSET
-              0
-          ) AS "hop3"
+          JOIN "public"."parents" AS "rel_parent_2" ON "rel_parent_2"."child" = "w1"."node"
+        WHERE
+          "rel_parent_2"."parent" IS NOT NULL
       )
     SELECT
       1
     FROM
       (
         SELECT
-          "seed6"."t0_value",
-          "seed6"."t1_value"
+          "seed5"."v0",
+          "seed5"."v1"
         FROM
-          "verdict_walk_0" AS "w5"
+          "verdict_walk_0" AS "w4"
           CROSS JOIN LATERAL (
             SELECT
-              "s4"."actor" COLLATE "C" AS "t0_value",
-              $1::text COLLATE "C" AS "t1_value"
+              "rel_grant_3"."actor" COLLATE "C" AS "v0",
+              $1::text COLLATE "C" AS "v1"
             FROM
-              "public"."grants" AS "s4"
+              "public"."grants" AS "rel_grant_3"
             WHERE
-              "s4"."actor" IS NOT NULL
-              AND "s4"."folder" IS NOT NULL
-              AND "s4"."folder" = "w5"."node"
-            OFFSET
-              0
-          ) AS "seed6"
-      ) AS "r7"
+              "rel_grant_3"."actor" = $2::text
+              AND "rel_grant_3"."folder" = "w4"."node"
+            LIMIT
+              1
+          ) AS "seed5"
+      ) AS "r6"
     WHERE
-      "r7"."t0_value" = $2::text
-      AND "r7"."t1_value" = $1::text
+      "r6"."v0" = $2::text
+      AND "r6"."v1" = $1::text
   ) AS result
 -- Parameters: ["orphan","alice"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:1","type":{"kind":"constant","valueType":"string"},"encodedComponent":"text"},{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"constant","valueType":"string"},"encodedComponent":"text"}]

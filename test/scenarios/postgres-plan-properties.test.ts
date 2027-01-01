@@ -1,5 +1,6 @@
 import { PGlite } from "@electric-sql/pglite";
-import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
+import { createFactSources, parseAndCompileProgram, parseQuery } from "@useverdict/language";
+import { createPostgresCompiler } from "@useverdict/postgres/compile";
 import { createPostgresBackend, createPostgresSqlCompiler } from "@useverdict/postgres";
 import { column, createClient, identity } from "@useverdict/verdict";
 import { expect, test } from "vitest";
@@ -50,10 +51,12 @@ function isIndexScan(node: ExplainNode): boolean {
   );
 }
 
-test("postgres plan uses native timestamptz index without casting indexed column", async () => {
-  const db = new PGlite();
-  try {
-    await db.exec(`
+test.each([">", "!="])(
+  "postgres plan uses native timestamptz index for %s without casting indexed column",
+  async (op) => {
+    const db = new PGlite();
+    try {
+      await db.exec(`
       CREATE TABLE documents (
         id text PRIMARY KEY
       );
@@ -62,13 +65,13 @@ test("postgres plan uses native timestamptz index without casting indexed column
         expires_at timestamptz NOT NULL
       );
       CREATE INDEX leases_expires_at_idx ON leases (expires_at);
-      INSERT INTO documents VALUES ('doc-expired'), ('doc-active');
+      INSERT INTO documents VALUES ('doc-expired'), ('doc-active'), ('doc-boundary');
       INSERT INTO leases VALUES
         ('doc-expired', to_timestamp(1700000000)),
-        ('doc-active', to_timestamp(1700007200));
+        ('doc-active', to_timestamp(1700007200)), ('doc-boundary', to_timestamp(1700003600));
     `);
 
-    const program = `
+      const program = `
       @database("postgres")
 
       @table("leases", doc_id: "text", expires_at: "timestamptz:s")
@@ -76,36 +79,52 @@ test("postgres plan uses native timestamptz index without casting indexed column
 
       allow(user: User, "read", doc: Document) if
         lease(doc, expires_at) and
-        expires_at > 1700003600;
+        expires_at ${op} 1700003600;
     `;
 
-    const sources = createFactSources(parseAndCompileProgram(program), "postgres");
-    const client = createClient({
-      program,
-      profile: "authorization",
-      backend: createPostgresSqlCompiler({ sources }),
-    });
+      const sources = createFactSources(parseAndCompileProgram(program), "postgres");
+      const client = createClient({
+        program,
+        profile: "authorization",
+        backend: createPostgresSqlCompiler({ sources }),
+      });
 
-    const fragment = client.sql.isAuthorized(
-      identity("User", "alice"),
-      "read",
-      column("d.id", "Document"),
-    );
-    const sql = `SELECT d.id FROM documents d WHERE ${fragment.sql} ORDER BY d.id`;
-    const { rows } = await db.query<{ id: string }>(sql, [...fragment.parameters]);
-    expect(rows).toEqual([{ id: "doc-active" }]);
-    expect(fragment.sql).not.toMatch(/EXTRACT\s*\(\s*EPOCH/i);
+      const fragment = client.sql.isAuthorized(
+        identity("User", "alice"),
+        "read",
+        column("d.id", "Document"),
+      );
+      const sql = `SELECT d.id FROM documents d WHERE ${fragment.sql} ORDER BY d.id`;
+      const { rows } = await db.query<{ id: string }>(sql, [...fragment.parameters]);
+      expect(rows).toEqual(
+        op === ">" ? [{ id: "doc-active" }] : [{ id: "doc-active" }, { id: "doc-expired" }],
+      );
+      expect(fragment.sql).not.toMatch(/EXTRACT\s*\(\s*EPOCH/i);
 
-    const nodes = await explainPlan(db, sql, fragment.parameters);
-    const leaseIndexScan = nodes.find(
-      (node) => isIndexScan(node) && node["Index Name"] === "leases_expires_at_idx",
-    );
-    expect(leaseIndexScan).toBeDefined();
-    expect(leaseIndexScan?.["Index Cond"]).toContain("expires_at >");
-  } finally {
-    await db.close();
-  }
-}, 30_000);
+      const nodes = await explainPlan(db, sql, fragment.parameters);
+      if (op === "!=") {
+        const conditions = nodes
+          .filter((node) => node["Index Name"] === "leases_expires_at_idx")
+          .map((node) => node["Index Cond"]);
+        expect(conditions).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining("expires_at <"),
+            expect.stringContaining("expires_at >"),
+          ]),
+        );
+        return;
+      }
+      const leaseIndexScan = nodes.find(
+        (node) => isIndexScan(node) && node["Index Name"] === "leases_expires_at_idx",
+      );
+      expect(leaseIndexScan).toBeDefined();
+      expect(leaseIndexScan?.["Index Cond"]).toContain("expires_at >");
+    } finally {
+      await db.close();
+    }
+  },
+  30_000,
+);
 
 test("postgres plan uses native uuid index on direct authorize lookup", async () => {
   const db = new PGlite();
@@ -223,3 +242,27 @@ test("postgres plan uses indexed semi-join membership for sql.isAuthorized", asy
     await db.close();
   }
 }, 30_000);
+
+test.each([
+  ["int", "bigint", "5", true],
+  ["string", "text", '"abc"', true],
+  ["boolean", "boolean", "true", false],
+  ["User", "text", "User:alice", false],
+] as const)(
+  "postgres splits inequality ranges for mapped %s only when ordered",
+  (type, physical, value, indexed) => {
+    const policy = parseAndCompileProgram(`
+    @database("postgres")
+    @table("items", value: "${physical}")
+    declare item(${type});
+    eligible(x) if item(x) and x != ${value};
+  `);
+    const compiler = createPostgresCompiler(
+      { rules: policy.clauses },
+      { sources: createFactSources(policy, "postgres") },
+    );
+    const { sql } = compiler.compile(parseQuery("eligible(x)"), { result: "bindings" })
+      .statements[0];
+    expect(sql.includes(" < ") && sql.includes(" > ")).toBe(indexed);
+  },
+);

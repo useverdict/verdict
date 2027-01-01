@@ -223,7 +223,7 @@ export function summarizeBaseline(suites, entries) {
   for (const suite of suites) {
     for (const row of suite.targets) {
       row.knownCheckCount = 0;
-      const id = suite.id.replace(/-aot$/, "");
+      const id = suite.id.replace(/-(?:aot|inline)$/, "");
       for (const name of new Set([id, id.split("-")[0]])) {
         rows.set(JSON.stringify([name, row.target]), row);
       }
@@ -745,12 +745,18 @@ export async function readArtifact(api, runId) {
       reproducers: [(count) => count === 1 || count === 7, "ts-reproducers"],
       "level1-pg": [fixed(25), "postgres-1to1"],
       "level1-sqlite": [fixed(25), "sqlite-split"],
-      "level2-pg": [fixed(25), ...pg],
+      "level2-pg": [fixed(25), "postgres-mapped"],
+      "level2-pg-inline": [fixed(25), "sqlgen-inline"],
       "level2-pg-aot": [fixed(2), ...aot],
       "level2-sqlite": [fixed(25), "sqlite-mapped"],
       "scenarios-pg": [(count) => count === 19, ...pg],
       "scenarios-pg-aot": [(count) => count === 19, ...aot],
       "scenarios-sqlite": [(count) => count === 19, "sqlite-mapped"],
+      fanout: [fixed(8), "postgres-mapped"],
+      "prove-fanout-postgres-mapped": [fixed(8), "postgres-mapped"],
+      "prove-fanout-sqlite-mapped": [fixed(8), "sqlite-mapped"],
+      "prove-fanout-postgres-1to1": [fixed(8), "postgres-1to1"],
+      "prove-fanout-sqlite-split": [fixed(8), "sqlite-split"],
       negative: [(count) => count === 150, "ts-negative"],
     };
     return report.mode === "smoke" &&

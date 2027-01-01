@@ -1,14 +1,17 @@
+import { expandVariants } from "./variants.js";
+
 import { stringifyValues } from "@useverdict/values";
 import { getPredicateId, detectSCCs } from "../../evaluation/dependency-graph.js";
 import type { GroundTerm, Term } from "../../types.js";
 import { inputs, type Definition } from "./definitions.js";
-import { planStorage, logicalTag } from "../storage.js";
+import { planStorage, logicalTag, literalStorage, qualifierTag } from "../storage.js";
 import type { Clause } from "./normalize.js";
 import type { PhysicalType } from "../sql-plan.js";
 
 export type Demand = {
   tag?: string;
   literal?: GroundTerm;
+  domain?: readonly string[];
   slot?: number;
   otherLiteral?: boolean;
   outer?: readonly string[];
@@ -16,6 +19,7 @@ export type Demand = {
 };
 export type ClausePlan = {
   root: string;
+  original?: ReadonlyMap<string, Definition>;
   order: Definition[];
   definitions: Map<string, Definition>;
   recursive: Set<string>;
@@ -31,7 +35,10 @@ export function specializeClauses(
   program: ReadonlyMap<string, Definition>,
   root: string,
   input: Demand[],
+  context?: readonly { name: string; tags: readonly string[] }[],
 ): ClausePlan {
+  const originalProgram = program;
+  program = expandVariants(program, root, context);
   const layouts = planStorage(program);
   const definitions = new Map<string, Definition>();
   const demands = new Map<string, Demand[]>();
@@ -54,15 +61,24 @@ export function specializeClauses(
     const sources = original.sources.filter((source) =>
       source.terms.every((term, i) => !demand[i]?.tag || demand[i].tag === logicalTag(term.type)),
     );
-    const clauses = original.clauses.filter((c) => {
-      if (!matches(c.head.terms, demand)) return false;
+    const feasible = original.clauses.flatMap((c) => {
+      if (!matches(c.head.terms, demand)) return [];
       const inferred = bindings(c, [], layouts);
-      return c.head.terms.every(
-        (term, i) =>
-          !demand[i]?.tag ||
-          !constraint(term, inferred).tag ||
-          constraint(term, inferred).tag === demand[i].tag,
-      );
+      if (!c.head.terms.every((term, i) => compatible(constraint(term, inferred), demand[i])))
+        return [];
+      const clause = {
+        ...c,
+        literalFilters: c.literalFilters.slice(),
+        equalities: c.equalities.slice(),
+        joins: c.joins.map((j) => ({ ...j })),
+        tests: c.tests.map((t) => ({ ...t })),
+      };
+      if (context) {
+        const bound = bindings(clause, demand, layouts);
+        if (!foldLiteralJoins(clause, originalProgram, (term) => constraint(term, bound), context))
+          return [];
+      }
+      return [clause];
     });
     const prior = active.get(name);
     if (prior) {
@@ -70,23 +86,18 @@ export function specializeClauses(
       if (
         parent.sources.length === sources.length &&
         parent.sources.every((source, i) => source === sources[i]) &&
-        parent.clauses.length === clauses.length &&
-        parent.clauses.every((c, i) => c.head === clauses[i].head)
+        parent.clauses.length === feasible.length &&
+        parent.clauses.every((c, i) => c.head === feasible[i].head)
       )
         return prior;
     }
-    const id = byDemand.size ? `${name}#${byDemand.size}` : name;
+    const id = byDemand.size ? `${name}:${byDemand.size}` : name;
     byDemand.set(key, id);
     const view = {
       ...original,
       id,
       sources,
-      clauses: clauses.map((c) => ({
-        ...c,
-        literalFilters: c.literalFilters.slice(),
-        joins: c.joins.map((j) => ({ ...j })),
-        tests: c.tests.map((t) => ({ ...t })),
-      })),
+      clauses: feasible,
     };
     definitions.set(id, view);
     demands.set(id, demand);
@@ -96,7 +107,7 @@ export function specializeClauses(
     for (const clause of view.clauses) {
       const bound = bindings(clause, demand, layouts);
       for (const call of inputs(clause)) {
-        const target = getPredicateId(call.predicate);
+        const target = call.relation ?? getPredicateId(call.predicate);
         const args = call.predicate.terms.map((t) => constraint(t, bound));
         if (target === name) {
           for (const [i, term] of call.predicate.terms.entries()) {
@@ -125,22 +136,31 @@ export function specializeClauses(
       order.push(definitions.get(id)!);
     }
   }
-  return { root: selected, definitions, order, recursive, demands, components: groups };
+  return {
+    root: selected,
+    original: originalProgram,
+    definitions,
+    order,
+    recursive,
+    demands,
+    components: groups,
+  };
+}
+
+/** Unknown fields stay eligible until the caller supplies a binding. */
+function compatible(actual: Demand, requested?: Demand): boolean {
+  if (!requested) return true;
+  if (actual.tag && requested.tag && actual.tag !== requested.tag) return false;
+  if (!actual.literal) return true;
+  if (requested.otherLiteral && actual.literal.kind === "constant") return false;
+  if (requested.domain && !requested.domain.includes(stringifyValues(actual.literal))) return false;
+  return (
+    !requested.literal || stringifyValues(actual.literal) === stringifyValues(requested.literal)
+  );
 }
 
 function matches(terms: Term[], input: Demand[]): boolean {
-  return terms.every((term, i) => {
-    const requested = input[i];
-    if (!requested) return true;
-    const actual = constraint(term, new Map());
-    if (requested.otherLiteral && actual.literal?.kind === "constant") return false;
-    if (actual.tag && requested.tag && actual.tag !== requested.tag) return false;
-    return (
-      !actual.literal ||
-      !requested.literal ||
-      stringifyValues(actual.literal) === stringifyValues(requested.literal)
-    );
-  });
+  return terms.every((term, i) => compatible(constraint(term), input[i]));
 }
 
 /** Carry only policy literals and slot identities, never a caller's ground value. */
@@ -155,11 +175,22 @@ function bindings(
   }
   for (const assignment of clause.equalities)
     result.set(assignment.name, constraint(assignment.term, result));
+  for (const filter of clause.literalFilters) {
+    const name = filter.term.name;
+    const prior = result.get(name);
+    if (!prior?.literal) {
+      const domain = filter.values.map((value) => stringifyValues(value));
+      result.set(name, {
+        ...prior,
+        domain: domain.filter((value) => !prior?.domain || prior.domain.includes(value)),
+      });
+    }
+  }
   for (const join of clause.joins) {
     for (const [i, term] of join.predicate.terms.entries()) {
       if (term.kind !== "variable") continue;
-      const inferred = layouts.get(getPredicateId(join.predicate))?.[i]?.tag;
-      const tag = constraint(term, new Map()).tag ?? inferred;
+      const inferred = layouts.get(join.relation ?? getPredicateId(join.predicate))?.[i]?.tag;
+      const tag = qualifierTag(term.qualifier) ?? inferred;
       if (tag && !result.get(term.name)?.tag)
         result.set(term.name, { ...result.get(term.name), tag });
     }
@@ -167,17 +198,75 @@ function bindings(
   return result;
 }
 
-function constraint(term: Term, bound: Map<string, Demand>): Demand {
-  if (term.kind === "identity") return { tag: `identity:${term.type}`, literal: term };
-  if (term.kind === "constant") {
-    const tag =
-      typeof term.value === "number" || typeof term.value === "bigint"
-        ? "integer"
-        : typeof term.value;
-    return { tag, literal: term };
+function constraint(term: Term, bound?: Map<string, Demand>): Demand {
+  if (term.kind === "variable" && bound?.has(term.name)) return bound.get(term.name)!;
+  if (term.kind === "variable" || term.kind === "runtime") {
+    const tag = qualifierTag(term.qualifier);
+    return tag ? { tag } : {};
   }
-  if (term.kind === "variable" && bound.has(term.name)) return bound.get(term.name)!;
-  const q = term.qualifier;
-  if (!q || q === "any" || q === "primitive") return {};
-  return { tag: q === "int" ? "integer" : q === "string" || q === "boolean" ? q : `identity:${q}` };
+  return { tag: literalStorage(term).tag!, literal: term };
+}
+
+/** A disjoint set of policy facts can restrict an existing binding without
+ * multiplying rows. Retain joins for tuples that supply another variable. */
+function foldLiteralJoins(
+  clause: Clause,
+  definitions: ReadonlyMap<string, Definition>,
+  constraint: (term: Term) => Demand,
+  context: readonly { name: string; tags: readonly string[] }[],
+): boolean {
+  const remaining: typeof clause.joins = [];
+  for (const join of clause.joins) {
+    const target = definitions.get(getPredicateId(join.predicate))!;
+    if (
+      context.some((f) => f.name === target.name && f.tags.length === target.arity) ||
+      target.sources.length ||
+      target.context.length ||
+      target.facts.length ||
+      !target.clauses.length ||
+      target.clauses.some(
+        (c) =>
+          c.joins.length ||
+          c.tests.length ||
+          c.head.terms.some((t) => t.kind !== "constant" && t.kind !== "identity"),
+      )
+    ) {
+      remaining.push(join);
+      continue;
+    }
+    const terms = join.predicate.terms;
+    const demand = terms.map(constraint);
+    const matching = target.clauses.filter((c) => matches(c.head.terms, demand));
+    if (!matching.length) return false;
+    const free = terms.filter(
+      (term) => term.kind === "variable" && !demand[terms.indexOf(term)].literal,
+    );
+    const variable = free[0];
+    const shared = (name: string) =>
+      clause.joins.some(
+        (other) =>
+          other !== join &&
+          other.predicate.terms.some((t) => t.kind === "variable" && t.name === name),
+      );
+    if (free.length !== 1 || variable.kind !== "variable" || !shared(variable.name)) {
+      remaining.push(join);
+      continue;
+    }
+    const values = matching.map((c) => c.head.terms[terms.indexOf(variable)] as GroundTerm);
+    if (
+      new Set(values.map((v) => stringifyValues(v))).size !== values.length ||
+      values.some((v) => literalStorage(v).tag !== literalStorage(values[0]).tag)
+    ) {
+      remaining.push(join);
+      continue;
+    }
+    for (const [i, term] of terms.entries()) {
+      if (term.kind === "variable" && demand[i]?.literal && !shared(term.name)) {
+        clause.equalities.push({ name: term.name, term: demand[i].literal! });
+      }
+    }
+    clause.literalFilters.push({ term: variable, values });
+  }
+  clause.joins = remaining;
+  return true;
 }

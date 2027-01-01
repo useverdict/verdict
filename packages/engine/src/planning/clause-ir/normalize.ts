@@ -1,4 +1,4 @@
-import { isComparisonPredicate } from "../comparisons.js";
+import { literalStorage } from "../storage.js";
 import { stringifyValues } from "@useverdict/values";
 import type { Condition, GroundTerm, Predicate, Rule, Term, Variable } from "../../types.js";
 
@@ -51,9 +51,7 @@ export function normalizeRule(rule: Rule, index: number): Clause[] {
     if (body.kind !== "and") return [[body]];
     const siblings = flatten(body);
     const groups = siblings.filter((c) => c.kind === "or").length;
-    const recursive = siblings.some(
-      (c) => c.kind === "predicate" && c.predicate.name === rule.head.name,
-    );
+
     const counts = new Map<string, number>();
     for (const child of siblings) {
       for (const name of names(child)) counts.set(name, (counts.get(name) ?? 0) + 1);
@@ -71,7 +69,7 @@ export function normalizeRule(rule: Rule, index: number): Clause[] {
         } else for (const arm of arms) arm.push(child);
         continue;
       }
-      const filter = !recursive ? literalGroup(child, siblings) : undefined;
+      const filter = literalGroup(child, siblings);
       if (filter) {
         for (const arm of arms) arm.push({ kind: "filter", filter });
         continue;
@@ -130,7 +128,7 @@ function foldAlternatives(
     if (branch.kind !== "predicate") return;
     const term = branch.predicate.terms[position];
     if (term.kind !== "constant" && term.kind !== "identity") return;
-    if (values.length && tag(term) !== tag(values[0])) return;
+    if (values.length && literalStorage(term).tag !== literalStorage(values[0]).tag) return;
     const key = stringifyValues(term);
     if (seen.has(key)) return;
     seen.add(key);
@@ -175,11 +173,6 @@ function selfContained(arm: Factor[], live: string[]): boolean {
   return [...needed].every((name) => bound.has(name));
 }
 
-function tag(value: GroundTerm): string {
-  if (value.kind === "identity") return `identity:${value.type}`;
-  return typeof value.value === "bigint" ? "number" : typeof value.value;
-}
-
 /** Only fold equalities that test an existing binding of one logical type. */
 function literalGroup(
   group: Extract<Condition, { kind: "or" }>,
@@ -197,7 +190,7 @@ function literalGroup(
       term &&
       (left.name !== term.name ||
         left.qualifier !== term.qualifier ||
-        tag(right) !== tag(values.values().next().value!))
+        literalStorage(right).tag !== literalStorage(values.values().next().value!).tag)
     )
       return;
     term = left;
@@ -267,4 +260,11 @@ function lower(
   for (const [position, term] of head.terms.entries())
     if (!available(term)) clause.unbound.push(position);
   return clause;
+}
+
+const comparisons = new Set(["eq", "neq", "gt", "gte", "lt", "lte"]);
+
+/** Returns whether the name denotes an engine comparison instead of a rule predicate. */
+export function isComparisonPredicate(name: string): boolean {
+  return comparisons.has(name);
 }
