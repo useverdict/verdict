@@ -238,6 +238,7 @@ function runPass(pass, compileError) {
     "--max-sql-bytes",
     "12000",
   ];
+  const oracle = ["--sql-oracle", "blood"];
   const inlineTargets = ["sqlgen-inline", "postgres-aot-specialized", "postgres-aot-shared"];
   const inlineWorkers = [
     ...worker("sqlgen-inline", "--inline-sql"),
@@ -246,6 +247,7 @@ function runPass(pass, compileError) {
   ];
   const campaign = (args, seeds, prove = true) => [
     ...args,
+    ...(args[0] === "level2" ? oracle : []),
     ...(args[0] === "negative" ? [] : gates),
     ...(prove && args[0] !== "negative" ? ["--include-prove"] : []),
     "--seeds",
@@ -314,14 +316,22 @@ function runPass(pass, compileError) {
       "scenarios-pg",
       "PostgreSQL scenarios",
       19,
-      ["scenarios", "--dialect", "pg", ...worker("postgres-mapped"), ...inlineWorkers, ...gates],
+      [
+        "scenarios",
+        "--dialect",
+        "pg",
+        ...worker("postgres-mapped"),
+        ...inlineWorkers,
+        ...gates,
+        ...oracle,
+      ],
       ["postgres-mapped", ...inlineTargets],
     ],
     [
       "scenarios-sqlite",
       "SQLite scenarios",
       19,
-      ["scenarios", "--dialect", "sqlite", ...worker("sqlite-mapped"), ...gates],
+      ["scenarios", "--dialect", "sqlite", ...worker("sqlite-mapped"), ...gates, ...oracle],
       ["sqlite-mapped"],
     ],
     [
