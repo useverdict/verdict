@@ -30,29 +30,38 @@ FROM
           "verdict_walk_0" AS "r2"
           JOIN "parents" AS "s3" ON "s3"."parent" COLLATE BINARY = "r2"."v1"
         WHERE
-          CASE typeof("s3"."child")
+          "s3"."child" >= ''
+          AND CASE typeof("s3"."child")
             WHEN 'text' THEN 1
             WHEN 'null' THEN 0
             ELSE json('')
           END
-          AND "s3"."parent" >= ''
           AND CASE typeof("s3"."parent")
             WHEN 'text' THEN 1
             WHEN 'null' THEN 0
             ELSE json('')
           END
       )
-    SELECT DISTINCT
-      "r4"."v1" AS "value"
+    SELECT
+      "value"
     FROM
-      "verdict_walk_0" AS "r4"
-    WHERE
-      "r4"."v0" = ?2
-      AND NOT (
-        (
+      (
+        SELECT DISTINCT
+          "r4"."v1" AS "value"
+        FROM
+          "verdict_walk_0" AS "r4"
+        WHERE
+          "r4"."v0" = ?2
+      )
+    EXCEPT
+    SELECT
+      "value"
+    FROM
+      (
+        SELECT
+          'blocked' AS "value"
+        WHERE
           'alice' = ?2
-          AND 'blocked' = "r4"."v1"
-        )
       )
   ) AS verdict_values
 -- Parameters: ["alice"]

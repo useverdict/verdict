@@ -32,10 +32,12 @@ describe("createSqlGenerator", () => {
       "view.sql",
       "SELECT d.id FROM docs d WHERE verdict.is_authorized(User($1), 'view', Document(d.id), correlated => true)",
     );
-    expect(sql.match(/"readers"/g)).toHaveLength(2);
-    expect(sql).not.toContain("verdict_shared");
-    expect(sql.match(/"rel_grant_\d+"\."doc"[^=]*= "d"\."id"/g)).toHaveLength(4);
-    expect(sql).toContain("NOT");
+    expect(sql.match(/"readers"/g)).toHaveLength(1);
+    expect(sql.match(/"editors"/g)).toHaveLength(1);
+    expect(sql).toContain("AS NOT MATERIALIZED");
+    expect(sql.match(/"r\d+"\."v1" = "d"\."id"/g)).toHaveLength(2);
+    expect(sql.match(/"r\d+"\."v0" = \$1::text/g)).toHaveLength(2);
+    expect(sql).toContain("EXCEPT");
   });
 
   it.each([

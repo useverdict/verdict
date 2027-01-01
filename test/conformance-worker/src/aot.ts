@@ -164,6 +164,9 @@ function configuration(bundle: SemanticBundle, mode: Mode) {
     const inputs: string[] = [];
     const terms = op.args.map((arg, j) => {
       if ("free" in arg) return arg.free + (arg.typeName ? ": " + toVdQualifier(arg.typeName) : "");
+      // The workload specifies the string domain at generation time. Keep
+      // these literals visible to specialization of recursive rule heads.
+      if (arg.bound.kind === "string") return JSON.stringify(arg.bound.value);
       const name = "input" + j;
       inputs.push(name);
       return name + ": " + toVdQualifier(groundValueType(arg.bound));
@@ -173,7 +176,7 @@ function configuration(bundle: SemanticBundle, mode: Mode) {
         name: "query" + i,
         query: `${op.predicate}(${terms.join(", ")})`,
         inputs,
-        mode: inputs.length === terms.length ? "check" : "query",
+        mode: op.args.every((arg) => "bound" in arg) ? "check" : "query",
       },
     ];
   });
@@ -209,7 +212,9 @@ async function execute(
   if (op.kind === "query") {
     const index = bundle.requests.flatMap((r) => r.operations).indexOf(op);
     const method = client["query" + index] as (...args: unknown[]) => Promise<unknown>;
-    const inputs = op.args.flatMap((arg) => ("bound" in arg ? [raw(arg.bound)] : []));
+    const inputs = op.args.flatMap((arg) =>
+      "bound" in arg && arg.bound.kind !== "string" ? [raw(arg.bound)] : [],
+    );
     const free = [...new Set(op.args.flatMap((arg) => ("free" in arg ? [arg.free] : [])))];
     const rows = await method(...inputs, options);
     if (!free.length) return { kind: "tuples", tuples: rows ? [[]] : [] };
@@ -273,12 +278,15 @@ async function execute(
         correlated: op.correlated,
         startParameter: 2,
       });
+      // The generated client can resolve an absent action at dispatch time.
+      // A constant false fragment has no candidate rows to read.
+      executed = true;
+      if (fragment.sql === "FALSE" && fragment.parameters.length === 0) continue;
       const ids = canonicalizeValues(
         op.candidateDomain.filter((v) => groundValueType(v) === type),
       ).map(raw);
       const sql = `SELECT c.id FROM unnest($1::${fragment.physicalType}[]) AS c(id) WHERE ${fragment.sql}`;
       const rows = await conn.query(sql, [ids, ...fragment.parameters]);
-      executed = true;
       matched.push(...rows.rows.map((row) => value(type, row.id)));
     }
     return executed ? { kind: "values", values: canonicalizeValues(matched) } : unavailable;
@@ -301,6 +309,11 @@ async function execute(
       };
     case "sql.enumerate": {
       const fragment = resource.sql.authorizedIds(actor, action, options);
+      if (
+        fragment.parameters.length === 0 &&
+        /^SELECT NULL::[a-z0-9]+ AS "?value"? WHERE FALSE$/i.test(fragment.sql)
+      )
+        return unavailable;
       const result = await conn.query(fragment.sql, [...fragment.parameters]);
       return {
         kind: "values",

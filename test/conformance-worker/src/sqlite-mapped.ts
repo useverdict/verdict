@@ -274,6 +274,7 @@ function evaluateOperation(
           physicalType,
         },
       );
+      if (Symbol.for("verdict.staticEmpty") in fragment) return { kind: "values", values: [] };
       const stmt = database.prepare(fragment.sql);
       stmt.setReadBigInts(true);
       statements.record(stmt.sourceSQL, fragment.parameters);

@@ -145,37 +145,9 @@ export function createPostgresStaticCompiler(
       ...(parameterizedPositions?.length ? { parameterizedPositions } : {}),
     });
     if (isFailure(prepared)) throw EngineError.fromFailure(prepared);
+    if (prepared.executable.precomputedRows?.length === 0 && request.projection)
+      return emptyStaticSql(request);
     return prepared.executable.sql;
-  }
-
-  function isRecursive(
-    query: Query,
-    request: PostgresStaticCompileRequest,
-    physical: PostgresPhysicalType,
-  ): boolean {
-    const shape: SqlCompositionShape = { kind: "enumerate", physicalType: physical };
-    const capabilities: PostgresCapabilities = {
-      ...baseCapabilities,
-      composition: shape,
-      staticInputs: request.staticInputs,
-      staticPolicyLiterals: request.policyLiterals,
-      key: JSON.stringify([baseCapabilities.key, shape, "static-check"]),
-    };
-    const captured = preparation.capture(
-      query,
-      request.runtime && Object.keys(request.runtime).length > 0
-        ? { runtimeBindings: request.runtime }
-        : undefined,
-      () => capabilities,
-    );
-    const context = preparation.stages.context({ ...captured.input, result: "bindings" });
-    if (isFailure(context)) throw EngineError.fromFailure(context);
-    const semantic = preparation.stages.semantic(context);
-    if (isFailure(semantic)) {
-      if (semantic.code === "unbound-output") return true;
-      throw EngineError.fromFailure(semantic);
-    }
-    return !!semantic.plan.clauses?.recursive.size;
   }
 
   function compile(request: PostgresStaticCompileRequest): string {
@@ -184,7 +156,6 @@ export function createPostgresStaticCompiler(
     if (
       (request.query.name === "authorize" || request.query.name === "allow") &&
       !hasMappedAllow &&
-      !request.projection &&
       !actionMayBeAllowed(preparation.policy, request.query)
     ) {
       return emptyStaticSql(request);
@@ -257,9 +228,7 @@ export function createPostgresStaticCompiler(
         ]);
       }
 
-      const recursive = isRecursive(request.query, request, outer.physical);
       if (
-        !recursive &&
         !request.correlated &&
         !request.outerRow &&
         !request.query.terms.some((term, i) => i !== outer.position && term.kind === "variable")

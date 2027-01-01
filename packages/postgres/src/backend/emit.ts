@@ -84,8 +84,13 @@ export function emitPostgres(
         return `${quote(expr.qualifier)}.${quote(expr.name)}`;
       case "alias":
         return `${render(expr.input)} AS ${quote(expr.name)}`;
-      case "cast":
-        return `${expr.input.op === "literal" ? render(expr.input) : `(${render(expr.input)})`}::${typeName(expr.physical)}`;
+      case "cast": {
+        const input = render(expr.input);
+        // PostgreSQL applies a cast before unary minus, including at the
+        // signed minimum where the positive magnitude would overflow.
+        const bare = expr.input.op === "literal" && !input.startsWith("-");
+        return `${bare ? input : `(${input})`}::${typeName(expr.physical)}`;
+      }
       case "nativeBound":
       case "orderedTimestamp": {
         const value = render(expr.input);
@@ -159,10 +164,14 @@ export function emitPostgres(
         return `LATERAL (${render(expr.body)}${expr.fence === false ? "" : " OFFSET 0"}) AS ${quote(expr.alias)}`;
       case "values":
         return `(VALUES ${expr.rows.map((row) => `(${row.map(render).join(", ")})`).join(", ")}) AS ${quote(expr.alias)}(${expr.columns.map(quote).join(", ")})`;
+      case "arrayItem":
+        return `(${render(expr.input)}::${typeName(expr.physical)}[])[1]`;
       case "arrayUnnest":
         return `unnest(${expr.columns.map((c) => `${render(c.input)}::${typeName(c.physical)}[]`).join(", ")}) AS ${quote(expr.alias)}(${expr.columns.map((c) => quote(c.name)).join(", ")})`;
       case "select":
         return select(expr.block);
+      case "except":
+        return `(${render(expr.allow)}) EXCEPT (${render(expr.deny)})`;
       case "compound":
         return compound(expr.arms, expr.distinct);
       case "recursive": {
@@ -248,9 +257,8 @@ export function emitPostgres(
           (cte) =>
             note(cte.label ?? cte.name) +
             quote(cte.name) +
-            "(" +
-            cte.columns.map(quote).join(", ") +
-            ") AS " +
+            (cte.columns.length ? "(" + cte.columns.map(quote).join(", ") + ")" : "") +
+            " AS " +
             (cte.materialized
               ? "MATERIALIZED "
               : cte.inlineHint && cte.body.op !== "recursive"
@@ -266,6 +274,11 @@ export function emitPostgres(
   }
   const body = withClause(plan.ctes, plan.recursive) + render(plan.body);
   if (plan.membership) {
+    if (
+      plan.body.op === "select" &&
+      plan.body.block.tests.some((t) => t.op === "literal" && t.value === false)
+    )
+      return "FALSE";
     const outer = options.inputs?.["query:2"] ?? options.inputs?.["query:0"];
     const ref = render(plan.membership);
     const value =

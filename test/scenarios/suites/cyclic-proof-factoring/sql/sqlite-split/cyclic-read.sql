@@ -173,7 +173,5 @@ WHERE
         AND "r16"."k1" = 16
     )
   )
-  AND ?1 IS NOT NULL
-  AND ?2 IS NOT NULL
 -- Parameters: ["u","start"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]

@@ -329,7 +329,7 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     request.query.name === "authorize" &&
     !hasMappedAllow &&
     !actionMayBeAllowed(assembly.policy, request.query, options);
-  let recursive = false;
+
   if (kind === "exists" || impossibleAction) {
     // Validate the free output before grounding it for correlated membership or
     // emitting a parameter-free denial for a statically absent action.
@@ -337,12 +337,15 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     if (isFailure(context)) throw EngineError.fromFailure(context);
     const semantic = assembly.stages.semantic(context);
     if (isFailure(semantic)) throw EngineError.fromFailure(semantic);
-    recursive = !!semantic.plan.clauses?.recursive.size;
   }
   verifyParameterLimit(startParameter - 1, target.limits.maxParameters);
   if (impossibleAction) return { kind: "empty" };
-  if (kind === "enumerate")
-    return { kind: "single", statement: prepare(request.query, enumeration) };
+  if (kind === "enumerate") {
+    const statement = prepare(request.query, enumeration);
+    return statement.executable.precomputedRows?.length === 0
+      ? { kind: "empty" }
+      : { kind: "single", statement };
+  }
 
   const type = resolveColumnType(request.qualifier, request.candidates, physicalType);
   const terms = request.query.terms.slice();
@@ -352,13 +355,7 @@ function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType
     request.actorColumn !== undefined ||
     request.table !== undefined;
   const traversal = options?.traversal;
-  if (
-    request.dialect === "postgres" &&
-    !request.withTable &&
-    !recursive &&
-    !forceCorrelated &&
-    traversal !== "actor"
-  ) {
+  if (!request.withTable && !forceCorrelated && traversal !== "actor") {
     const qualifier =
       type.kind === "identity" ? type.type : type.valueType === "number" ? "int" : type.valueType;
     terms[position] = { ...request.token, qualifier };
@@ -442,6 +439,9 @@ function assembleFragment<
           : dialect === "postgres"
             ? `SELECT NULL::${cast} AS ${column} WHERE FALSE`
             : `SELECT CAST(NULL AS ${cast}) AS ${column} WHERE FALSE`,
+      // The SQL remains composable for host queries. Direct consumers can
+      // evaluate a statically empty projection without opening a cursor.
+      [Symbol.for("verdict.staticEmpty")]: true,
       parameters: [],
       parameterOrigins: [],
       startParameter,

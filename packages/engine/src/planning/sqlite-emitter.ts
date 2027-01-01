@@ -44,6 +44,7 @@ export function emitSqlite(
     switch (x.op) {
       case "values":
         return `(SELECT ${x.columns.map((name, i) => `column${i + 1} AS ${quote(name)}`).join(", ")} FROM (VALUES ${x.rows.map((row) => `(${row.map(render).join(", ")})`).join(", ")})) AS ${quote(x.alias)}`;
+      case "arrayItem":
       case "arrayUnnest":
         throw new Error("SQLite requires a JSON context scan");
       case "arrayScan":
@@ -142,6 +143,13 @@ export function emitSqlite(
         return `(${render(x.body)}) AS ${quote(x.alias)}`;
       case "select":
         return select(x.block);
+      case "except":
+        const first = x.allow.op === "compound" ? x.allow.arms[0].body : x.allow;
+        if (first.op !== "select") throw new Error("Expected an authorization projection");
+        const columns = first.block.projection
+          .map((p) => (p.op === "alias" ? quote(p.name) : "1"))
+          .join(", ");
+        return `SELECT ${columns} FROM (${render(x.allow)}) EXCEPT SELECT ${columns} FROM (${render(x.deny)})`;
       case "compound":
         return compound(x.arms, x.distinct);
       case "recursive":
@@ -232,9 +240,8 @@ export function emitSqlite(
           return (
             label +
             quote(cte.name) +
-            "(" +
-            cte.columns.map(quote).join(", ") +
-            ") AS " +
+            (cte.columns.length ? "(" + cte.columns.map(quote).join(", ") + ")" : "") +
+            " AS " +
             (cte.inlineHint && cte.body.op !== "recursive" ? "NOT MATERIALIZED " : "") +
             "(" +
             render(cte.body) +
@@ -247,6 +254,20 @@ export function emitSqlite(
   }
   const body = withClause(plan.ctes, plan.recursive) + render(plan.body);
   if (plan.gates.length) return [...plan.gates.map(render), `EXISTS (${body})`].join(" AND ");
-  if (plan.membership) return `${render(plan.membership)} IN (${body})`;
+  if (plan.membership) {
+    if (
+      plan.body.op === "select" &&
+      plan.body.block.tests.some((t) => t.op === "literal" && t.value === false)
+    )
+      return "FALSE";
+    if (
+      plan.body.op === "select" &&
+      !plan.ctes.length &&
+      plan.body.block.from.length === 1 &&
+      plan.body.block.from[0].source.op === "table"
+    )
+      return `${render(plan.membership)} IN (${body})`;
+    return `EXISTS (SELECT 1 FROM (${body}) AS permitted WHERE permitted.value = ${render(plan.membership)})`;
+  }
   return plan.wrapExists ? `EXISTS (${body})` : body;
 }

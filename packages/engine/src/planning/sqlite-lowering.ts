@@ -109,7 +109,15 @@ export function createSqliteLowering(
     const derived = new Map<string, string>();
     const sources =
       layout.kind === "split-table" ? layout.tables.flatMap((t) => t.sources ?? []) : [];
-    const definitions = buildDefinitions({
+    const program = {
+      preserveAlternatives:
+        sources.length > 0 &&
+        plan.result.kind !== "proof" &&
+        (plan.result.kind === "check" ||
+          !!composition ||
+          !!shape.setOutput ||
+          shape.query.name === "authorize" ||
+          enumeration === "typed-set"),
       rules: plan.rules ?? rules,
       sources,
       context: definition.contextDeclarations?.map((d) => ({
@@ -127,7 +135,8 @@ export function createSqliteLowering(
         ),
       })),
       unrestrictedArity: true,
-    });
+    };
+    const definitions = buildDefinitions(program);
     const root = `${shape.query.name}/${shape.query.arity}`;
     if (!definitions.has(root))
       definitions.set(root, { ...shape.query, clauses: [], facts: [], sources: [], context: [] });
@@ -320,7 +329,20 @@ export function createSqliteLowering(
       kind: "ok",
       executable: {
         version: 1,
-        sql: compilerStage("lowering.sqlite-render", () => emitSqlite(sqlPlan, codec, derived)),
+        ...(sources.length &&
+        (!composition || composition.kind === "enumerate") &&
+        plan.result.kind !== "proof" &&
+        sqlPlan.body.op === "select" &&
+        sqlPlan.body.block.tests.some((t) => t.op === "literal" && t.value === false)
+          ? { precomputedRows: [] }
+          : {}),
+        sql: compilerStage("lowering.sqlite-render", () =>
+          composition?.kind === "exists" &&
+          sqlPlan.body.op === "select" &&
+          sqlPlan.body.block.tests.some((t) => t.op === "literal" && t.value === false)
+            ? "FALSE"
+            : emitSqlite(sqlPlan, codec, derived),
+        ),
         parameters,
         output: {
           result: plan.result,

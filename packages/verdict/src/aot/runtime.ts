@@ -50,6 +50,13 @@ export async function execCheck<C, T>(
   args: readonly unknown[],
   selection: PostgresConnectionSelection<C, T> = {},
 ): Promise<boolean> {
+  if (
+    template.sql === "SELECT FALSE AS result" &&
+    !template.comparisonValidation &&
+    !template.parameterOrigins.length &&
+    !args.length
+  )
+    return false;
   const rows = await execute(adapter, template, args, selection);
   if (rows.length === 0 && template.comparisonValidation) return false;
   if (rows.length !== 1 || typeof rows[0].result !== "boolean")

@@ -90,7 +90,7 @@ test("postgres-exists correlates recursive authorization before the outer limit"
       identity("User", "alice"),
       "read",
       column("d.id", "Document"),
-      { startParameter: 2 },
+      { startParameter: 2, correlated: true },
     );
     expect(fragment.sql).toContain("EXISTS (WITH RECURSIVE");
     const result = await db.query(
@@ -527,6 +527,7 @@ for (const scalar of [
         column("s.id", scalar.qualifier),
         {
           startParameter: set.nextParameter,
+          correlated: true,
         },
       );
       const sql = `SELECT s.id::text AS id FROM documents s JOIN (${set.sql}) AS allowed ON s.id = allowed.value
@@ -538,7 +539,7 @@ for (const scalar of [
       const explained = JSON.stringify(plan.rows);
       expect(explained).toMatch(/"Index Cond":"[^"]*child =/);
       expect(explained).toMatch(
-        /"Index Cond":"[^"]*resource =|"Hash Cond":"[^"]* = (?:grants|grants_row(?:_\d+)?)\.resource\)/,
+        /"Index Cond":"[^"]*resource =|"Hash Cond":"[^"]* = (?:grants|grants_row(?:_\d+)?)\.resource\)|"Join Filter":"\(rel_grant_\d+\.resource = w\d+\.node\)/,
       );
       expect(rows).toEqual(scalar.ids.map((id) => ({ id })));
     } finally {

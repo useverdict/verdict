@@ -4,20 +4,28 @@ SELECT
       1
     FROM
       "public"."project_documents" AS "rel_belongs_to_1"
-      JOIN "public"."project_roles" AS "rel_role_2" ON "rel_role_2"."project_id" = "rel_belongs_to_1"."project_id"
     WHERE
-      "rel_belongs_to_1"."document_id" = $2::text
-      AND "rel_role_2"."role" IN ('viewer'::text, 'editor'::text)
-      AND "rel_role_2"."actor_id" = $1::text
+      "rel_belongs_to_1"."project_id" IS NOT NULL
+      AND "rel_belongs_to_1"."document_id" = $2::text
+      AND EXISTS (
+        SELECT
+          1
+        FROM
+          "public"."project_roles" AS "rel_role_2"
+        WHERE
+          "rel_role_2"."actor_id" = $1::text
+          AND "rel_role_2"."project_id" = "rel_belongs_to_1"."project_id"
+          AND "rel_role_2"."role" IN ('viewer', 'editor')
+      )
       AND NOT (
         EXISTS (
           SELECT
             1
           FROM
-            "public"."document_blocks" AS "rel_blocked_3"
+            "public"."document_blocks" AS "rel_blocked_4"
           WHERE
-            "rel_blocked_3"."actor_id" = $1::text
-            AND "rel_blocked_3"."document_id" = $2::text
+            "rel_blocked_4"."actor_id" = $1::text
+            AND "rel_blocked_4"."document_id" = $2::text
         )
       )
   ) AS result

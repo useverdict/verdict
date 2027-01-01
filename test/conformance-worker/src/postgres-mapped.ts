@@ -400,6 +400,7 @@ async function evaluateOperation(
           physicalType,
         },
       );
+      if (Symbol.for("verdict.staticEmpty") in fragment) return { kind: "values", values: [] };
       const res = await conn.query(fragment.sql, [...fragment.parameters]);
       const domainForType = operation.candidateDomain.filter(
         (candidate) => groundValueType(candidate) === operation.resourceType,
@@ -453,6 +454,14 @@ async function inlineSql(
       "ids.sql",
       `SELECT ids.value FROM ${host} CROSS JOIN verdict.authorized_ids(${actor}, ${action(op.action)}, ${type}${globals}) AS ids`,
     );
+    // The static compiler emits a typed, parameter-free empty projection for
+    // an absent action. Its host wrapper has no rows to execute.
+    if (
+      /^SELECT ids\.value FROM \(VALUES \([^)]+\)\) AS request_inputs CROSS JOIN \(\s*SELECT NULL::[a-z0-9]+ AS "value"\s+WHERE FALSE\s*\) AS ids$/i.test(
+        sql,
+      )
+    )
+      return { kind: "values", values: [] };
     const result = await conn.query(sql, params);
     const values = result.rows.map((row) => decodePgCell(Object.values(row)[0], type));
     return {

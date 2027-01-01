@@ -98,7 +98,7 @@ test.each(["postgres", "sqlite"] as const)("inlines a shared mapped input on %s"
       ? createPostgresCompiler(definition, { sources: createFactSources(policy, "postgres") })
       : createSqliteCompiler(definition, { sources: createFactSources(policy, "sqlite") });
   const { sql } = compiler.compile(parseQuery('pair("a", "b")'), { result: "check" }).statements[0];
-  expect(sql).toMatch(/WITH "input\d+"\(/);
+  expect(sql).toMatch(/WITH "mapped_source_\d+"\(/);
   expect(sql).not.toContain('WITH "input1"');
   expect(sql).toContain("AS NOT MATERIALIZED");
 });

@@ -218,6 +218,5 @@ WHERE
         )
     )
   )
-  AND ?2 IS NOT NULL
 -- Parameters: ["alice","guide"]
 -- Parameter origins: [{"kind":"query-slot","querySlot":"query-slot:0","type":{"kind":"identity","type":"User"},"encodedComponent":"val"},{"kind":"query-slot","querySlot":"query-slot:2","type":{"kind":"identity","type":"Document"},"encodedComponent":"val"}]
