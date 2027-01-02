@@ -1,5 +1,13 @@
 /** Match only well-formed worker failures. Oracle and transport errors cannot be waived. */
 export function campaignIssue(suite, issue) {
+  if (suite.startsWith("invariants-")) {
+    const { worker: target, seed: seed_or_scenario, failure } = issue;
+    if (typeof failure?.reason !== "string" || !failure.reason) return;
+    const check_id = ["invariant", failure.request, failure.holds, failure.reason]
+      .filter((value) => value !== undefined)
+      .join("/");
+    return { target, suite, seed_or_scenario, check_id };
+  }
   if (suite.startsWith("frontend-")) {
     const match = /^(ts-lang|ts-treesitter) (\S+): (.*)$/.exec(issue);
     if (!match) return;
@@ -27,9 +35,10 @@ export function campaignIssue(suite, issue) {
 }
 
 /** Reconcile raw CLI failures against the exact cases each worker evaluated. */
-export function reconcileCampaign(suite, requested, summary, baseline, cases = []) {
+export function reconcileCampaign(suite, requested, summary, baseline, cases = [], workerName) {
   const frontend = suite.startsWith("frontend-");
-  const names = frontend ? ["ts-lang", "ts-treesitter"] : ["vdrt"];
+  const invariants = suite.startsWith("invariants-");
+  const names = invariants ? [workerName] : frontend ? ["ts-lang", "ts-treesitter"] : ["vdrt"];
   const diagnostics = [];
   let fatal =
     summary.completed !== requested ||
@@ -39,11 +48,13 @@ export function reconcileCampaign(suite, requested, summary, baseline, cases = [
     names.map((target) => [
       target,
       new Set(
-        frontend
-          ? cases
-              .filter((item) => target === "ts-lang" || item.syntaxOnlyCheck)
-              .map((item) => item.name)
-          : Array.from({ length: requested }, (_, i) => "scripts" + i),
+        invariants
+          ? cases.map((item) => item.seed)
+          : frontend
+            ? cases
+                .filter((item) => target === "ts-lang" || item.syntaxOnlyCheck)
+                .map((item) => item.name)
+            : Array.from({ length: requested }, (_, i) => "scripts" + i),
       ),
     ]),
   );
@@ -51,13 +62,13 @@ export function reconcileCampaign(suite, requested, summary, baseline, cases = [
   for (const issue of summary.issues) {
     const entry = campaignIssue(suite, issue);
     if (!entry || !evaluatedSeeds.get(entry.target)?.has(entry.seed_or_scenario)) {
-      diagnostics.push(issue);
+      diagnostics.push(invariants ? JSON.stringify(issue) : issue);
       fatal = true;
       continue;
     }
     const failed = failures.get(entry.target);
     if (failed.has(entry.seed_or_scenario)) {
-      diagnostics.push(issue);
+      diagnostics.push(invariants ? JSON.stringify(issue) : issue);
       fatal = true;
     }
     failed.set(entry.seed_or_scenario, entry.check_id);
