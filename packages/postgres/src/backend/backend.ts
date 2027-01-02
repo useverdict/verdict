@@ -7,6 +7,7 @@ import type {
 } from "@useverdict/engine";
 import {
   isRuntimePredicate,
+  contextDeclarations,
   buildDefinitions,
   linearizeClosure,
   specializeClauses,
@@ -137,7 +138,13 @@ export function createPostgresLowering(
           shape.query.name === "authorize"),
       rules,
       sources: capabilities.sources.filter((s) => !isRuntimePredicate(s.predicate)),
-      context: capabilities.contextDeclarations,
+      context: contextDeclarations(
+        {
+          ...definition,
+          contextDeclarations: capabilities.contextDeclarations ?? definition.contextDeclarations,
+        },
+        capabilities.contextFacts ?? [],
+      ),
       unrestrictedArity: true,
     };
     const definitions = buildDefinitions(program);
@@ -182,7 +189,10 @@ export function createPostgresLowering(
           outer,
           physical,
         })),
-        semantic.result.kind === "proof" ? undefined : context,
+        context,
+        definition,
+        semantic.result.kind === "proof",
+        !!shape.setOutput,
       ),
     );
     if (!linearizeClosure(clauses, context))
@@ -285,6 +295,10 @@ export function createPostgresLowering(
       membership: membership ? { op: "external", path: membership } : undefined,
       fragment: !membership && composition?.kind === "exists",
       distinct:
+        (!!definition.dataInvariants?.length &&
+          !!shape.setOutput &&
+          !composition &&
+          args.some((a) => a.variable)) ||
         composition?.kind === "enumerate" ||
         (!membership &&
           semantic.result.kind === "bindings" &&
@@ -333,6 +347,12 @@ export function createPostgresLowering(
     const parameters: ParameterReference<"text" | "uuid">[] = capabilities.staticInputs
       ? []
       : plan.origins.map((origin) => {
+          if (origin.startsWith("typed-context:")) {
+            const [predicate, tags, argumentPosition, arrayComponent] = JSON.parse(
+              origin.slice(14),
+            );
+            return { kind: "context-array", predicate, tags, argumentPosition, arrayComponent };
+          }
           if (origin.startsWith("context-array:")) {
             const [, id, pos, component] = origin.split(":");
             const slash = id.lastIndexOf("/");
@@ -366,7 +386,9 @@ export function createPostgresLowering(
       shape.setOutput &&
       !plan.validation &&
       !plan.membership &&
-      ((plan.body.op === "select" && plan.body.block.distinct) ||
+      ((definition.dataInvariants?.length && plan.body.op === "except") ||
+        clauses.uniqueProjection ||
+        (plan.body.op === "select" && plan.body.block.distinct) ||
         (plan.body.op === "compound" && plan.body.distinct))
         ? { distinctOutput: true }
         : {}),
@@ -391,6 +413,7 @@ export function createPostgresLowering(
             }
           : null,
       strategy,
+      optimizations: clauses.optimizations,
       diagnostics: [],
       decode:
         semantic.result.kind === "proof"

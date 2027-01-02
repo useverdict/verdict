@@ -62,6 +62,7 @@ export function createSqliteCompiler(
   return createQueryCompiler(
     createSqliteProgramPreparation(definition, runtimeOptions),
     getCapabilities,
+    (next) => createSqliteProgramPreparation(next, runtimeOptions),
   );
 }
 

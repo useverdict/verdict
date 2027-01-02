@@ -1,0 +1,63 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`matches the data-invariant scan and parameter shapes on postgres 1`] = `
+"-- self-join | params: 1
+SELECT EXISTS (SELECT 1 FROM "doc_org" AS "rel_doc_org_1" WHERE "rel_doc_org_1"."c1" IS NOT NULL AND "rel_doc_org_1"."c0" COLLATE "C" = $1::text) AS result
+
+-- deny | params: 1
+SELECT DISTINCT 'identity:Document' AS "t0_tag", 'a' AS "t0_value" FROM "admin" AS "rel_admin_1" WHERE "rel_admin_1"."c0" COLLATE "C" = $1::text
+
+-- partial | params: 1
+(SELECT 'identity:Document' AS "t0_tag", 'a' AS "t0_value" FROM "admin" AS "rel_admin_1" WHERE "rel_admin_1"."c0" COLLATE "C" = $1::text
+UNION ALL
+SELECT 'identity:Document' AS "t0_tag", 'a' AS "t0_value" FROM "guest" AS "rel_guest_2" WHERE "rel_guest_2"."c0" COLLATE "C" = $1::text) EXCEPT (SELECT 'identity:Document' AS "t0_tag", 'a' AS "t0_value" FROM "contractor" AS "rel_contractor_3" WHERE "rel_contractor_3"."c0" COLLATE "C" = $1::text)
+
+-- implication | params: 1
+SELECT EXISTS (SELECT 1 FROM "member" AS "rel_member_1" WHERE "rel_member_1"."c0" COLLATE "C" = $1::text) AS result
+
+-- present | params: 1
+SELECT EXISTS (SELECT 1 FROM "doc_org" AS "rel_doc_org_1" WHERE "rel_doc_org_1"."c1" IS NOT NULL AND "rel_doc_org_1"."c0" COLLATE "C" = $1::text) AS result
+
+-- absent | params: 2
+SELECT EXISTS (SELECT 1 FROM "doc_org" AS "rel_doc_org_1" JOIN unnest($2::text[]) AS "a2"("v0") ON "a2"."v0" COLLATE "C" = "rel_doc_org_1"."c1" WHERE "rel_doc_org_1"."c0" COLLATE "C" = $1::text) AS result
+
+-- distinct-elide | params: 0
+SELECT 'identity:Document' AS "t0_tag", "rel_document_1"."c0" AS "t0_value" FROM "document" AS "rel_document_1" JOIN "link" AS "rel_link_2" ON "rel_link_2"."c1" COLLATE "C" = "rel_document_1"."c0" WHERE "rel_link_2"."c0" IS NOT NULL
+
+-- duplicate-rows | params: 0
+SELECT DISTINCT 'identity:Document' AS "t0_tag", "rel_document_1"."c0" AS "t0_value" FROM "document" AS "rel_document_1" JOIN "link" AS "rel_link_2" ON "rel_link_2"."c1" COLLATE "C" = "rel_document_1"."c0" WHERE "rel_link_2"."c0" IS NOT NULL
+
+-- undetermined-key | params: 0
+SELECT DISTINCT "verdict_distinct_bindings".* FROM (SELECT 'identity:Document' AS "t0_tag", "rel_document_1"."c0" AS "t0_value" FROM "document" AS "rel_document_1" JOIN "link" AS "rel_link_2" ON "rel_link_2"."c1" COLLATE "C" = "rel_document_1"."c0" WHERE "rel_link_2"."c0" IS NOT NULL) AS "verdict_distinct_bindings""
+`;
+
+exports[`matches the data-invariant scan and parameter shapes on sqlite 1`] = `
+"-- self-join | params: 1
+SELECT 1 FROM "main"."doc_org" AS "s1" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND CASE typeof("s1"."c1") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s1"."c0" COLLATE BINARY = ?1
+
+-- deny | params: 1
+SELECT DISTINCT -1 AS "t0_typeCode", 'a' AS "t0_val" FROM "main"."admin" AS "s1" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s1"."c0" COLLATE BINARY = ?1
+
+-- partial | params: 1
+SELECT "t0_typeCode", "t0_val" FROM (SELECT -1 AS "t0_typeCode", 'a' AS "t0_val" FROM "main"."admin" AS "s1" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s1"."c0" COLLATE BINARY = ?1
+UNION ALL
+SELECT -1 AS "t0_typeCode", 'a' AS "t0_val" FROM "main"."guest" AS "s2" WHERE "s2"."c0" >= '' AND CASE typeof("s2"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s2"."c0" COLLATE BINARY = ?1) EXCEPT SELECT "t0_typeCode", "t0_val" FROM (SELECT -1 AS "t0_typeCode", 'a' AS "t0_val" FROM "main"."contractor" AS "s3" WHERE "s3"."c0" >= '' AND CASE typeof("s3"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s3"."c0" COLLATE BINARY = ?1)
+
+-- implication | params: 1
+SELECT 1 FROM "main"."member" AS "s1" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s1"."c0" COLLATE BINARY = ?1
+
+-- present | params: 1
+SELECT 1 FROM "main"."doc_org" AS "s1" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND CASE typeof("s1"."c1") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s1"."c0" COLLATE BINARY = ?1
+
+-- absent | params: 2
+SELECT 1 FROM "main"."doc_org" AS "s1" CROSS JOIN json_each(?1) AS "a2" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND CASE typeof("s1"."c1") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s1"."c0" COLLATE BINARY = ?2 AND CASE WHEN ("a2".value ->> 0) = 3 THEN CAST(("a2".value ->> 1) AS INTEGER) ELSE ("a2".value ->> 1) END = "s1"."c1"
+
+-- distinct-elide | params: 0
+SELECT 16 AS "t0_typeCode", "s1"."c0" AS "t0_val" FROM "main"."document" AS "s1" JOIN "main"."link" AS "s2" ON "s2"."c1" COLLATE BINARY = "s1"."c0" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND CASE typeof("s2"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s2"."c1" >= '' AND CASE typeof("s2"."c1") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END
+
+-- duplicate-rows | params: 0
+SELECT DISTINCT 16 AS "t0_typeCode", "s1"."c0" AS "t0_val" FROM "main"."document" AS "s1" JOIN "main"."link" AS "s2" ON "s2"."c1" COLLATE BINARY = "s1"."c0" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND CASE typeof("s2"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s2"."c1" >= '' AND CASE typeof("s2"."c1") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END
+
+-- undetermined-key | params: 0
+SELECT DISTINCT "verdict_distinct_bindings".* FROM (SELECT 16 AS "t0_typeCode", "s1"."c0" AS "t0_val" FROM "main"."document" AS "s1" JOIN "main"."link" AS "s2" ON "s2"."c1" COLLATE BINARY = "s1"."c0" WHERE "s1"."c0" >= '' AND CASE typeof("s1"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND CASE typeof("s2"."c0") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END AND "s2"."c1" >= '' AND CASE typeof("s2"."c1") WHEN 'text' THEN 1 WHEN 'null' THEN 0 ELSE json('') END) AS "verdict_distinct_bindings""
+`;

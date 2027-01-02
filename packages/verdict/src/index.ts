@@ -1,3 +1,4 @@
+import type { ContextModes } from "@useverdict/engine";
 import { rejectRuntimeConstantOverrides } from "@useverdict/engine";
 export { createPostgresSqlCompiler } from "@useverdict/postgres";
 export type {
@@ -96,6 +97,7 @@ export type VerdictCompilationClient<
   P extends VerdictCompilationProgram,
   Profile extends ValidationProfile,
 > = Pick<P, "compile"> &
+  Pick<P, Extract<keyof P, "auditInvariant">> &
   (Profile extends "authorization"
     ? P extends { compileSql: (...args: never[]) => infer F }
       ? { readonly sql: SqlMethods<Extract<F, CompositionFragment>> }
@@ -148,6 +150,7 @@ export function createClient<
   Profile extends ValidationProfile,
 >(options: {
   readonly program: string;
+  readonly contextModes?: ContextModes;
   readonly profile: Profile;
   readonly key?: string;
   readonly backend: Backend<P, S, O, A>;
@@ -170,7 +173,15 @@ export function createClient<
   );
   const document = compileProgram(
     { ...parsed.program, comments: nonDirectiveComments },
-    { profile, sources },
+    {
+      profile,
+      sources,
+      ...(options.backend.capabilities.facts === "writable" &&
+        !parsed.program.database &&
+        parsed.program.factDeclarations.some((d) =>
+          d.annotations?.some((a) => a.kind === "context"),
+        ) && { hostMode: "managed" as const }),
+    },
     undefined,
     options.program,
   );
@@ -203,6 +214,8 @@ export function createClient<
       key: options.key,
       runtimeConstants: document.runtimeConstants,
       contextDeclarations: document.contextDeclarations,
+      dataInvariants: document.dataInvariants,
+      contextModes: options.contextModes,
       rules,
     },
     options.runtimeOptions,
@@ -219,7 +232,14 @@ export function createClient<
       if (profile === "authorization") validateAuthorizationContextFacts(request?.contextFacts);
       return prepared.compile(query, request);
     };
-    return Object.freeze({ compile, ...sql }) as unknown as VerdictClientFor<P, Profile>;
+    return Object.freeze({
+      compile,
+      ...sql,
+      ...("auditInvariant" in prepared &&
+        typeof prepared.auditInvariant === "function" && {
+          auditInvariant: prepared.auditInvariant.bind(prepared),
+        }),
+    }) as unknown as VerdictClientFor<P, Profile>;
   }
 
   type ExecutionProgram = Extract<P, VerdictProgram>;
@@ -255,7 +275,13 @@ export function createClient<
       program,
       (rules) =>
         options.backend.evaluator.createProgram(
-          { rules, runtimeConstants: document.runtimeConstants },
+          {
+            rules,
+            runtimeConstants: document.runtimeConstants,
+            contextDeclarations: document.contextDeclarations,
+            dataInvariants: document.dataInvariants,
+            contextModes: options.contextModes,
+          },
           options.runtimeOptions,
         ) as ExecutionProgram,
       rules,

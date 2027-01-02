@@ -342,6 +342,7 @@ export type { PhysicalType, ProofTerm } from "./planning/sql-plan.js";
 
 export { expandRuntimeRules } from "./runtime-context.js";
 
+export { contextShape, contextDeclarations } from "./planning/invariant.js";
 export { createSqliteLowering } from "./planning/sqlite-lowering.js";
 export type {
   SqliteLoweringOptions,

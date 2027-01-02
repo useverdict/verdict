@@ -1,3 +1,5 @@
+import type { Assumption } from "../public-contract.js";
+import type { Optimization } from "./invariant.js";
 import type { FactSource } from "../fact-source.js";
 import type { SqlCompositionShape } from "../sql-composition.js";
 import type { Bindings, Fact, GroundTerm, Query, Rule, Term } from "../types.js";
@@ -208,6 +210,7 @@ export type TraceEvidence = {
   readonly roots: readonly string[];
   readonly nodes: readonly {
     readonly id: string;
+    readonly assumption?: Assumption;
     /** Original program occurrence, when the selected claim has one. */
     readonly sourceId?: string;
     readonly status: "matched" | "failed";
@@ -293,6 +296,7 @@ export type Decode<B extends SqlBackendTypes = SqliteBackendTypes> = (input: {
 
 export type Executable<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly version: ContractVersion;
+  readonly optimizations?: readonly Optimization[];
   readonly sql: string;
   /** The backend already applies DISTINCT at the outermost projection. */
   readonly distinctOutput?: boolean;

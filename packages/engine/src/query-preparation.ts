@@ -1,3 +1,6 @@
+import type { Condition, ContextModes, Rule } from "./index.js";
+import type { Optimization } from "./planning/invariant.js";
+import { contextShape, invariantContexts } from "./planning/invariant.js";
 import { specialize, specializeSource } from "./planning/query.js";
 import type { ClauseProgram, Immutable, PredicateKey, Diagnostic } from "./planning/query-types.js";
 import type { SqlPreparationStages, SqlRuntimeInput } from "./planning/execution/execute.js";
@@ -32,6 +35,7 @@ export type CompilationOptions = EvaluationOptions & {
 
 /** SQL inspection retains effective inputs and backend capabilities without execution handles. */
 export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
+  readonly optimizations?: readonly Optimization[];
   readonly target: B["capabilities"];
   readonly invocation: Query;
   readonly result: "check" | "bindings";
@@ -46,6 +50,7 @@ export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
 
 /** Policy-owned preparation and request capture, with no executor dependency. */
 export type ProgramPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = {
+  readonly definition: ProgramDefinition;
   readonly policy: ClauseProgram;
   readonly runtimeConstants?: readonly string[];
   readonly runtimeDependencies: (query: Query) => readonly string[];
@@ -66,6 +71,7 @@ export type QueryCompiler<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly runtimeDependencies: (query: Query) => readonly string[];
   readonly sourceDependencies: (query: Query) => readonly PredicateKey[];
   readonly compile: (query: Query, options?: CompilationOptions) => SqlCompilation<B>;
+  readonly auditInvariant: (id: string, options?: EvaluationOptions) => SqlCompilation<B>;
 };
 
 /**
@@ -97,6 +103,7 @@ export function createProgramPreparation<B extends SqlBackendTypes>(
     options,
   );
   return {
+    definition,
     policy,
     runtimeConstants,
     runtimeDependencies: requiredInputs,
@@ -132,10 +139,72 @@ export function createProgramPreparation<B extends SqlBackendTypes>(
 export function createQueryCompiler<B extends SqlBackendTypes>(
   preparation: ProgramPreparation<B>,
   getCapabilities: () => B["capabilities"],
+  prepare?: (definition: ProgramDefinition) => ProgramPreparation<B>,
 ): QueryCompiler<B> {
   const check = createCheckPreparation(preparation.stages);
   return {
     runtimeDependencies: preparation.runtimeDependencies,
+    auditInvariant(id, options) {
+      if (!prepare) throw new Error("Invariant audits require a database compiler");
+      const definition = preparation.definition;
+      const items = definition.dataInvariants?.filter((a) => a.source.id === id);
+      if (!id || !items?.length) throw new Error("Unknown data invariant " + id);
+      const contexts = invariantContexts(definition, items);
+      if (
+        !contexts.length &&
+        (options?.contextFacts?.length || Object.keys(definition.contextModes ?? {}).length)
+      )
+        throw new Error("Table-only invariant audit requires empty context");
+      const modes = Object.fromEntries(
+        contexts.map((d) => [d.predicate + "/" + d.terms.length, "present"]),
+      ) as ContextModes;
+      if (
+        contexts.some((d) => {
+          const mode =
+            definition.contextModes?.[d.predicate + "/" + d.terms.length] ??
+            definition.contextModes?.[d.predicate];
+          return mode === "absent" || (definition.templateOnly && mode !== "present");
+        })
+      )
+        throw new Error("Context-dependent invariant requires contextFacts for audit");
+      contextShape(
+        { ...definition, contextDeclarations: contexts, contextModes: modes },
+        options?.contextFacts ?? [],
+      );
+      const inverse: Record<string, string> = {
+        eq: "neq",
+        neq: "eq",
+        lt: "gte",
+        lte: "gt",
+        gt: "lte",
+        gte: "lt",
+      };
+      const rules: Rule[] = items.map((item) => {
+        const conditions: Condition[] = item.premise.map(({ predicate, negated }) =>
+          negated
+            ? { kind: "not", condition: { kind: "predicate", predicate } }
+            : { kind: "predicate", predicate },
+        );
+        for (const predicate of item.conclusion) {
+          if (item.negative) conditions.push({ kind: "predicate", predicate });
+          else if (inverse[predicate.name])
+            conditions.push({
+              kind: "predicate",
+              predicate: { ...predicate, name: inverse[predicate.name] },
+            });
+          else conditions.push({ kind: "not", condition: { kind: "predicate", predicate } });
+        }
+        return {
+          head: { name: "vd_audit", terms: [{ kind: "constant", value: 1 }] },
+          body: { kind: "and", conditions },
+        };
+      });
+      const audit = prepare({ ...definition, rules, dataInvariants: [], audit: true });
+      return createQueryCompiler(audit, getCapabilities).compile(
+        { name: "vd_audit", terms: [{ kind: "variable", name: "v0" }] },
+        options,
+      );
+    },
     sourceDependencies(query) {
       const selected = specializeSource(preparation.policy, { query, result: "bindings" });
       if (selected.kind !== "ok")
@@ -157,6 +226,9 @@ export function createQueryCompiler<B extends SqlBackendTypes>(
             });
       if (isFailure(prepared)) throw EngineError.fromFailure(prepared);
       return {
+        ...(prepared.executable.optimizations?.length && {
+          optimizations: structuredClone(prepared.executable.optimizations),
+        }),
         target: structuredClone(captured.input.capabilities),
         invocation: captured.query,
         result,

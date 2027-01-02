@@ -14,8 +14,9 @@ export function expandVariants(
   program: ReadonlyMap<string, Definition>,
   root: string,
   context: readonly { name: string; tags: readonly string[] }[] = [],
+  typedContext = false,
 ): ReadonlyMap<string, Definition> {
-  if (![...program.values()].some((def) => def.sources.length)) return program;
+  if (!typedContext && ![...program.values()].some((def) => def.sources.length)) return program;
   const variants = new Map<string, Variant[]>();
   let size = 0;
   function variant(key: string, tags: Signature): Variant {

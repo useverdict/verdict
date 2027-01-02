@@ -1,3 +1,6 @@
+import type { Optimization } from "../invariant.js";
+import { optimizeInvariants, uniqueProjection } from "../invariant.js";
+import type { ProgramDefinition } from "../../public-contract.js";
 import { expandVariants } from "./variants.js";
 
 import { stringifyValues } from "@useverdict/values";
@@ -19,6 +22,10 @@ export type Demand = {
 };
 export type ClausePlan = {
   root: string;
+  uniqueProjection?: boolean;
+  audit?: boolean;
+  hasInvariants?: boolean;
+  optimizations?: Optimization[];
   original?: ReadonlyMap<string, Definition>;
   order: Definition[];
   definitions: Map<string, Definition>;
@@ -36,10 +43,28 @@ export function specializeClauses(
   root: string,
   input: Demand[],
   context?: readonly { name: string; tags: readonly string[] }[],
+  policy?: ProgramDefinition,
+  proof = false,
+  setOutput = false,
 ): ClausePlan {
   const originalProgram = program;
   const mappedSet = context && [...program.values()].some((d) => d.sources.length);
-  program = expandVariants(program, root, context);
+  const typedContext = policy?.contextDeclarations?.some((d, i, all) =>
+    all
+      .slice(0, i)
+      .some((other) => other.predicate === d.predicate && other.terms.length === d.terms.length),
+  );
+  program = expandVariants(program, root, context, typedContext);
+  const optimizations = policy?.dataInvariants?.length
+    ? optimizeInvariants(program, policy, context ?? [], root)
+    : [];
+  const unique =
+    setOutput &&
+    !!policy?.dataInvariants?.length &&
+    !proof &&
+    input.some((d) => d.slot === undefined && !d.literal && !d.outer) &&
+    root !== "authorize/3" &&
+    uniqueProjection(program, policy, context ?? [], root, optimizations);
   const layouts = planStorage(program);
   const definitions = new Map<string, Definition>();
   const demands = new Map<string, Demand[]>();
@@ -83,7 +108,7 @@ export function specializeClauses(
         joins: c.joins.map((j) => ({ ...j })),
         tests: c.tests.map((t) => ({ ...t })),
       };
-      if (context) {
+      if (context && !proof) {
         const bound = bindings(clause, demand, layouts);
         if (!foldLiteralJoins(clause, originalProgram, (term) => constraint(term, bound), context))
           return [];
@@ -148,6 +173,10 @@ export function specializeClauses(
   }
   return {
     root: selected,
+    optimizations,
+    audit: policy?.audit,
+    hasInvariants: !!policy?.dataInvariants?.length,
+    uniqueProjection: unique,
     original: originalProgram,
     definitions,
     order,

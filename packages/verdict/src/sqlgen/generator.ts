@@ -96,6 +96,7 @@ export function createSqlGenerator(config: SqlGeneratorConfig): SqlGenerator {
       rules,
       contextDeclarations: compiled.contextDeclarations,
       runtimeConstants: compiled.runtimeConstants,
+      dataInvariants: compiled.dataInvariants,
     },
     {
       sources,
