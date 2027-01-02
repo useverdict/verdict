@@ -1,4 +1,4 @@
-import { replaySeeds, scenarios } from "@useverdict/conformance";
+import { generateInvariantCases, replaySeeds, scenarios } from "@useverdict/conformance";
 import { spawnSync, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -224,8 +224,8 @@ function runSuite(id, label, requested, args, names, compileError) {
   ];
 }
 
-// The frontend and scripts commands return issue lists instead of per-worker scores.
-function runCampaign(id, label, requested, args, cases, compileError) {
+// Campaigns report individual failures instead of per-worker scores.
+function runCampaign(id, label, requested, args, cases, compileError, target) {
   console.log("\n==> " + label + " (" + requested + " requested)");
   const start = performance.now();
   const result = compileError
@@ -239,13 +239,25 @@ function runCampaign(id, label, requested, args, cases, compileError) {
   let summary;
   try {
     summary = JSON.parse(result.stdout);
+    if (args[0] === "invariants") {
+      if (
+        summary.cases !== requested ||
+        !Number.isSafeInteger(summary.passed) ||
+        summary.passed < 0 ||
+        summary.passed + summary.failures.length !== requested ||
+        summary.fatal !== Boolean(summary.failures.length)
+      )
+        throw new Error("Invalid invariant result");
+      summary.completed = summary.cases;
+      summary.issues = summary.failures;
+    }
     if (!Array.isArray(summary.issues) || result.status !== Number(summary.fatal))
       throw new Error("Invalid campaign result or exit status");
   } catch (error) {
     diagnostics.push(String(error));
     summary = { completed: 0, issues: [], fatal: true };
   }
-  const scores = reconcileCampaign(id, requested, summary, baseline, cases);
+  const scores = reconcileCampaign(id, requested, summary, baseline, cases, target);
   const fatal = scores.fatal || !!result.error || !!result.signal;
   const targets = scores.targets.map((target) => ({ ...target, suiteId: id, suiteLabel: label }));
   return {
@@ -290,7 +302,12 @@ function runPass(pass, compileError) {
     "--max-sql-bytes",
     "12000",
   ];
-  const oracle = ["--sql-oracle", "blood"];
+  const oracle = [
+    "--sql-oracle",
+    "blood",
+    "--sql-oracle-release",
+    "test/conformance-worker/verdict-blood-v0.0.10.json",
+  ];
   const inlineTargets = ["sqlgen-inline", "postgres-aot-specialized", "postgres-aot-shared"];
   const inlineWorkers = [
     ...worker("sqlgen-inline", "--inline-sql"),
@@ -449,6 +466,38 @@ function runPass(pass, compileError) {
         args,
         frontendCases,
         compileError,
+      ),
+    );
+  }
+  const invariantSeeds = full ? 100 : 25;
+  for (const [dialect, level, target] of [
+    ["pg", 1, "postgres-1to1"],
+    ["pg", 2, "postgres-mapped"],
+    ["sqlite", 1, "sqlite-split"],
+    ["sqlite", 2, "sqlite-mapped"],
+  ]) {
+    const id = "invariants-" + dialect + "-" + level;
+    if (!enabled(id)) continue;
+    const cases = generateInvariantCases({ dialect, level, seeds: invariantSeeds });
+    const args = [
+      "invariants",
+      "--dialect",
+      dialect,
+      "--level",
+      String(level),
+      "--seeds",
+      String(invariantSeeds),
+      ...worker(target),
+    ];
+    suites.push(
+      runCampaign(
+        id,
+        "Invariants " + dialect + " level " + level,
+        cases.length,
+        args,
+        cases,
+        compileError,
+        target,
       ),
     );
   }

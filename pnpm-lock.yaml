@@ -179,8 +179,8 @@ importers:
         specifier: ^8.15.5
         version: 8.23.1
       '@useverdict/conformance':
-        specifier: 0.7.0
-        version: 0.7.0(@useverdict/oracle@0.3.0)
+        specifier: 0.8.0
+        version: 0.8.0(@useverdict/oracle@0.4.0)
       '@useverdict/engine':
         specifier: workspace:*
         version: link:packages/engine
@@ -191,8 +191,8 @@ importers:
         specifier: workspace:*
         version: link:packages/language
       '@useverdict/oracle':
-        specifier: 0.3.0
-        version: 0.3.0
+        specifier: 0.4.0
+        version: 0.4.0
       '@useverdict/postgres':
         specifier: workspace:*
         version: link:packages/postgres
@@ -1378,15 +1378,15 @@ packages:
   '@types/pg@8.23.1':
     resolution: {integrity: sha512-fKVHpikPdg4GKks3JuLEhvwSyvwzF23hnabPy6DD8ljVbC7+6J5dQzdv4arV6jqq57djnMgs1HKBxX4P8aBI3A==}
 
-  '@useverdict/conformance@0.7.0':
-    resolution: {integrity: sha512-jS7xymD/JaM2A7u9peL5sf8pUx1oPFooblC3NGh5C1SGzpJg2xIxaRDEpknETwWz41J1LQD+HcREZdfWOiThmQ==}
+  '@useverdict/conformance@0.8.0':
+    resolution: {integrity: sha512-dbMvxksUTeDDbUNNkExkTUJDBfq70RSR7cjGRGbgGDxmWzVAMTlmg7EQ+PJfpZSJMib83YQ5YBfB4cs9GYlCQw==}
     engines: {node: '>=24'}
     hasBin: true
     peerDependencies:
-      '@useverdict/oracle': ^0.3.0
+      '@useverdict/oracle': ^0.4.0
 
-  '@useverdict/oracle@0.3.0':
-    resolution: {integrity: sha512-PvNtvxaTPxSeDVzdFyixyrVLRhLZTSY8jU8I7Hb467TvYYKpjWedFzmELkCcwqr2x4xBgNXks4fZgRwrZmfC5g==}
+  '@useverdict/oracle@0.4.0':
+    resolution: {integrity: sha512-N1Qm5jQVNmoBtFvDLVthxvf9rmjIAcmOyeSCsqrttUzYg//CR4vZMnxaAtrjzVqdB7FsQ80h057a7coTV6926w==}
     engines: {node: '>=24'}
     hasBin: true
 
@@ -2701,11 +2701,11 @@ snapshots:
       pg-protocol: 1.16.1
       pg-types: 2.2.0
 
-  '@useverdict/conformance@0.7.0(@useverdict/oracle@0.3.0)':
+  '@useverdict/conformance@0.8.0(@useverdict/oracle@0.4.0)':
     dependencies:
-      '@useverdict/oracle': 0.3.0
+      '@useverdict/oracle': 0.4.0
 
-  '@useverdict/oracle@0.3.0': {}
+  '@useverdict/oracle@0.4.0': {}
 
   '@vitest/expect@4.1.12':
     dependencies:

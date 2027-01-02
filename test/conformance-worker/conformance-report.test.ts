@@ -409,6 +409,34 @@ it("finds a pre-0.7.0 baseline and accepts a complete 0.7.0 smoke artifact", asy
   expect(await readArtifact(makeApi(zipSmokeReport(current)), 1)).toEqual(current);
 });
 
+it("requires both invariant dialects and both levels in 0.8.0 smoke artifacts", async () => {
+  const current = smokeReport(7, true);
+  for (const [dialect, targets] of [
+    ["pg", ["postgres-1to1", "postgres-mapped"]],
+    ["sqlite", ["sqlite-split", "sqlite-mapped"]],
+  ] as const) {
+    for (const [index, target] of targets.entries()) {
+      const id = "invariants-" + dialect + "-" + (index + 1);
+      const suite = structuredClone(current.suites.find((s) => s.id === "scripts")!);
+      Object.assign(suite, { id, label: id, requested: 55, completed: 55 });
+      Object.assign(suite.targets[0], {
+        suiteId: id,
+        suiteLabel: id,
+        target,
+        requested: 55,
+        completed: 55,
+        passed: 55,
+      });
+      current.suites.push(suite);
+    }
+  }
+  expect(await readArtifact(makeApi(zipSmokeReport(current)), 1)).toEqual(
+    buildConformanceReport(current),
+  );
+  current.suites.pop();
+  expect(await readArtifact(makeApi(zipSmokeReport(current)), 1)).toBeNull();
+});
+
 it("rejects incomplete or unknown campaign sets and mismatched campaign targets or counts", async () => {
   const partial = smokeReport(7, true);
   partial.suites.pop();
@@ -603,4 +631,40 @@ it("distinguishes frontend acceptance failures from metadata changes and unrecog
       cases,
     ).fatal,
   ).toBe(true);
+});
+
+it("matches invariant failures by worker, seed, request, invariant state and reason", async () => {
+  const { reconcileCampaign } = await import("./campaigns.mjs");
+  const suite = "invariants-pg-1";
+  const target = "postgres-1to1";
+  const seed = "invariant-1-showcase-valid";
+  const issue = {
+    worker: target,
+    seed,
+    failure: { request: "active", holds: true, reason: "Invalid result authorization" },
+  };
+  const baseline = [
+    {
+      suite,
+      target,
+      seed_or_scenario: seed,
+      check_id: "invariant/active/true/Invalid result authorization",
+    },
+  ];
+  const reconcile = (issues: unknown[]) =>
+    reconcileCampaign(
+      suite,
+      1,
+      { completed: 1, fatal: !!issues.length, issues },
+      baseline,
+      [{ seed }],
+      target,
+    );
+  expect(reconcile([issue])).toMatchObject({
+    fatal: false,
+    targets: [{ knownFailed: 1, newFailed: 0 }],
+  });
+  expect(reconcile([{ ...issue, failure: { ...issue.failure, holds: false } }]).fatal).toBe(true);
+  expect(reconcile([]).fatal).toBe(true);
+  expect(reconcile([issue, issue]).fatal).toBe(true);
 });

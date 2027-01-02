@@ -769,6 +769,14 @@ export async function readArtifact(api, runId) {
         "scripts-mutable-rules": [fixed(25), "vdrt"],
       });
     }
+    if (report.suites.length > Object.keys(expected).length) {
+      Object.assign(expected, {
+        "invariants-pg-1": [fixed(55), "postgres-1to1"],
+        "invariants-pg-2": [fixed(55), "postgres-mapped"],
+        "invariants-sqlite-1": [fixed(55), "sqlite-split"],
+        "invariants-sqlite-2": [fixed(55), "sqlite-mapped"],
+      });
+    }
     return report.mode === "smoke" &&
       report.suites.length === Object.keys(expected).length &&
       Object.entries(expected).every(([id, [count, ...names]]) =>
