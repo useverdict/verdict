@@ -92,6 +92,23 @@ export class DocumentState {
   /** Explain file-wide assumptions only when hovering over their keyword. */
   getHover(position: Position): Hover | null {
     for (const statement of this.tree.rootNode.namedChildren) {
+      if (statement.type === "data_invariant") {
+        for (const child of statement.children) {
+          if (child.type !== "@data_invariant" && child.type !== "assume") continue;
+          const { row, column } = child.startPosition;
+          if (
+            position.line === row &&
+            position.character >= column &&
+            position.character < column + child.text.length
+          ) {
+            return {
+              contents:
+                "@data_invariant declares a guarantee about your data that Verdict relies on to rewrite and optimize compiled queries. Because Verdict does not enforce it at runtime, your application or database must uphold it for results to remain correct.",
+            };
+          }
+        }
+        continue;
+      }
       if (statement.type !== "assume_statement") continue;
       const { row, column } = statement.startPosition;
       if (

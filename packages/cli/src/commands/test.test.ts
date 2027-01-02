@@ -40,6 +40,33 @@ test "defense" { assert not p(User:a); }`;
     }
   });
 
+  it("fails fixture invariant violations after commits and deletes", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "verdict-invariant-"));
+    const file = join(dir, "program.vd");
+    writeFileSync(
+      file,
+      `@profile("general")
+      declare p(User); declare q(User);
+      @data_invariant("required") assume p(u) if q(u);
+      test "commit" { commit { q(User:a); } commit { p(User:a); } delete p(User:a); }
+      test "delete" { p(User:a); q(User:a); delete p(User:a); }`,
+    );
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      await command.run!({ args: { file, json: true } } as never);
+      expect(process.exitCode).toBe(1);
+      const report = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(report.passed).toBe(false);
+      expect(report.tests.map((test: { diagnostics: unknown[] }) => test.diagnostics)).toEqual([
+        [expect.objectContaining({ message: expect.stringContaining("@data_invariant") })],
+        [expect.objectContaining({ message: expect.stringContaining("@data_invariant") })],
+      ]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("runs the document-sharing policy tests against their local facts", async () => {
     const file = fileURLToPath(
       new URL("../../../../examples/document-sharing/policy.vd", import.meta.url),

@@ -16,10 +16,10 @@ const opposite = new Map([
 /** Give each assumption a private existential query over the test's live store. */
 export function fixtureChecks(
   assumptions: NonNullable<CompiledScript["assumptions"]>,
-  warnings: TestResult["warnings"],
+  record: Pick<TestResult, "warnings" | "diagnostics">,
 ) {
   const rules: Rule[] = [];
-  const pending = new Map<Query, number>();
+  const pending = new Map<Query, (typeof assumptions)[number]>();
   let index = 0;
   for (const assumption of assumptions) {
     const guards = assumption.body ? branches(assumption.body, "guard") : [[]];
@@ -33,7 +33,7 @@ export function fixtureChecks(
         const branch = [...guard, ...violation];
         if (!rangeRestricted(branch, outer)) continue;
         rules.push({ head, body: { kind: "and", conditions: branch } });
-        pending.set(head, assumption.span.start);
+        pending.set(head, assumption);
       }
     }
   }
@@ -43,7 +43,7 @@ export function fixtureChecks(
       evaluation: Pick<ProgramEvaluator, "query">,
       runtimeBindings: Readonly<Record<string, GroundTerm>>,
     ) {
-      for (const [query, position] of pending) {
+      for (const [query, assumption] of pending) {
         try {
           if (!evaluation.query(query, { runtimeBindings }).length) continue;
         } catch (error) {
@@ -51,10 +51,20 @@ export function fixtureChecks(
           if (error instanceof EngineError && error.code === "missing-runtime-bindings") continue;
           throw error;
         }
-        warnings.push({
-          position,
-          message: "Test fixture violates a top-level verification assume statement.",
-        });
+        if (assumption.dataInvariant) {
+          const details = [assumption.label, assumption.dataInvariant.rationale]
+            .filter(Boolean)
+            .join(": ");
+          record.diagnostics.push({
+            position: assumption.span.start,
+            message: `Test fixture violates a @data_invariant assumption${details ? `: ${details}` : "."}`,
+          });
+        } else {
+          record.warnings.push({
+            position: assumption.span.start,
+            message: "Test fixture violates a top-level verification assume statement.",
+          });
+        }
         pending.delete(query);
       }
     },

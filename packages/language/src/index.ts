@@ -321,7 +321,13 @@ export type CompiledScript = {
   readonly assertions: CompiledAssertion[];
   readonly mutations: CompiledMutation[];
   readonly tests: CompiledTest[];
-  readonly assumptions?: { span: Span; constraint: Condition; body?: Condition }[];
+  readonly assumptions?: {
+    span: Span;
+    constraint: Condition;
+    body?: Condition;
+    label?: string;
+    dataInvariant?: { id: string; rationale?: string };
+  }[];
   readonly scalarAssignments?: {
     readonly name: string;
     readonly value: GroundTerm;
@@ -403,14 +409,14 @@ function compileScriptScope(
     ...(scope.assumptions?.some((item) => item.dataInvariant) && {
       dataInvariants: compileInvariants(originalScope, scope),
     }),
-    ...(scope.assumptions?.some((item) => !item.dataInvariant) && {
-      assumptions: scope.assumptions
-        .filter((item) => !item.dataInvariant)
-        .map(({ span, constraint, body }) => ({
-          span,
-          constraint: compileBody(constraint, runtimeTypes),
-          body: body && compileBody(body, runtimeTypes),
-        })),
+    ...(scope.assumptions?.length && {
+      assumptions: scope.assumptions.map(({ span, constraint, body, label, dataInvariant }) => ({
+        span,
+        label,
+        dataInvariant,
+        constraint: compileBody(constraint, runtimeTypes),
+        body: body && compileBody(body, runtimeTypes),
+      })),
     }),
     scalarAssignments: scope.scalarAssignments.map(({ name, value, span }) => ({
       name,
