@@ -759,6 +759,16 @@ export async function readArtifact(api, runId) {
       "prove-fanout-sqlite-split": [fixed(8), "sqlite-split"],
       negative: [(count) => count === 150, "ts-negative"],
     };
+    // Pre-0.7.0 base runs lack the frontend and script campaigns. Require the
+    // complete set whenever the artifact extends that historical suite list.
+    if (report.suites.length > Object.keys(expected).length) {
+      Object.assign(expected, {
+        "frontend-pg": [fixed(289), "ts-lang", "ts-treesitter"],
+        "frontend-sqlite": [fixed(289), "ts-lang", "ts-treesitter"],
+        scripts: [fixed(25), "vdrt"],
+        "scripts-mutable-rules": [fixed(25), "vdrt"],
+      });
+    }
     return report.mode === "smoke" &&
       report.suites.length === Object.keys(expected).length &&
       Object.entries(expected).every(([id, [count, ...names]]) =>

@@ -287,7 +287,7 @@ it("renders bounded job summaries with target and failure details", () => {
   expect(summary).toContain("</details>");
 });
 
-const smokeReport = (reproducerCount: number) => {
+const smokeReport = (reproducerCount: number, includeCampaigns = false) => {
   const suite = (id: string, label: string, requested: number, names: string[]) => ({
     id,
     label,
@@ -334,6 +334,14 @@ const smokeReport = (reproducerCount: number) => {
         suite("prove-fanout-" + target, "Proof fan-out " + target, 8, [target]),
       ),
       suite("negative", "Negative strict", 150, ["ts-negative"]),
+      ...(includeCampaigns
+        ? [
+            suite("frontend-pg", "Frontend pg", 289, ["ts-lang", "ts-treesitter"]),
+            suite("frontend-sqlite", "Frontend sqlite", 289, ["ts-lang", "ts-treesitter"]),
+            suite("scripts", "Scripts", 25, ["vdrt"]),
+            suite("scripts-mutable-rules", "Scripts with mutable rules", 25, ["vdrt"]),
+          ]
+        : []),
     ],
   });
 };
@@ -351,24 +359,24 @@ const zipSmokeReport = (data: ReturnType<typeof smokeReport>) => {
   }
 };
 
-it("accepts 7-fixture and 1-fixture smoke reproducer artifacts while rejecting mismatched suite counts", async () => {
-  const makeApi = (bytes: Buffer) => async (path: string, options?: { binary?: boolean }) => {
-    if (options?.binary) return bytes;
-    if (path.includes("/artifacts?")) {
-      return {
-        artifacts: [
-          {
-            id: 7,
-            name: "conformance-report",
-            expired: false,
-            size_in_bytes: bytes.length,
-          },
-        ],
-      };
-    }
-    return null;
-  };
+const makeApi = (bytes: Buffer) => async (path: string, options?: { binary?: boolean }) => {
+  if (options?.binary) return bytes;
+  if (path.includes("/artifacts?")) {
+    return {
+      artifacts: [
+        {
+          id: 7,
+          name: "conformance-report",
+          expired: false,
+          size_in_bytes: bytes.length,
+        },
+      ],
+    };
+  }
+  return null;
+};
 
+it("accepts 7-fixture and 1-fixture smoke reproducer artifacts while rejecting mismatched suite counts", async () => {
   const seven = smokeReport(7);
   const one = smokeReport(1);
   const two = smokeReport(2);
@@ -384,6 +392,37 @@ it("accepts 7-fixture and 1-fixture smoke reproducer artifacts while rejecting m
   expect((await readArtifact(makeApi(zipSmokeReport(seven)), 1))?.suites[0].requested).toBe(7);
   expect((await readArtifact(makeApi(zipSmokeReport(one)), 1))?.suites[0].requested).toBe(1);
   expect(await readArtifact(makeApi(zipSmokeReport(two)), 1)).toBeNull();
+});
+
+it("finds a pre-0.7.0 baseline and accepts a complete 0.7.0 smoke artifact", async () => {
+  const api = makeApi(zipSmokeReport(smokeReport(7)));
+  const baseline = await findBaseline(
+    async (path: string, options?: { binary?: boolean }) =>
+      path.includes("/runs?")
+        ? { workflow_runs: [{ id: 1, head_sha: "abc123" }] }
+        : api(path, options),
+    "main",
+    1,
+  );
+  expect(baseline?.headSha).toBe("abc123");
+  const current = smokeReport(7, true);
+  expect(await readArtifact(makeApi(zipSmokeReport(current)), 1)).toEqual(current);
+});
+
+it("rejects incomplete or unknown campaign sets and mismatched campaign targets or counts", async () => {
+  const partial = smokeReport(7, true);
+  partial.suites.pop();
+  const unknown = smokeReport(7, true);
+  unknown.suites.push({ ...unknown.suites.at(-1)!, id: "extra" });
+  const wrongTarget = smokeReport(7, true);
+  wrongTarget.suites.find((s) => s.id === "frontend-pg")!.targets[1].target = "other";
+  const wrongCount = smokeReport(7, true);
+  const scripts = wrongCount.suites.find((s) => s.id === "scripts")!;
+  scripts.requested = scripts.completed = 100;
+  scripts.targets[0].requested = scripts.targets[0].completed = scripts.targets[0].passed = 100;
+  for (const data of [partial, unknown, wrongTarget, wrongCount]) {
+    expect(await readArtifact(makeApi(zipSmokeReport(data)), 1)).toBeNull();
+  }
 });
 
 it("distinguishes repaired replays from lost coverage and new baseline entries", () => {
@@ -495,4 +534,73 @@ it("distinguishes seed repairs from checks fixed outside the smoke sample", () =
   expect(text).toContain("**+20 passed, -20 known failed**");
   expect(text).toContain("| cte | target | 42 | 0 | **-42 fixed** |");
   expect(shouldFailConformance(previous)).toBe(false);
+});
+
+it("reconciles script reproducers by seed and limits stale checks to the evaluated budget", async () => {
+  const { reconcileCampaign } = await import("./campaigns.mjs");
+  const baseline = [0, 24, 25, 99].map((i) => ({
+    target: "vdrt",
+    suite: "scripts",
+    seed_or_scenario: "scripts" + i,
+    check_id: "script-unsupported-tag",
+  }));
+  const issues = [0, 24].map(
+    (i) => "vdrt Error: LexError: Unexpected character: '#' /tmp/a b/script-" + i + "-vdrt.json",
+  );
+  const smoke = reconcileCampaign("scripts", 25, { completed: 25, issues, fatal: true }, baseline);
+  expect(smoke.fatal).toBe(false);
+  expect(smoke.targets[0]).toMatchObject({ knownFailed: 2, newFailed: 0, passed: 23 });
+  const repaired = reconcileCampaign(
+    "scripts",
+    25,
+    { completed: 25, issues: [], fatal: false },
+    baseline,
+  );
+  expect(repaired.fatal).toBe(true);
+  expect(repaired.targets[0]).toMatchObject({ knownFailed: 0, newFailed: 0, passed: 25 });
+  const changed = [issues[0].replace("LexError", "TypeError"), issues[1]];
+  const regression = reconcileCampaign(
+    "scripts",
+    25,
+    { completed: 25, issues: changed, fatal: true },
+    baseline,
+  );
+  expect(regression.fatal).toBe(true);
+  expect(regression.targets[0]).toMatchObject({ knownFailed: 1, newFailed: 1 });
+  const full = reconcileCampaign("scripts", 100, { completed: 100, issues, fatal: true }, baseline);
+  expect(full.fatal).toBe(true);
+  expect(full.diagnostics.join("\n")).toContain("scripts99");
+});
+
+it("distinguishes frontend acceptance failures from metadata changes and unrecognized issues", async () => {
+  const { reconcileCampaign } = await import("./campaigns.mjs");
+  const cases = [{ name: "one", syntaxOnlyCheck: true }, { name: "two" }];
+  const baseline = [
+    {
+      target: "ts-lang",
+      suite: "frontend-pg",
+      seed_or_scenario: "one",
+      check_id: "frontend-acceptance",
+    },
+  ];
+  const issues = ['ts-lang one: {"expected":{"accepted":true},"actual":{"accepted":true}}'];
+  const result = reconcileCampaign(
+    "frontend-pg",
+    2,
+    { completed: 2, issues, fatal: true },
+    baseline,
+    cases,
+  );
+  expect(result.fatal).toBe(true);
+  expect(result.targets[0]).toMatchObject({ knownFailed: 0, newFailed: 1 });
+  expect(result.targets[1]).toMatchObject({ passed: 1, skipped: 1 });
+  expect(
+    reconcileCampaign(
+      "frontend-pg",
+      2,
+      { completed: 2, issues: ["oracle error"], fatal: true },
+      [],
+      cases,
+    ).fatal,
+  ).toBe(true);
 });
