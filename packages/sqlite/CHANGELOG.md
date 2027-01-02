@@ -1,5 +1,19 @@
 # @useverdict/sqlite
 
+## 0.4.0-alpha.4
+
+### Minor Changes
+
+- 75cb592: Added data invariant optimizations and proof citations, isolated context overloads and cardinalities, and added invariant audits and context modes to SQL compilation.
+
+### Patch Changes
+
+- Updated dependencies [75cb592]
+- Updated dependencies [53a0bf6]
+- Updated dependencies [b5d6114]
+- Updated dependencies [dbf5efc]
+  - @useverdict/engine@0.4.0-alpha.4
+
 ## 0.3.3-alpha.3
 
 ### Patch Changes

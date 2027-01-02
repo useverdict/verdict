@@ -1,5 +1,24 @@
 # @useverdict/cli
 
+## 0.5.0-alpha.5
+
+### Patch Changes
+
+- b9467f0: Reported `@data_invariant` test-fixture violations as errors and added distinct LSP hover text for data invariants.
+- Updated dependencies [b9467f0]
+- Updated dependencies [75cb592]
+- Updated dependencies [53a0bf6]
+- Updated dependencies [b5d6114]
+- Updated dependencies [dbf5efc]
+  - @useverdict/language@0.5.0-alpha.4
+  - @useverdict/runtime@0.4.0-alpha.4
+  - @useverdict/lsp@0.5.0-alpha.5
+  - @useverdict/engine@0.4.0-alpha.4
+  - @useverdict/postgres@0.4.0-alpha.4
+  - @useverdict/verdict@0.4.0-alpha.4
+  - @useverdict/fmt@0.6.0-alpha.1
+  - @useverdict/verify@0.5.0-alpha.5
+
 ## 0.5.0-alpha.4
 
 ### Patch Changes
