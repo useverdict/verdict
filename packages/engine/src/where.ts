@@ -23,9 +23,11 @@ export function validateWhere(expr: WhereExpr | undefined, dialect: "postgres" |
         !column ||
         column.includes("\0") ||
         (dialect === "postgres" && new TextEncoder().encode(column).length > 63) ||
-        (op !== "==" && op !== "!=")
+        !["==", "!=", "<", "<=", ">", ">="].includes(op)
       )
         throw new TypeError("Invalid row filter comparison");
+      if (op !== "==" && op !== "!=" && (node.null || typeof value === "boolean"))
+        throw new TypeError("Ordered row filters require an integer or string");
       if (node.null === true && value === undefined) return;
       if (node.null !== undefined) throw new TypeError("Invalid row filter null comparison");
       if (typeof value === "boolean" || (typeof value === "string" && !value.includes("\0")))
@@ -91,7 +93,6 @@ export function renderWhere(
   } else if (typeof value === "boolean")
     right = pg ? String(value).toUpperCase() : String(Number(value));
   else right = String(parseInt64(value.integer));
-  return expr.op === "=="
-    ? `${left} = ${right}`
-    : `(${column} IS NOT NULL AND ${left} != ${right})`;
+  if (expr.op === "!=") return `(${column} IS NOT NULL AND ${left} != ${right})`;
+  return `${left} ${expr.op === "==" ? "=" : expr.op} ${right}`;
 }

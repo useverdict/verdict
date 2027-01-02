@@ -1,7 +1,7 @@
 import { createNodePostgresAdapter } from "../adapters/node-postgres.js";
 import { expect, it } from "vitest";
 import pg from "pg";
-import { createPostgresPolicyEvaluator } from "../backend/evaluation.js";
+import { createPostgresProgramEvaluator } from "../backend/evaluation.js";
 it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
   "evaluates mapped views under caller transaction and RLS session settings",
   async () => {
@@ -28,7 +28,7 @@ it.runIf(Boolean(process.env.VERDICT_PG_TEST_URL))(
       await client.query("GRANT SELECT ON parity_session.visible TO parity_reader");
       await client.query("INSERT INTO parity_session.actors VALUES('alice','one')");
       await client.query("SET LOCAL ROLE parity_reader");
-      const evaluation = createPostgresPolicyEvaluator(
+      const evaluation = createPostgresProgramEvaluator(
         { rules: [] },
         {
           adapter: createNodePostgresAdapter(),

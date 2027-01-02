@@ -3053,6 +3053,15 @@ function witness(
   };
 }
 
+const whereComparisons = {
+  "==": "eq",
+  "!=": "neq",
+  "<": "lt",
+  "<=": "lte",
+  ">": "gt",
+  ">=": "gte",
+} as const;
+
 function where(
   filter: WhereExpr,
   qualifier: string,
@@ -3077,7 +3086,7 @@ function where(
   return compare(
     typeof value === "string" && collate ? { op: "collate", input } : input,
     literal(value),
-    filter.op === "==" ? "eq" : "neq",
+    whereComparisons[filter.op],
   );
 }
 

@@ -1,4 +1,4 @@
-import { createPostgresCapabilities, createPostgresPolicyPreparation } from "./preparation.js";
+import { createPostgresCapabilities, createPostgresProgramPreparation } from "./preparation.js";
 import type { Backend, Query } from "@useverdict/engine";
 import {
   compileSqlComposition,
@@ -10,7 +10,7 @@ import {
 } from "@useverdict/engine/internal";
 import type {
   CompilationOptions,
-  PolicyPreparation,
+  ProgramPreparation,
   SqlCompilation,
   SqlCompositionRequest,
   PostgresPhysicalType,
@@ -20,10 +20,10 @@ import type { PostgresBackendTypes, PostgresCapabilities } from "./backend.js";
 import type { PostgresCompilationOptions } from "./preparation.js";
 import { typeTag } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 import type {
   PostgresExecutionOptions,
-  PostgresPolicyEvaluator,
+  PostgresProgramEvaluator,
   PostgresRuntimeOptions,
 } from "./evaluation.js";
 
@@ -39,7 +39,7 @@ type PostgresSqlComposition = {
   ): SqlFragment<PostgresPhysicalType, "postgres", string | null, "text" | "uuid">;
 };
 
-export type PostgresProgram<Conn = never, Tx = never> = PostgresPolicyEvaluator<Conn, Tx> &
+export type PostgresProgram<Conn = never, Tx = never> = PostgresProgramEvaluator<Conn, Tx> &
   PostgresSqlComposition;
 
 export type PostgresSqlCompilationOptions = Omit<CompilationOptions, "result"> & {
@@ -64,7 +64,7 @@ export function createPostgresBackend<Conn = never, Tx = never>(
 ): Backend<PostgresProgram<Conn, Tx>, PostgresFactSources, PostgresRuntimeOptions, "read-only"> {
   const { adapter } = options;
   return assemblePostgres(options, (definition, preparation, capabilities, runtimeOptions) =>
-    createPostgresPolicyEvaluator(
+    createPostgresProgramEvaluator(
       definition,
       {
         sources: capabilities.sources,
@@ -119,8 +119,8 @@ export function createPostgresSqlCompiler(
 function assemblePostgres<P extends object>(
   options: PostgresCompilationOptions,
   createProgram: (
-    definition: Parameters<typeof createPostgresPolicyPreparation>[0],
-    preparation: PolicyPreparation<PostgresBackendTypes>,
+    definition: Parameters<typeof createPostgresProgramPreparation>[0],
+    preparation: ProgramPreparation<PostgresBackendTypes>,
     capabilities: PostgresCapabilities,
     runtimeOptions?: PostgresRuntimeOptions,
   ) => P,
@@ -143,7 +143,7 @@ function assemblePostgres<P extends object>(
     source,
     evaluator: {
       createProgram(definition, runtimeOptions) {
-        const preparation = createPostgresPolicyPreparation(definition, runtimeOptions);
+        const preparation = createPostgresProgramPreparation(definition, runtimeOptions);
         return Object.assign(createProgram(definition, preparation, capabilities, runtimeOptions), {
           compileSql: (request: SqlCompositionRequest<PostgresPhysicalType>) =>
             compileSqlComposition(

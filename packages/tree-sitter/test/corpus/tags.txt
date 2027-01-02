@@ -1,0 +1,106 @@
+==================
+Nested tags and deletes
+==================
+@tag(#a, #b:1) { @tag(#c) { p(1) #x; } }
+commit { @tag(#src:"a b") { p(2) #z; delete p(x: int, x) #a; } delete #src:1; }
+verify "ok" { assert p(1); }
+---
+
+(program
+  (tag_block
+    (tag)
+    (tag)
+    (tag_block
+      (tag)
+      (clause
+        (predicate
+          (pred_name)
+          (arg_list
+            (integer)))
+        (tag))))
+  (commit_block
+    (tag_block
+      (tag)
+      (clause
+        (predicate
+          (pred_name)
+          (arg_list
+            (integer)))
+        (tag))
+      (delete_statement
+        (predicate
+          (pred_name)
+          (arg_list
+            (variable
+              (var_name)
+              (type_name))
+            (variable
+              (var_name))))
+        (tag)))
+    (delete_statement
+      (tag)))
+  (verify_block
+    (string)
+    (assertion_statement
+      (predicate
+        (pred_name)
+        (arg_list
+          (integer))))))
+
+==================
+Labeled statements and data invariants
+==================
+@context d: declare p(int);
+@data_invariant("reason") check: assume not p(1);
+v: verify "ok" { a: assume p(1); b: assert p(1); }
+t: test "local" { c: commit { i: p(1); r: delete #old; } }
+---
+
+(program
+  (fact_declaration
+    (fact_declaration_annotation)
+    (label)
+    (pred_name)
+    (declaration_types
+      (declaration_type
+        (variable
+          (var_name)))))
+  (data_invariant
+    (string)
+    (label)
+    (body
+      (not_expr
+        (predicate
+          (pred_name)
+          (arg_list
+            (integer))))))
+  (verify_block
+    (label)
+    (string)
+    (assume_statement
+      (label)
+      (body
+        (predicate
+          (pred_name)
+          (arg_list
+            (integer)))))
+    (assertion_statement
+      (label)
+      (predicate
+        (pred_name)
+        (arg_list
+          (integer)))))
+  (test_block
+    (label)
+    (string)
+    (commit_block
+      (label)
+      (insert_statement
+        (label)
+        (predicate
+          (pred_name)
+          (arg_list
+            (integer))))
+      (delete_statement
+        (label)
+        (tag)))))

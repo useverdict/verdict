@@ -22,6 +22,10 @@
           },
           {
             "type": "SYMBOL",
+            "name": "data_invariant"
+          },
+          {
+            "type": "SYMBOL",
             "name": "assume_statement"
           },
           {
@@ -38,6 +42,10 @@
     "_statement": {
       "type": "CHOICE",
       "members": [
+        {
+          "type": "SYMBOL",
+          "name": "tag_block"
+        },
         {
           "type": "SYMBOL",
           "name": "clause"
@@ -80,6 +88,81 @@
         }
       ]
     },
+    "_label": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "identifier"
+              },
+              {
+                "type": "STRING",
+                "value": "test"
+              },
+              {
+                "type": "STRING",
+                "value": "assert"
+              },
+              {
+                "type": "STRING",
+                "value": "declare"
+              },
+              {
+                "type": "STRING",
+                "value": "commit"
+              },
+              {
+                "type": "STRING",
+                "value": "delete"
+              },
+              {
+                "type": "STRING",
+                "value": "query"
+              },
+              {
+                "type": "STRING",
+                "value": "const"
+              },
+              {
+                "type": "STRING",
+                "value": "let"
+              },
+              {
+                "type": "STRING",
+                "value": "verify"
+              },
+              {
+                "type": "STRING",
+                "value": "assume"
+              },
+              {
+                "type": "STRING",
+                "value": "equals"
+              },
+              {
+                "type": "STRING",
+                "value": "contains"
+              },
+              {
+                "type": "STRING",
+                "value": "null"
+              }
+            ]
+          },
+          "named": true,
+          "value": "label"
+        },
+        {
+          "type": "STRING",
+          "value": ":"
+        }
+      ]
+    },
     "query_block": {
       "type": "SEQ",
       "members": [
@@ -87,67 +170,8 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "ALIAS",
-                  "content": {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "SYMBOL",
-                        "name": "identifier"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "test"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "assert"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "declare"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "commit"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "delete"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "query"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "const"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "let"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "verify"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "assume"
-                      }
-                    ]
-                  },
-                  "named": true,
-                  "value": "label"
-                },
-                {
-                  "type": "STRING",
-                  "value": ":"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "_label"
             },
             {
               "type": "BLANK"
@@ -167,6 +191,10 @@
           "content": {
             "type": "CHOICE",
             "members": [
+              {
+                "type": "SYMBOL",
+                "name": "tag_block"
+              },
               {
                 "type": "SYMBOL",
                 "name": "clause"
@@ -212,6 +240,18 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "commit"
         },
@@ -227,6 +267,106 @@
               {
                 "type": "SYMBOL",
                 "name": "insert_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "delete_statement"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "tag_block"
+              }
+            ]
+          }
+        },
+        {
+          "type": "STRING",
+          "value": "}"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ";"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        }
+      ]
+    },
+    "tag": {
+      "type": "TOKEN",
+      "content": {
+        "type": "PATTERN",
+        "value": "#[a-zA-Z_][a-zA-Z0-9_-]*(:([a-zA-Z0-9_.-]+|\"([^\"\\\\\\u0000-\\u001f]|\\\\.)+\"))?"
+      }
+    },
+    "tag_block": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "@tag"
+        },
+        {
+          "type": "STRING",
+          "value": "("
+        },
+        {
+          "type": "SYMBOL",
+          "name": "tag"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SEQ",
+            "members": [
+              {
+                "type": "STRING",
+                "value": ","
+              },
+              {
+                "type": "SYMBOL",
+                "name": "tag"
+              }
+            ]
+          }
+        },
+        {
+          "type": "STRING",
+          "value": ")"
+        },
+        {
+          "type": "STRING",
+          "value": "{"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "CHOICE",
+            "members": [
+              {
+                "type": "SYMBOL",
+                "name": "tag_block"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "fact_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "runtime_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "runtime_const_declaration"
+              },
+              {
+                "type": "SYMBOL",
+                "name": "clause"
               },
               {
                 "type": "SYMBOL",
@@ -257,6 +397,18 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "ALIAS",
           "content": {
             "type": "SYMBOL",
@@ -264,6 +416,13 @@
           },
           "named": true,
           "value": "predicate"
+        },
+        {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "tag"
+          }
         },
         {
           "type": "CHOICE",
@@ -283,17 +442,50 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "delete"
         },
         {
-          "type": "ALIAS",
-          "content": {
-            "type": "SYMBOL",
-            "name": "query_predicate"
-          },
-          "named": true,
-          "value": "predicate"
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "predicate"
+                },
+                {
+                  "type": "CHOICE",
+                  "members": [
+                    {
+                      "type": "SYMBOL",
+                      "name": "tag"
+                    },
+                    {
+                      "type": "BLANK"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "SYMBOL",
+              "name": "tag"
+            }
+          ]
         },
         {
           "type": "CHOICE",
@@ -604,6 +796,22 @@
             {
               "type": "STRING",
               "value": "!="
+            },
+            {
+              "type": "STRING",
+              "value": "<"
+            },
+            {
+              "type": "STRING",
+              "value": "<="
+            },
+            {
+              "type": "STRING",
+              "value": ">"
+            },
+            {
+              "type": "STRING",
+              "value": ">="
             }
           ]
         },
@@ -643,6 +851,18 @@
             "type": "SYMBOL",
             "name": "fact_declaration_annotation"
           }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
         },
         {
           "type": "STRING",
@@ -802,6 +1022,18 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "declare"
         },
@@ -849,6 +1081,18 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "const"
         },
@@ -881,6 +1125,18 @@
     "runtime_assignment": {
       "type": "SEQ",
       "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
         {
           "type": "STRING",
           "value": "let"
@@ -936,6 +1192,18 @@
       "type": "SEQ",
       "members": [
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": "test"
         },
@@ -963,6 +1231,18 @@
     "verify_block": {
       "type": "SEQ",
       "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
         {
           "type": "STRING",
           "value": "verify"
@@ -1002,9 +1282,104 @@
         }
       ]
     },
+    "data_invariant": {
+      "type": "SEQ",
+      "members": [
+        {
+          "type": "STRING",
+          "value": "@data_invariant"
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "("
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "string"
+                },
+                {
+                  "type": "STRING",
+                  "value": ")"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": "assume"
+        },
+        {
+          "type": "FIELD",
+          "name": "constraint",
+          "content": {
+            "type": "SYMBOL",
+            "name": "body"
+          }
+        },
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SEQ",
+              "members": [
+                {
+                  "type": "STRING",
+                  "value": "if"
+                },
+                {
+                  "type": "SYMBOL",
+                  "name": "body"
+                }
+              ]
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
+          "type": "STRING",
+          "value": ";"
+        }
+      ]
+    },
     "assume_statement": {
       "type": "SEQ",
       "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
         {
           "type": "STRING",
           "value": "assume"
@@ -1055,6 +1430,18 @@
     "verify_assertion": {
       "type": "SEQ",
       "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
         {
           "type": "STRING",
           "value": "assert"
@@ -1113,6 +1500,18 @@
     "assertion_statement": {
       "type": "SEQ",
       "members": [
+        {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "SYMBOL",
+              "name": "_label"
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
         {
           "type": "STRING",
           "value": "assert"
@@ -1263,67 +1662,8 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "ALIAS",
-                  "content": {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "SYMBOL",
-                        "name": "identifier"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "test"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "assert"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "declare"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "commit"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "delete"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "query"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "const"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "let"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "verify"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "assume"
-                      }
-                    ]
-                  },
-                  "named": true,
-                  "value": "label"
-                },
-                {
-                  "type": "STRING",
-                  "value": ":"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "_label"
             },
             {
               "type": "BLANK"
@@ -1356,6 +1696,13 @@
           ]
         },
         {
+          "type": "REPEAT",
+          "content": {
+            "type": "SYMBOL",
+            "name": "tag"
+          }
+        },
+        {
           "type": "CHOICE",
           "members": [
             {
@@ -1376,67 +1723,8 @@
           "type": "CHOICE",
           "members": [
             {
-              "type": "SEQ",
-              "members": [
-                {
-                  "type": "ALIAS",
-                  "content": {
-                    "type": "CHOICE",
-                    "members": [
-                      {
-                        "type": "SYMBOL",
-                        "name": "identifier"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "test"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "assert"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "declare"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "commit"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "delete"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "query"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "const"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "let"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "verify"
-                      },
-                      {
-                        "type": "STRING",
-                        "value": "assume"
-                      }
-                    ]
-                  },
-                  "named": true,
-                  "value": "label"
-                },
-                {
-                  "type": "STRING",
-                  "value": ":"
-                }
-              ]
+              "type": "SYMBOL",
+              "name": "_label"
             },
             {
               "type": "BLANK"
@@ -2446,7 +2734,7 @@
     },
     "string": {
       "type": "PATTERN",
-      "value": "\"([^\"\\\\]|\\\\.)*\""
+      "value": "\"([^\"\\\\\\u0000-\\u001f]|\\\\[\"\\\\nrt]|\\\\u[0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|\\\\u[dD][0-7][0-9a-fA-F]{2}|\\\\u[dD][89aAbB][0-9a-fA-F]{2}\\\\u[dD][c-fC-F][0-9a-fA-F]{2})*\""
     },
     "integer": {
       "type": "PATTERN",
@@ -2481,6 +2769,7 @@
     }
   ],
   "conflicts": [
+    ["assertion_statement"],
     ["_query_term", "_argument"],
     ["_query_term", "_term"],
     ["variable", "query_variable"]

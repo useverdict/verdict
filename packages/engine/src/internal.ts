@@ -279,14 +279,14 @@ export { assembleSqliteBackend } from "./sqlite-backend-assembly.js";
 
 export { createSqliteProgramEvaluation, createSqliteProgramEvaluationAsync } from "./sql-engine.js";
 
-export { createPolicyPreparation, createQueryCompiler } from "./query-preparation.js";
+export { createProgramPreparation, createQueryCompiler } from "./query-preparation.js";
 export type {
   CompilationOptions,
   SqlCompilation,
-  PolicyPreparation,
+  ProgramPreparation,
   QueryCompiler,
 } from "./query-preparation.js";
-export { createSqlitePolicyPreparation } from "./sqlite-policy-preparation.js";
+export { createSqliteProgramPreparation } from "./sqlite-policy-preparation.js";
 export { captureSqliteCompilationCapabilities } from "./store/sqlite-capabilities.js";
 export type { SqliteCompilationProfile } from "./store/sqlite-capabilities.js";
 
@@ -350,3 +350,12 @@ export type {
 } from "./planning/sqlite-lowering.js";
 
 export { runtimeDependencies } from "./evaluation/runtime-dependencies.js";
+
+/** @deprecated Use ProgramPreparation instead. */
+export type { PolicyPreparation } from "./query-preparation.js";
+
+/** @deprecated Use createProgramPreparation instead. */
+export { createPolicyPreparation } from "./query-preparation.js";
+
+/** @deprecated Use createSqliteProgramPreparation instead. */
+export { createSqlitePolicyPreparation } from "./sqlite-policy-preparation.js";

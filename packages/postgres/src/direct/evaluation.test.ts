@@ -7,7 +7,7 @@ import { SqliteSplitFactStore } from "@useverdict/engine";
 import { createSqliteProgramEvaluation } from "@useverdict/engine/internal";
 import type { BoundQuery, GroundTerm } from "@useverdict/engine";
 import { stringifyValues } from "@useverdict/values";
-import { createPostgresPolicyEvaluator } from "../backend/evaluation.js";
+import { createPostgresProgramEvaluator } from "../backend/evaluation.js";
 import type { GroundType } from "@useverdict/engine/internal";
 import type { PostgresFactSource } from "../backend/config.js";
 import { cases, facts } from "../testing/fixtures.js";
@@ -137,7 +137,7 @@ describe("representative PostgreSQL evaluation", () => {
           },
         );
         const expected = sqlite.query(fixture.query);
-        const evaluation = createPostgresPolicyEvaluator(
+        const evaluation = createPostgresProgramEvaluator(
           { rules: fixture.rules, key: fixture.name },
           { sources, adapter: testPostgresAdapter(executor) },
         );
@@ -195,7 +195,7 @@ describe("representative PostgreSQL evaluation", () => {
     });
   }
   it("uses the caller transaction and sees rollback without cached answers", async () => {
-    const evaluation = createPostgresPolicyEvaluator(
+    const evaluation = createPostgresProgramEvaluator(
       { rules: [] },
       { sources, adapter: testPostgresAdapter(executor) },
     );

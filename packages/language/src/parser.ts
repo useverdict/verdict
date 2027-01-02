@@ -1,8 +1,9 @@
 import { primitiveQualifierType, reservedIdentityTypeMessage } from "@useverdict/engine";
 import { parseInt64 } from "@useverdict/values";
 import { compile } from "./compiler.js";
+import { invariantParts } from "./invariants.js";
 import type { Query } from "@useverdict/engine";
-import { lex } from "./lexer.js";
+import { lex, LexError } from "./lexer.js";
 import type { Token } from "./token.js";
 import type {
   ProgramNode,
@@ -51,14 +52,22 @@ export type ProgramParseResult =
 /**
  * Parse rules, declarations, imperative statements, and inline tests into a shared AST.
  */
-export function parseProgram(source: string): ProgramParseResult {
+export function parseProgram(
+  source: string,
+  options?: { skipVerification?: boolean; programSyntax?: boolean },
+): ProgramParseResult {
   const comments: { text: string; span: Span }[] = [];
-  const tokens = lex(source, comments);
-  const cursor = new Cursor(tokens, source);
   try {
-    return { ok: true, program: parseScope(cursor, "root", comments) };
+    const tokens = lex(source, comments, options?.programSyntax);
+    const cursor = new Cursor(tokens, source);
+    return {
+      ok: true,
+      program: parseScope(cursor, "root", comments, options?.skipVerification),
+    };
   } catch (error) {
     if (error instanceof ParseError) return { ok: false, error };
+    if (error instanceof LexError)
+      return { ok: false, error: new ParseError(error.message, error.position) };
     throw error;
   }
 }
@@ -74,6 +83,7 @@ function parseScope(
   cursor: Cursor,
   scopeKind: "root" | "test" | "query",
   comments: { text: string; span: Span }[] = [],
+  skipVerification = false,
 ): ProgramNode {
   const scalarDefinitions: ProgramNode["scalarDefinitions"] = [];
   const scalarAssignments: ProgramNode["scalarAssignments"] = [];
@@ -91,17 +101,92 @@ function parseScope(
   let profileSpan: Span | undefined;
   const labels = new Set<string>();
   const start = cursor.peek().span.start;
+  const scopes: string[][] = [];
   while (
     cursor.peek().kind !== "EOF" &&
-    !(scopeKind !== "root" && cursor.peek().kind === "RBRACE")
+    !(scopeKind !== "root" && !scopes.length && cursor.peek().kind === "RBRACE")
   ) {
+    const statementStart = cursor.peek().span.start;
+    const label = statementLabel(cursor, labels);
+    const labeled = label ? { label } : {};
+    if (label && cursor.peek().kind === "DIRECTIVE")
+      throw new ParseError("Labels must follow directives", statementStart);
+    if (cursor.peek().text === "@data_invariant") {
+      if (scopeKind !== "root" || scopes.length)
+        throw new ParseError("Data invariants require root scope", statementStart);
+      cursor.advance();
+      let rationale: string | undefined;
+      if (cursor.peek().kind === "LPAREN") {
+        cursor.advance();
+        rationale = parseStringConstant(cursor).value;
+        cursor.expect("RPAREN");
+      }
+      const invariantLabel = statementLabel(cursor, labels);
+      if (cursor.peek().text !== "assume")
+        throw new ParseError("Expected assume", cursor.peek().span.start);
+      const statement = parseVerifyStatement(cursor, true);
+      try {
+        invariantParts(statement);
+      } catch (error) {
+        throw new ParseError(
+          error instanceof Error ? error.message : String(error),
+          statementStart,
+        );
+      }
+      assumptions.push({
+        ...statement,
+        ...(invariantLabel && { label: invariantLabel }),
+        dataInvariant: {
+          id: invariantLabel ?? "#assume_" + (assumptions.length + 1),
+          ...(rationale && { rationale }),
+        },
+        span: { start: statementStart, end: statement.span.end },
+      });
+      continue;
+    }
+    if (
+      skipVerification &&
+      !scopes.length &&
+      ["verify", "test"].includes(cursor.peek().text) &&
+      cursor.peekAt(1)?.kind === "STRING"
+    ) {
+      cursor.advance();
+      cursor.advance();
+      cursor.expect("LBRACE");
+      let nesting = 1;
+      while (nesting) {
+        const token = cursor.advance();
+        if (token.kind === "EOF") throw new ParseError("Unclosed block", token.span.start);
+        if (token.kind === "LBRACE") nesting++;
+        if (token.kind === "RBRACE") nesting--;
+      }
+      continue;
+    }
+    if (cursor.peek().text === "@tag") {
+      scopes.push(tagHeader(cursor));
+      continue;
+    }
+    if (scopes.length && cursor.peek().kind === "RBRACE") {
+      scopes.pop();
+      cursor.advance();
+      if (cursor.peek().kind === "SEMICOLON") cursor.advance();
+      continue;
+    }
+    if (
+      scopes.length &&
+      ["test", "verify", "assume", "query", "commit", "assert", "let"].includes(
+        cursor.peek().text,
+      ) &&
+      !["LPAREN", "COLON"].includes(cursor.peekAt(1)?.kind ?? "")
+    )
+      throw new ParseError("Unexpected statement in tag block", cursor.peek().span.start);
     if (cursor.peek().kind === "DIRECTIVE") {
       const annotations: FactDeclarationAnnotation[] = [];
-      while (cursor.peek().kind === "DIRECTIVE") {
+      while (cursor.peek().kind === "DIRECTIVE" && cursor.peek().text !== "@tag") {
         const directive = cursor.advance();
         if (directive.text === "@database" || directive.text === "@profile") {
           const isDatabase = directive.text === "@database";
-          if (scopeKind !== "root" || (isDatabase ? database : profile))
+          if (scopes.length || scopeKind !== "root" || (isDatabase ? database : profile))
             throw new ParseError(
               `${directive.text} must appear at most once at root scope`,
               directive.span.start,
@@ -163,7 +248,7 @@ function parseScope(
               throw new ParseError("Duplicate @primary_key", directive.span.start);
             const token = cursor.expect("STRING");
             const key = JSON.parse(token.text);
-            if (!table.columns.some(({ column }) => column === key))
+            if (!skipVerification && !table.columns.some(({ column }) => column === key))
               throw new ParseError(
                 "@primary_key must name a column declared in @table",
                 token.span.start,
@@ -173,6 +258,7 @@ function parseScope(
           cursor.expect("RPAREN");
           if (
             cursor.peek().text !== "declare" &&
+            cursor.peekAt(1)?.kind !== "COLON" &&
             !["@primary_key", "@where"].includes(cursor.peek().text)
           )
             throw new ParseError(
@@ -182,13 +268,18 @@ function parseScope(
         } else throw new ParseError(`Unknown directive ${directive.text}`, directive.span.start);
       }
       if (annotations.length) {
+        const declarationLabel = statementLabel(cursor, labels);
         if (cursor.peek().text !== "declare")
           throw new ParseError(
             "invalid-directive-target: expected fact declaration",
             cursor.peek().span.start,
           );
         const declaration = parseFactDeclaration(cursor);
-        factDeclarations.push({ ...declaration, annotations });
+        factDeclarations.push({
+          ...declaration,
+          annotations,
+          ...(declarationLabel && { label: declarationLabel }),
+        });
       }
       continue;
     }
@@ -201,10 +292,20 @@ function parseScope(
       if (keyword === "declare") {
         cursor.expect("COLON");
         const type = cursor.advance();
-        if (type.kind !== "TYPE_NAME" && !primitiveQualifierType(type.text))
+        if (
+          type.kind !== "TYPE_NAME" &&
+          type.text !== "timestamptz" &&
+          !primitiveQualifierType(type.text)
+        )
           throw new ParseError("Expected a scalar type", type.span.start);
         const end = cursor.expect("SEMICOLON").span.end;
-        scalarDefinitions.push({ kind: "declare", name, type: type.text, span: { start, end } });
+        scalarDefinitions.push({
+          ...labeled,
+          kind: "declare",
+          name,
+          type: type.text,
+          span: { start, end },
+        });
       } else {
         cursor.expect("EQ");
         const value = parseTerm(cursor);
@@ -217,13 +318,13 @@ function parseScope(
           throw new ParseError("Expected a ground scalar literal", value.span.start);
         const end = cursor.expect("SEMICOLON").span.end;
         if (keyword === "const")
-          scalarDefinitions.push({ kind: "const", name, value, span: { start, end } });
-        else scalarAssignments.push({ name, value, span: { start, end } });
+          scalarDefinitions.push({ ...labeled, kind: "const", name, value, span: { start, end } });
+        else scalarAssignments.push({ ...labeled, name, value, span: { start, end } });
       }
       continue;
     }
     if (keyword === "declare" && cursor.peekAt(1)?.kind === "IDENT") {
-      factDeclarations.push(parseFactDeclaration(cursor));
+      factDeclarations.push({ ...parseFactDeclaration(cursor), ...labeled });
       continue;
     }
     if (keyword === "assume" && cursor.peekAt(1)?.kind !== "COLON") {
@@ -231,20 +332,20 @@ function parseScope(
       if (statement) {
         if (scopeKind !== "root")
           throw new ParseError("Assumptions must be top-level", statement.span.start);
-        assumptions.push(statement);
+        assumptions.push({ ...statement, ...labeled });
         continue;
       }
     }
     if (cursor.peek().text === "verify" && cursor.peekAt(1)?.kind === "STRING") {
       if (scopeKind !== "root")
         throw new ParseError("Verify blocks must be top-level", cursor.peek().span.start);
-      verifications.push(parseVerify(cursor));
+      verifications.push({ ...parseVerify(cursor), ...labeled });
       continue;
     }
     if (cursor.peek().text === "test" && cursor.peekAt(1)?.kind === "STRING") {
       if (scopeKind !== "root")
         throw new ParseError("Nested tests are not supported", cursor.peek().span.start);
-      tests.push(parseTestBlock(cursor));
+      tests.push({ ...parseTestBlock(cursor), ...labeled });
       continue;
     }
     if (
@@ -256,7 +357,7 @@ function parseScope(
           "Mutations are not allowed in read-only query blocks",
           cursor.peek().span.start,
         );
-      mutations.push(parseMutation(cursor));
+      mutations.push({ ...parseMutation(cursor, scopes.flat()), ...labeled });
       continue;
     }
     if (
@@ -264,17 +365,8 @@ function parseScope(
       cursor.peekAt(1)?.kind !== "LPAREN" &&
       cursor.peekAt(1)?.kind !== "COLON"
     ) {
-      assertions.push(parseAssertion(cursor));
+      assertions.push({ ...parseAssertion(cursor), ...labeled });
       continue;
-    }
-    const statementStart = cursor.peek().span.start;
-    let label: string | undefined;
-    if (isLabelStart(cursor, 0) && cursor.peekAt(1)?.kind === "COLON") {
-      label = cursor.advance().text;
-      cursor.expect("COLON");
-      if (labels.has(label))
-        throw new ParseError(`Duplicate scope label '${label}'`, statementStart);
-      labels.add(label);
     }
     if (cursor.peek().text === "query" && cursor.peekAt(1)?.kind === "LBRACE") {
       if (scopeKind === "query")
@@ -304,6 +396,8 @@ function parseScope(
     cursor.queryMode = false;
     cursor.programQuery = false;
     if (cursor.peek().kind === "QUESTION") {
+      if (scopes.length)
+        throw new ParseError("Queries are not allowed inside tag blocks", statementStart);
       const end = cursor.advance().span.end;
       queries.push({
         kind: "query",
@@ -323,7 +417,9 @@ function parseScope(
         cursor.advance();
         body = parseBody(cursor);
       }
+      const tags = readTags(cursor, scopes.flat());
       clauses.push({
+        ...tags,
         kind: "clause",
         label,
         head,
@@ -333,6 +429,7 @@ function parseScope(
     }
     if (cursor.peek().kind === "SEMICOLON") cursor.advance();
   }
+  if (scopes.length) throw new ParseError("Unclosed tag block", cursor.peek().span.start);
   return {
     kind: "program",
     ...(database ? { database } : {}),
@@ -353,52 +450,111 @@ function parseScope(
   };
 }
 
+/** Register labels before dispatch, including blocks skipped by policy loading. */
+function statementLabel(cursor: Cursor, labels: Set<string>): string | undefined {
+  if (!isLabelStart(cursor, 0) || cursor.peekAt(1)?.kind !== "COLON") return;
+  const token = cursor.advance();
+  cursor.advance();
+  if (labels.has(token.text))
+    throw new ParseError("Duplicate scope label '" + token.text + "'", token.span.start);
+  labels.add(token.text);
+  return token.text;
+}
+
 /** Distinguish a structural deletion from a predicate or label named delete. */
 function isDeleteStatement(cursor: Cursor): boolean {
   return (
     cursor.peek().text === "delete" &&
-    cursor.peekAt(1)?.kind === "IDENT" &&
-    cursor.peekAt(2)?.kind === "LPAREN"
+    (cursor.peekAt(1)?.kind === "TAG" ||
+      (cursor.peekAt(1)?.kind === "IDENT" && cursor.peekAt(2)?.kind === "LPAREN"))
   );
 }
 
-/**
- * Parse a commit batch or a standalone structural deletion.
- * @param cursor Tokens positioned at the contextual commit/delete keyword.
- * @returns Ground-predicate candidates in separate insertion/deletion lists for validation.
- */
-function parseMutation(cursor: Cursor): ProgramMutationNode {
+/** Decode quoted values before comparing tag ownership. */
+function tag(cursor: Cursor): string {
+  const text = cursor.expect("TAG").text.slice(1);
+  const quote = text.indexOf('"');
+  if (quote < 0) return text;
+  const value = JSON.parse(text.slice(quote));
+  if (!value) throw new ParseError("Empty tag value", cursor.peek().span.start);
+  return text.slice(0, quote) + value;
+}
+
+function tagHeader(cursor: Cursor): string[] {
+  cursor.advance();
+  cursor.expect("LPAREN");
+  const tags = [tag(cursor)];
+  while (cursor.peek().kind === "COMMA") {
+    cursor.advance();
+    tags.push(tag(cursor));
+  }
+  cursor.expect("RPAREN");
+  cursor.expect("LBRACE");
+  return tags;
+}
+
+function readTags(cursor: Cursor, inherited: string[], single = false) {
+  const tags = new Set(inherited);
+  while (cursor.peek().kind === "TAG") {
+    const start = cursor.peek().span.start;
+    if (single && tags.size) throw new ParseError("Delete accepts at most one tag", start);
+    const value = tag(cursor);
+    tags.add(value);
+  }
+  const order = (key: string) => key.replace(":", "\0");
+  return tags.size
+    ? { tags: [...tags].sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0)) }
+    : {};
+}
+
+/** Flatten nested tag scopes while keeping the commit atomic. */
+function parseMutation(cursor: Cursor, inherited: string[]): ProgramMutationNode {
   const token = cursor.advance();
   const kind = token.text as "commit" | "delete";
-  const inserts: PredicateNode[] = [];
-  const deletes: PredicateNode[] = [];
-  let end: number;
-  if (kind === "delete") {
-    const predicate = parsePredicate(cursor);
-    deletes.push(predicate);
-    end = predicate.span.end;
-  } else {
-    cursor.expect("LBRACE");
-    while (cursor.peek().kind !== "RBRACE") {
-      if (cursor.peek().kind === "EOF")
-        throw new ParseError("Unterminated commit block", cursor.peek().span.start);
-      const deleting = isDeleteStatement(cursor);
-      if (deleting) cursor.advance();
-      if (cursor.peek().kind !== "IDENT" || cursor.peekAt(1)?.kind !== "LPAREN")
+  const inserts: ProgramMutationNode["inserts"] = [];
+  const deletes: ProgramMutationNode["deletes"] = [];
+  const scopes = [inherited];
+  const labels = new Set<string>();
+  if (kind === "commit") cursor.expect("LBRACE");
+  let end = token.span.end;
+  while (scopes.length) {
+    if (cursor.peek().text === "@tag") {
+      scopes.push(tagHeader(cursor));
+      continue;
+    }
+    if (cursor.peek().kind === "RBRACE" && kind === "commit") {
+      end = cursor.advance().span.end;
+      scopes.pop();
+    } else {
+      const label = kind === "commit" ? statementLabel(cursor, labels) : undefined;
+      const deleting = kind === "delete" || isDeleteStatement(cursor);
+      if (deleting && kind === "commit") cursor.advance();
+      const start = cursor.peek().span.start;
+      if (
+        !(deleting && cursor.peek().kind === "TAG") &&
+        (cursor.peek().kind !== "IDENT" || cursor.peekAt(1)?.kind !== "LPAREN")
+      )
         throw new ParseError(
           "Only ground fact insertions and deletions are allowed in commit blocks",
-          cursor.peek().span.start,
+          start,
         );
-      const predicate = parsePredicate(cursor);
-      (deleting ? deletes : inserts).push(predicate);
-      if (cursor.peek().kind === "SEMICOLON") cursor.advance();
-      else if (!["RBRACE", "IDENT", "EOF"].includes(cursor.peek().kind))
+      const pattern: PredicateNode =
+        deleting && cursor.peek().kind === "TAG"
+          ? { kind: "predicate", name: "", args: [], span: cursor.peek().span }
+          : parsePredicate(cursor);
+      const metadata = readTags(cursor, deleting ? [] : scopes.flat(), deleting);
+      const item = { ...pattern, ...metadata, ...(label && { label }) };
+      if (deleting) deletes.push(item);
+      else inserts.push(item);
+      end = cursor.peek().span.start;
+      if (kind === "delete") break;
+      if (!["RBRACE", "IDENT", "SEMICOLON", "DIRECTIVE"].includes(cursor.peek().kind))
         throw new ParseError(
           "Only ground fact insertions and deletions are allowed in commit blocks",
-          cursor.peek().span.start,
+          start,
         );
     }
-    end = cursor.expect("RBRACE").span.end;
+    if (cursor.peek().kind === "SEMICOLON") end = cursor.advance().span.end;
   }
   if (cursor.peek().kind === "SEMICOLON") end = cursor.advance().span.end;
   return { kind, inserts, deletes, span: { start: token.span.start, end } };
@@ -484,8 +640,11 @@ function parseFactDeclarationArgument(cursor: Cursor): FactDeclarationType {
         span: { start: token.span.start, end: constraint.span.end },
       };
     }
-    if (["int", "string", "boolean", "primitive"].includes(token.text))
-      return { kind: token.text as "int" | "string" | "boolean" | "primitive", span: token.span };
+    if (["int", "string", "boolean", "timestamptz", "primitive"].includes(token.text))
+      return {
+        kind: token.text as "int" | "string" | "boolean" | "timestamptz" | "primitive",
+        span: token.span,
+      };
     return { kind: "any", variableName: token.text, span: token.span };
   }
   throw new ParseError(
@@ -499,21 +658,30 @@ function parseVerify(cursor: Cursor): VerifyBlockNode {
   const name = parseStringConstant(cursor).value;
   cursor.expect("LBRACE");
   const statements: VerifyBlockNode["statements"] = [];
+  const labels = new Set<string>();
   while (cursor.peek().kind !== "RBRACE") {
-    statements.push(parseVerifyStatement(cursor));
+    const label = statementLabel(cursor, labels);
+    statements.push({ ...parseVerifyStatement(cursor), ...(label && { label }) });
   }
   const end = cursor.expect("RBRACE").span.end;
   return { kind: "verify-block", name, statements, span: { start, end } };
 }
 
-function parseVerifyStatement(cursor: Cursor): VerifyStatement {
+function parseVerifyStatement(cursor: Cursor, invariant = false): VerifyStatement {
   const keyword = cursor.advance();
   if (keyword.text !== "assert" && keyword.text !== "assume")
     throw new ParseError("Expected assert or assume", keyword.span.start);
   // Assumptions take the full body grammar — `assume p(a) and q(a);` and
   // `assume a = b if ...;` both parse — matching the tree-sitter `body` field;
   // assertions stay limited to one predicate or its negation.
-  const constraint = keyword.text === "assume" ? parseBody(cursor) : parseNotExpr(cursor);
+  let negative = false;
+  if (invariant)
+    while (cursor.peek().kind === "NOT") {
+      cursor.advance();
+      negative = !negative;
+    }
+  let constraint = keyword.text === "assume" ? parseBody(cursor) : parseNotExpr(cursor);
+  if (negative) constraint = { kind: "not", operand: constraint, span: constraint.span };
   if (
     keyword.text === "assert" &&
     constraint.kind !== "predicate" &&
@@ -525,7 +693,10 @@ function parseVerifyStatement(cursor: Cursor): VerifyStatement {
     cursor.advance();
     body = parseBody(cursor);
   }
-  const end = cursor.expect("SEMICOLON").span.end;
+  const end =
+    !invariant && cursor.peek().kind !== "SEMICOLON"
+      ? cursor.peekAt(-1)!.span.end
+      : cursor.expect("SEMICOLON").span.end;
   return {
     kind: keyword.text,
     constraint,
@@ -626,11 +797,12 @@ function parseClause(cursor: Cursor): ClauseNode {
     body = parseBody(cursor);
   }
 
+  const tags = readTags(cursor, []);
   // Optional semicolon — consumed here so both parse() and parseProgram() benefit.
   if (cursor.peek().kind === "SEMICOLON") cursor.advance();
 
   const end = body ? body.span.end : head.span.end;
-  return { kind: "clause", label, head, body, span: { start, end } };
+  return { kind: "clause", ...tags, label, head, body, span: { start, end } };
 }
 
 /**
@@ -824,7 +996,7 @@ function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
   } else if (argumentKind === "UNDERSCORE" || (argumentKind === "STAR" && cursor.queryMode)) {
     const token = cursor.advance();
     if (argumentKind === "STAR") cursor.usedQueryWildcard = true;
-    // The lexer reserves # outside identifiers so each wildcard has a private binding.
+    // Each wildcard has a private binding.
     term = {
       kind: "variable",
       name: `#${cursor.anonymous++}`,
@@ -841,7 +1013,8 @@ function parsePredicateArg(cursor: Cursor, inRuleBody = false): TermNode {
       cursor.advance();
       return term;
     }
-    const primitive = nextNext && primitiveQualifierType(nextNext.text);
+    const primitive =
+      nextNext && (nextNext.text === "timestamptz" || primitiveQualifierType(nextNext.text));
     const reserved = nextNext && reservedIdentityTypeMessage(nextNext.text);
     if (reserved && !primitive) throw new ParseError(reserved, nextNext!.span.start);
     if (nextNext?.kind !== "TYPE_NAME" && !(nextNext?.kind === "IDENT" && primitive)) {
@@ -877,7 +1050,7 @@ function parseWhere(cursor: Cursor, precedence = 0): WhereNode {
     const token = cursor.peek().kind === "STRING" ? cursor.advance() : cursor.expect("IDENT");
     const column = token.kind === "STRING" ? JSON.parse(token.text) : token.text;
     const operator = cursor.advance();
-    if (operator.kind !== "EQEQ" && operator.kind !== "NEQ")
+    if (!["EQEQ", "NEQ", "LT", "LTE", "GT", "GTE"].includes(operator.kind))
       throw new ParseError("Expected == or != in @where", operator.span.start);
     let value: TermNode | null = null;
     if (cursor.peek().text === "null") cursor.advance();
@@ -896,7 +1069,7 @@ function parseWhere(cursor: Cursor, precedence = 0): WhereNode {
     left = {
       kind: "cmp",
       column,
-      op: operator.kind === "EQEQ" ? "==" : "!=",
+      op: operator.text as "==" | "!=" | "<" | "<=" | ">" | ">=",
       value,
       span: token.span,
     };
@@ -951,9 +1124,7 @@ function parseTerm(cursor: Cursor, allowProperty = false): TermNode {
 
 function parseStringConstant(cursor: Cursor): Extract<ConstantNode, { kind: "string" }> {
   const tok = cursor.expect("STRING");
-  // Strip surrounding quotes and unescape \" and \\
-  const raw = tok.text.slice(1, -1);
-  const value = raw.replace(/\\(["\\])/g, "$1");
+  const value = JSON.parse(tok.text);
   return { kind: "string", value, span: tok.span };
 }
 
@@ -993,9 +1164,7 @@ function parseIdentity(cursor: Cursor): IdentityNode {
 
   if (valTok.kind === "STRING") {
     cursor.advance();
-    // Strip quotes and unescape, then store as string
-    const raw = valTok.text.slice(1, -1);
-    value = raw.replace(/\\(["\\])/g, "$1");
+    value = JSON.parse(valTok.text);
   } else if (
     valTok.kind === "IDENT" ||
     valTok.kind === "INTEGER" ||

@@ -22,6 +22,7 @@ module.exports = grammar({
   word: ($) => $.identifier,
 
   conflicts: ($) => [
+    [$.assertion_statement],
     [$._query_term, $._argument],
     [$._query_term, $._term],
     [$.variable, $.query_variable],
@@ -35,6 +36,7 @@ module.exports = grammar({
           $._statement,
           $.test_block,
           $.verify_block,
+          $.data_invariant,
           $.assume_statement,
           $.database_directive,
           $.profile_directive,
@@ -42,6 +44,7 @@ module.exports = grammar({
       ),
     _statement: ($) =>
       choice(
+        $.tag_block,
         $.clause,
         $.query_statement,
         $.assertion_statement,
@@ -54,33 +57,37 @@ module.exports = grammar({
         $.runtime_assignment,
       ),
 
+    _label: ($) =>
+      seq(
+        alias(
+          choice(
+            $.identifier,
+            "test",
+            "assert",
+            "declare",
+            "commit",
+            "delete",
+            "query",
+            "const",
+            "let",
+            "verify",
+            "assume",
+            "equals",
+            "contains",
+            "null",
+          ),
+          $.label,
+        ),
+        ":",
+      ),
     query_block: ($) =>
       seq(
-        optional(
-          seq(
-            alias(
-              choice(
-                $.identifier,
-                "test",
-                "assert",
-                "declare",
-                "commit",
-                "delete",
-                "query",
-                "const",
-                "let",
-                "verify",
-                "assume",
-              ),
-              $.label,
-            ),
-            ":",
-          ),
-        ),
+        optional($._label),
         "query",
         "{",
         repeat(
           choice(
+            $.tag_block,
             $.clause,
             $.query_statement,
             $.assertion_statement,
@@ -94,14 +101,45 @@ module.exports = grammar({
 
     commit_block: ($) =>
       seq(
+        optional($._label),
         "commit",
         "{",
-        repeat(choice($.insert_statement, $.delete_statement)),
+        repeat(choice($.insert_statement, $.delete_statement, $.tag_block)),
         "}",
         optional(";"),
       ),
-    insert_statement: ($) => seq(alias($.query_predicate, $.predicate), optional(";")),
-    delete_statement: ($) => seq("delete", alias($.query_predicate, $.predicate), optional(";")),
+    // oxlint-disable-next-line no-control-regex -- reject raw control characters in tag values
+    tag: (_) => token(/#[a-zA-Z_][a-zA-Z0-9_-]*(:([a-zA-Z0-9_.-]+|"([^"\\\u0000-\u001f]|\\.)+"))?/),
+    tag_block: ($) =>
+      seq(
+        "@tag",
+        "(",
+        $.tag,
+        repeat(seq(",", $.tag)),
+        ")",
+        "{",
+        repeat(
+          choice(
+            $.tag_block,
+            $.fact_declaration,
+            $.runtime_declaration,
+            $.runtime_const_declaration,
+            $.clause,
+            $.delete_statement,
+          ),
+        ),
+        "}",
+        optional(";"),
+      ),
+    insert_statement: ($) =>
+      seq(optional($._label), alias($.query_predicate, $.predicate), repeat($.tag), optional(";")),
+    delete_statement: ($) =>
+      seq(
+        optional($._label),
+        "delete",
+        choice(seq($.predicate, optional($.tag)), $.tag),
+        optional(";"),
+      ),
 
     database_directive: ($) => seq("@database", "(", $.string, ")", optional(";")),
     profile_directive: ($) => seq("@profile", "(", $.string, ")", optional(";")),
@@ -132,12 +170,13 @@ module.exports = grammar({
     where_comparison: ($) =>
       seq(
         choice($.identifier, alias($._underscore_name, $.identifier), $.string),
-        choice("==", "!="),
+        choice("==", "!=", "<", "<=", ">", ">="),
         choice("null", $.string, $.boolean, $.integer, $.runtime_constant),
       ),
     fact_declaration: ($) =>
       seq(
         repeat($.fact_declaration_annotation),
+        optional($._label),
         "declare",
         alias(
           choice(
@@ -166,6 +205,7 @@ module.exports = grammar({
 
     runtime_declaration: ($) =>
       seq(
+        optional($._label),
         "declare",
         field("name", $.runtime_constant),
         ":",
@@ -173,28 +213,67 @@ module.exports = grammar({
         ";",
       ),
     runtime_const_declaration: ($) =>
-      seq("const", field("name", $.runtime_constant), "=", field("value", $._scalar_literal), ";"),
+      seq(
+        optional($._label),
+        "const",
+        field("name", $.runtime_constant),
+        "=",
+        field("value", $._scalar_literal),
+        ";",
+      ),
     runtime_assignment: ($) =>
-      seq("let", field("name", $.runtime_constant), "=", field("value", $._scalar_literal), ";"),
+      seq(
+        optional($._label),
+        "let",
+        field("name", $.runtime_constant),
+        "=",
+        field("value", $._scalar_literal),
+        ";",
+      ),
     _scalar_literal: ($) => choice($.identity, $.boolean, $.string, $.integer),
 
-    test_block: ($) => seq("test", $.string, "{", repeat($._statement), "}"),
+    test_block: ($) => seq(optional($._label), "test", $.string, "{", repeat($._statement), "}"),
     // Trailing `;` matches `test_block`: both blocks close at `}` without one.
     verify_block: ($) =>
       seq(
+        optional($._label),
         "verify",
         $.string,
         "{",
         repeat(choice($.assume_statement, alias($.verify_assertion, $.assertion_statement))),
         "}",
       ),
+    data_invariant: ($) =>
+      seq(
+        "@data_invariant",
+        optional(seq("(", $.string, ")")),
+        optional($._label),
+        "assume",
+        field("constraint", $.body),
+        optional(seq("if", $.body)),
+        ";",
+      ),
     assume_statement: ($) =>
-      seq("assume", field("constraint", $.body), optional(seq("if", $.body)), optional(";")),
+      seq(
+        optional($._label),
+        "assume",
+        field("constraint", $.body),
+        optional(seq("if", $.body)),
+        optional(";"),
+      ),
     verify_assertion: ($) =>
-      seq("assert", optional("not"), $.predicate, optional(seq("if", $.body)), optional(";")),
+      seq(
+        optional($._label),
+        "assert",
+        optional("not"),
+        $.predicate,
+        optional(seq("if", $.body)),
+        optional(";"),
+      ),
 
     assertion_statement: ($) =>
       seq(
+        optional($._label),
         "assert",
         optional("not"),
         alias($.query_predicate, $.predicate),
@@ -209,59 +288,15 @@ module.exports = grammar({
     // Clause ← (Label ':')? Head ('if' Body)? ';'?
     clause: ($) =>
       seq(
-        optional(
-          seq(
-            alias(
-              choice(
-                $.identifier,
-                "test",
-                "assert",
-                "declare",
-                "commit",
-                "delete",
-                "query",
-                "const",
-                "let",
-                "verify",
-                "assume",
-              ),
-              $.label,
-            ),
-            ":",
-          ),
-        ),
+        optional($._label),
         $.predicate,
         optional(seq("if", $.body)),
+        repeat($.tag),
         optional(";"),
       ),
 
     query_statement: ($) =>
-      seq(
-        optional(
-          seq(
-            alias(
-              choice(
-                $.identifier,
-                "test",
-                "assert",
-                "declare",
-                "commit",
-                "delete",
-                "query",
-                "const",
-                "let",
-                "verify",
-                "assume",
-              ),
-              $.label,
-            ),
-            ":",
-          ),
-        ),
-        alias($.query_predicate, $.predicate),
-        "?",
-        optional(";"),
-      ),
+      seq(optional($._label), alias($.query_predicate, $.predicate), "?", optional(";")),
     query_predicate: ($) =>
       seq(
         alias(
@@ -446,7 +481,9 @@ module.exports = grammar({
 
     runtime_constant: (_) => /\$[a-zA-Z_][a-zA-Z0-9_]*/,
 
-    string: (_) => /"([^"\\]|\\.)*"/,
+    string: (_) =>
+      // oxlint-disable-next-line no-control-regex -- reject raw control characters in strings
+      /"([^"\\\u0000-\u001f]|\\["\\nrt]|\\u[0-9a-cA-Ce-fE-F][0-9a-fA-F]{3}|\\u[dD][0-7][0-9a-fA-F]{2}|\\u[dD][89aAbB][0-9a-fA-F]{2}\\u[dD][c-fC-F][0-9a-fA-F]{2})*"/,
     integer: (_) => /-?[0-9]+/,
     // Boolean keywords — higher precedence than variable so 'true'/'false'
     // are recognized as booleans, not variables.

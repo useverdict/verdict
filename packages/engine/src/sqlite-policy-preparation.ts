@@ -1,7 +1,7 @@
 import type { ProgramDefinition } from "./public-contract.js";
 import type { RuntimeOptions } from "./evaluation/program-types.js";
-import type { PolicyPreparation } from "./query-preparation.js";
-import { createPolicyPreparation } from "./query-preparation.js";
+import type { ProgramPreparation } from "./query-preparation.js";
+import { createProgramPreparation } from "./query-preparation.js";
 import { deriveSemanticCacheIdentity } from "./planning/query.js";
 import { createSqliteLowering } from "./planning/sqlite-lowering.js";
 
@@ -11,11 +11,11 @@ import { createSqliteLowering } from "./planning/sqlite-lowering.js";
  * @param options Preparation cache options.
  * @returns Policy-scoped production preparation used by live evaluators and inspection.
  */
-export function createSqlitePolicyPreparation(
+export function createSqliteProgramPreparation(
   definition: ProgramDefinition,
   options?: RuntimeOptions,
-): PolicyPreparation {
-  return createPolicyPreparation(
+): ProgramPreparation {
+  return createProgramPreparation(
     definition,
     {
       deriveSemanticCacheIdentity,
@@ -25,3 +25,7 @@ export function createSqlitePolicyPreparation(
     options,
   );
 }
+
+/** @deprecated Use createSqliteProgramPreparation instead. */
+export const createSqlitePolicyPreparation: typeof createSqliteProgramPreparation =
+  createSqliteProgramPreparation;

@@ -39,6 +39,10 @@ export type TestResult = {
 };
 export type TestReport = { passed: boolean; tests: TestResult[] };
 export type RuntimeScope = { dependencies: ExecutionDependencies; close: () => void };
+export type ExecutionOptions = {
+  /** Tags that protect root facts and rules. An empty list leaves all tags mutable. */
+  protectedTags?: readonly string[];
+};
 export type ExecutionDependencies = {
   /** Copy the current asserted store into an independent scope; the runtime supplies rules and closes it. */
   fork: () => RuntimeScope;
@@ -56,11 +60,14 @@ export type ExecutionDependencies = {
 export function executeProgram(
   program: CompiledScript,
   dependencies: ExecutionDependencies,
+  options: ExecutionOptions = {},
 ): RunResult {
   const record = { results: [] as QueryResult[], assertions: [] as AssertionResult[] };
-  executeScope(program, dependencies, record, true);
+  executeScope(program, dependencies, record, true, options.protectedTags);
   return record.assertions.length ? record : { results: record.results };
 }
+
+export { executeProgram as runProgram };
 
 /**
  * Run each local test over inherited root declarations using independent host resources.
@@ -68,7 +75,11 @@ export function executeProgram(
  * @param createScope Factory for an empty matching store/evaluator and its resource disposer.
  * @returns All test outcomes, continuing independent tests after local failures.
  */
-export function executeTests(program: CompiledScript, createScope: () => RuntimeScope): TestReport {
+export function executeTests(
+  program: CompiledScript,
+  createScope: () => RuntimeScope,
+  options: ExecutionOptions = {},
+): TestReport {
   const tests = program.tests.map((test): TestResult => {
     const record: TestResult = {
       name: test.name,
@@ -82,14 +93,23 @@ export function executeTests(program: CompiledScript, createScope: () => Runtime
     let scope: RuntimeScope | undefined;
     try {
       scope = createScope();
-      const facts = [
-        ...new Map(
-          [...program.facts, ...test.program.facts].map((fact) => [buildFactKey(fact), fact]),
-        ).values(),
-      ];
-      const promoted = { ...test.program, facts, rules: [...program.rules, ...test.program.rules] };
+      const promoted = {
+        ...test.program,
+        facts: [...program.facts, ...test.program.facts],
+        rules: [...program.rules, ...test.program.rules],
+      };
       const checks = fixtureChecks(program.assumptions ?? [], record.warnings);
-      executeScope(promoted, scope.dependencies, record, false, [], undefined, checks);
+      executeScope(
+        promoted,
+        scope.dependencies,
+        record,
+        false,
+        options.protectedTags,
+        [],
+        undefined,
+        checks,
+        program,
+      );
     } catch (error) {
       record.diagnostics.push({
         position: error instanceof ProgramExecutionError ? error.position : test.span.start,
@@ -145,22 +165,46 @@ function executeScope(
   dependencies: ExecutionDependencies,
   record: { results: QueryResult[]; assertions: AssertionResult[] },
   failFast: boolean,
+  protectedTags: readonly string[] = [],
   prefix: string[] = [],
   inheritedBindings?: Readonly<Record<string, GroundTerm>>,
   checks?: ReturnType<typeof fixtureChecks>,
+  root: CompiledScript = program,
 ): void {
   const runtimeBindings: Record<string, GroundTerm> = Object.assign(
     Object.create(null),
     inheritedBindings,
   );
-  const rules =
-    program.profile === "authorization"
-      ? composeAuthorizationRules(program.rules, "authorize")
-      : program.rules;
-  const evaluation = dependencies.createProgram({
-    rules: checks ? [...rules, ...checks.rules] : rules,
-  });
-  dependencies.store.batch(program.facts, []);
+  const protectedNames = new Set(protectedTags);
+  const owners = (tags: string[] | undefined, rootAssertion: boolean): Set<string | symbol> => {
+    const result = new Set<string | symbol>(tags?.length ? tags : [untagged]);
+    if (rootAssertion && tags?.some((tag) => protectedNames.has(tag))) result.add(policy);
+    return result;
+  };
+  const ownedRules = program.rules.map((rule, index) => ({
+    rule,
+    owners: owners(rule.tags, index < root.rules.length),
+  }));
+  const activeRules = () =>
+    ownedRules.filter((entry) => entry.owners.size).map((entry) => entry.rule);
+  const createEvaluator = () => {
+    const active = activeRules();
+    const rules =
+      program.profile === "authorization" ? composeAuthorizationRules(active, "authorize") : active;
+    return dependencies.createProgram({ rules: checks ? [...rules, ...checks.rules] : rules });
+  };
+  let evaluation = createEvaluator();
+  const store = new Map<string, OwnedFact>();
+  for (const [index, fact] of program.facts.entries()) {
+    const key = buildFactKey(fact);
+    const entry = store.get(key) ?? { fact, owners: new Set<string | symbol>() };
+    for (const owner of owners(fact.tags, index < root.facts.length)) entry.owners.add(owner);
+    store.set(key, entry);
+  }
+  dependencies.store.batch(
+    [...store.values()].map((entry) => entry.fact),
+    [],
+  );
   checks?.evaluate(evaluation, runtimeBindings);
   let resultPosition = 0;
   const operations = [
@@ -178,10 +222,15 @@ function executeScope(
         continue;
       }
       if ("inserts" in operation) {
-        dependencies.store.batch(
-          operation.inserts.map((query) => bindFact(query, runtimeBindings)),
-          operation.deletes.map((query) => bindFact(query, runtimeBindings)),
-        );
+        applyMutation(store, operation, runtimeBindings, dependencies.store, protectedTags);
+        let changed = false;
+        for (const deletion of operation.deletes) {
+          if (deletion.name || !deletion.tags?.length) continue;
+          for (const entry of ownedRules) {
+            if (entry.owners.delete(deletion.tags[0]) && !entry.owners.size) changed = true;
+          }
+        }
+        if (changed) evaluation = createEvaluator();
         checks?.evaluate(evaluation, runtimeBindings);
         continue;
       }
@@ -191,10 +240,11 @@ function executeScope(
         const child = dependencies.fork();
         try {
           executeScope(
-            { ...operation.program, rules: [...program.rules, ...operation.program.rules] },
+            { ...operation.program, rules: [...activeRules(), ...operation.program.rules] },
             child.dependencies,
             record,
             failFast,
+            [],
             path,
             runtimeBindings,
           );
@@ -222,6 +272,88 @@ function executeScope(
       );
     }
   }
+}
+
+export const policy = Symbol("policy");
+const untagged = Symbol("untagged");
+export type OwnedFact = { fact: Fact; owners: Set<string | symbol> };
+
+/** Stage ownership changes separately so failed batches leave the live store intact. */
+export function applyMutation(
+  store: Map<string, OwnedFact>,
+  operation: CompiledScript["mutations"][number],
+  bindings: Record<string, GroundTerm>,
+  backend: ExecutionDependencies["store"],
+  protectedTags: readonly string[] = [],
+) {
+  if (protectedTags.length) {
+    for (const item of [...operation.inserts, ...operation.deletes]) {
+      for (const tag of item.tags ?? []) {
+        if (tag.startsWith("_") || protectedTags.includes(tag))
+          throw new Error("Protected mutation tag #" + tag);
+      }
+    }
+  }
+  const inserts = operation.inserts.map((item) => ({
+    fact: bindFact(item, bindings),
+    tags: item.tags,
+  }));
+  const patterns = operation.deletes.map((item) => ({
+    ...item,
+    terms: item.terms.map((term) =>
+      term.kind === "runtime" ? resolveScalar(term.name, bindings) : term,
+    ),
+  }));
+  const next = new Map(
+    [...store].map(([key, entry]) => [key, { fact: entry.fact, owners: new Set(entry.owners) }]),
+  );
+  for (const pattern of patterns) {
+    for (const [key, entry] of next) {
+      if (!matches(pattern, entry.fact)) continue;
+      if (pattern.tags?.length) {
+        for (const tag of pattern.tags) entry.owners.delete(tag);
+      } else {
+        for (const owner of entry.owners) if (owner !== policy) entry.owners.delete(owner);
+      }
+      if (!entry.owners.size) next.delete(key);
+    }
+  }
+  const removed = [...store].filter(([key]) => !next.has(key)).map(([, entry]) => entry.fact);
+  for (const { fact, tags } of inserts) {
+    const key = buildFactKey(fact);
+    const entry = next.get(key) ?? { fact, owners: new Set<string | symbol>() };
+    for (const owner of tags?.length ? tags : [untagged]) entry.owners.add(owner);
+    next.set(key, entry);
+  }
+  backend.batch(
+    inserts.map(({ fact }) => fact),
+    removed,
+  );
+  store.clear();
+  for (const [key, entry] of next) store.set(key, entry);
+}
+
+/** Compare canonical typed values, including equivalent number and bigint integers. */
+function matches(pattern: Query, fact: Fact): boolean {
+  if (!pattern.name) return true;
+  if (pattern.name !== fact.name || pattern.terms.length !== fact.terms.length) return false;
+  const names = new Map<string, string>();
+  return pattern.terms.every((term, index) => {
+    const value = fact.terms[index];
+    const key = buildFactKey({ name: "", terms: [value] });
+    if (term.kind === "runtime") throw new Error("Unresolved delete binding");
+    if (term.kind !== "variable") return key === buildFactKey({ name: "", terms: [term] });
+    const type =
+      value.kind === "identity"
+        ? value.type
+        : typeof value.value === "number" || typeof value.value === "bigint"
+          ? "int"
+          : typeof value.value;
+    if (term.qualifier && term.qualifier !== type) return false;
+    if (names.has(term.name)) return names.get(term.name) === key;
+    names.set(term.name, key);
+    return true;
+  });
 }
 
 /** Preserve complete ground arguments before applying any presentation projection. */

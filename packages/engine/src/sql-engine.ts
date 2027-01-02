@@ -1,5 +1,5 @@
 import {
-  createSqlitePolicyPreparation,
+  createSqliteProgramPreparation,
   createPreparedRuntime,
   createPreparedRuntimeAsync,
   createCheckPreparation,
@@ -44,7 +44,7 @@ export function createSqliteProgramEvaluation(
   source: RuntimeContext,
   options?: RuntimeOptions,
 ): ProgramRuntime {
-  const { policy, runtimeConstants, runtimeDependencies, stages } = createSqlitePolicyPreparation(
+  const { policy, runtimeConstants, runtimeDependencies, stages } = createSqliteProgramPreparation(
     input,
     options,
   );
@@ -75,7 +75,7 @@ export function createSqliteProgramEvaluationAsync(
   source: SqliteSourceAsync,
   options?: RuntimeOptions,
 ): SqliteProgramEvaluationAsync {
-  const { policy, runtimeConstants, runtimeDependencies, stages } = createSqlitePolicyPreparation(
+  const { policy, runtimeConstants, runtimeDependencies, stages } = createSqliteProgramPreparation(
     input,
     options,
   );

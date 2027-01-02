@@ -16,6 +16,7 @@ export type TokenKind =
   | "INTEGER"
   | "RUNTIME"
   | "DIRECTIVE"
+  | "TAG"
   // Punctuation
   | "LPAREN"
   | "RPAREN"

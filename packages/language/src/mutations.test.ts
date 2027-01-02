@@ -59,8 +59,7 @@ describe("fact mutation compilation", () => {
 
   it.each([
     ["commit { p(x); }", /ground/i],
-    ["delete p(x:User);", /ground/i],
-    ["delete p(_);", /term|ground/i],
+
     ["delete p(*);", /term|ground/i],
     ["delete p();", /3|three/],
     ["commit { p(1,2,3,4); }", /3|three/],
@@ -69,7 +68,8 @@ describe("fact mutation compilation", () => {
     ["commit { assert p(1); }", /Only ground fact/],
     ["commit { declare p(int); }", /Only ground fact/],
     ["commit { commit {} }", /Only ground fact/],
-    ["commit { labeled: p(1); }", /Only ground fact/],
+    ["delete #a #b;", /one tag/],
+    ["delete p(1) #a #b;", /one tag/],
   ])("rejects unsupported mutation input: %s", (source, message) => {
     expect(() => parseAndCompileScript(source)).toThrow(message);
   });
@@ -81,4 +81,45 @@ describe("fact mutation compilation", () => {
     expect(() => parseAndCompileProgram(reserved)).toThrow(/reserved/i);
     expect(() => parseAndCompileProgram(reserved, { profile: "general" })).not.toThrow();
   });
+});
+
+it("unions decoded tags in key and value order across nested blocks", () => {
+  const script = parseAndCompileScript(
+    '@tag(#z, #a:two) { @tag(#a:"two", #a) { p(1) #a:one #z; } }',
+  );
+  expect(script.facts[0].tags).toEqual(["a", "a:one", "a:two", "z"]);
+});
+
+it.each(["delete # tag;", "delete #tag :a;", "delete #tag: a;"])(
+  "rejects malformed ownership filters %s",
+  (source) => {
+    expect(() => parseAndCompileScript(source)).toThrow();
+  },
+);
+
+it("inherits tags on assertions but never on delete selectors", () => {
+  const script = parseAndCompileScript(`
+    @tag(#batch) { delete #old; p(1); }
+    commit { @tag(#batch) { delete p(1); p(2); } }
+    test "local" { @tag(#batch) { delete p(1) #old; p(3); } }
+  `);
+  expect(script.facts[0].tags).toEqual(["batch"]);
+  expect(script.mutations[0].deletes[0].tags).toEqual(["old"]);
+  expect(script.mutations[1].deletes[0].tags).toBeUndefined();
+  expect(script.mutations[1].inserts[0].tags).toEqual(["batch"]);
+  expect(script.tests[0].program.mutations[0].deletes[0].tags).toEqual(["old"]);
+});
+
+it("accepts policy and program as ordinary tags in every script scope", () => {
+  const script = parseAndCompileScript(`
+    @tag(#policy, #program) { p(1); }
+    @tag(#policy) { @tag(#policy) { q(1); } }
+    commit { p(2) #policy; @tag(#program) { p(3); } }
+    delete #policy;
+    test "local" { @tag(#policy) { p(4); } delete p(4) #policy; }
+  `);
+  expect(script.facts[0].tags).toEqual(["policy", "program"]);
+  expect(script.mutations[0].inserts.map((item) => item.tags)).toEqual([["policy"], ["program"]]);
+  expect(script.mutations[1].deletes[0].tags).toEqual(["policy"]);
+  expect(script.tests[0].program.mutations[0].deletes[0].tags).toEqual(["policy"]);
 });

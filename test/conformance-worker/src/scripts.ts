@@ -13,11 +13,8 @@ import type {
   BundleRequest,
 } from "@useverdict/oracle";
 import type { TargetRequestResult } from "@useverdict/conformance";
-import * as runtime from "@useverdict/runtime";
-import type { Value, ExecutionDependencies } from "@useverdict/runtime";
-import type { Fact } from "@useverdict/engine";
-import type { CompiledScript } from "@useverdict/language";
-
+import { applyMutation, policy } from "@useverdict/runtime";
+import type { OwnedFact, Value } from "@useverdict/runtime";
 import { runSource } from "@useverdict/runtime/node";
 import { evaluateWithSqliteSplit } from "./sqlite-split.js";
 import {
@@ -28,16 +25,6 @@ import {
   toVdQualifier,
 } from "./convert.js";
 
-type OwnedFact = { fact: Fact; owners: Set<string | symbol> };
-const host = runtime as typeof runtime & {
-  policy?: symbol;
-  applyMutation?: (
-    store: Map<string, OwnedFact>,
-    operation: CompiledScript["mutations"][number],
-    bindings: Record<string, GroundTerm>,
-    backend: ExecutionDependencies["store"],
-  ) => void;
-};
 type Pattern =
   | { kind: "exact"; value: GroundValue }
   | { kind: "wildcard" }
@@ -65,13 +52,10 @@ function evaluate(bundle: Script): TargetRequestResult[] {
   let current: SemanticBundle | undefined;
   const mutable: { rule: RuleAst; owners: Set<string | symbol> }[] = [];
   const untagged = Symbol("untagged");
-  const options = { protectedTags: ["_program"], profile: undefined };
   const raw =
     bundle.renderedScriptVd === undefined
       ? undefined
-      : runSource(bundle.renderedScriptVd, options).results;
-  const { policy, applyMutation } = host;
-  if (!policy || !applyMutation) throw new Error("Runtime does not expose tagged mutations");
+      : runSource(bundle.renderedScriptVd, { protectedTags: ["_program"] }).results;
   let index = 0;
   for (const step of bundle.steps) {
     if (step.kind === "setPolicy") {

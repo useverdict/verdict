@@ -1,4 +1,4 @@
-import { createPostgresCapabilities, createPostgresPolicyPreparation } from "./preparation.js";
+import { createPostgresCapabilities, createPostgresProgramPreparation } from "./preparation.js";
 import { withPostgresSnapshot } from "../adapters/lifecycle.js";
 import { verifyPostgresTables } from "./schema.js";
 import {
@@ -12,7 +12,7 @@ import {
   createCheckEvaluationAsync,
   createProofEvaluationAsync,
 } from "@useverdict/engine/internal";
-import type { PolicyPreparation, StatementExecutorAsync } from "@useverdict/engine/internal";
+import type { ProgramPreparation, StatementExecutorAsync } from "@useverdict/engine/internal";
 import type {
   BoundQuery,
   BindingsResult,
@@ -69,7 +69,7 @@ export type PostgresEvaluationRequest = {
 };
 
 /** Policy-scoped evaluation over live PostgreSQL relations. */
-export type PostgresPolicyEvaluator<Conn = never, Tx = never> = PostgresQueryEvaluator<
+export type PostgresProgramEvaluator<Conn = never, Tx = never> = PostgresQueryEvaluator<
   PostgresRequestOptions<Conn, Tx>
 > & {
   /**
@@ -92,15 +92,15 @@ const snapshotSession = Symbol("postgresSnapshotSession");
 type SnapshotSession = { session?: PostgresBoundSession };
 
 /** Creates a policy evaluator that borrows a session only when a statement needs SQL. */
-export function createPostgresPolicyEvaluator<Conn = never, Tx = never>(
+export function createPostgresProgramEvaluator<Conn = never, Tx = never>(
   definition: ProgramDefinition,
   options: PostgresEvaluationOptions<Conn, Tx>,
   runtimeOptions?: PostgresRuntimeOptions,
-  assembly: PolicyPreparation<PostgresBackendTypes> = createPostgresPolicyPreparation(
+  assembly: ProgramPreparation<PostgresBackendTypes> = createPostgresProgramPreparation(
     definition,
     runtimeOptions,
   ),
-): PostgresPolicyEvaluator<Conn, Tx> {
+): PostgresProgramEvaluator<Conn, Tx> {
   const { adapter } = options;
   const capabilities = createPostgresCapabilities(options);
   type Request = PostgresRequestOptions<Conn, Tx>;
@@ -178,7 +178,7 @@ function readSnapshot(request?: object): SnapshotSession | undefined {
 
 /** Prepares and evaluates policy queries on the selected session. */
 export function createPostgresEvaluation<Request extends PostgresEvaluationRequest>(
-  assembly: PolicyPreparation<PostgresBackendTypes>,
+  assembly: ProgramPreparation<PostgresBackendTypes>,
   capabilities: PostgresCapabilities,
   statementExecutor: (request?: Request) => StatementExecutorAsync<string | null>,
 ): PostgresQueryEvaluator<Request> {
@@ -233,3 +233,10 @@ export function createPostgresEvaluation<Request extends PostgresEvaluationReque
     runtimeDependencies,
   };
 }
+
+/** @deprecated Use PostgresProgramEvaluator instead. */
+export type PostgresPolicyEvaluator<Conn = never, Tx = never> = PostgresProgramEvaluator<Conn, Tx>;
+
+/** @deprecated Use createPostgresProgramEvaluator instead. */
+export const createPostgresPolicyEvaluator: typeof createPostgresProgramEvaluator =
+  createPostgresProgramEvaluator;

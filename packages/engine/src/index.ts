@@ -132,7 +132,7 @@ export type {
   FactSourcePhysicalTypes,
   FactSourceTerm,
   SourceProvenance,
-  PolicyFactSource,
+  ProgramFactSource,
   LogicalSourceTerm,
   ContextDeclaration,
   TableMismatchIssue,
@@ -141,3 +141,6 @@ export type {
 export { boundedAuthorizationRules } from "./bounded-authorization.js";
 
 export { rejectRuntimeConstantOverrides } from "./evaluation/program-operations.js";
+
+/** @deprecated Use ProgramFactSource instead. */
+export type { PolicyFactSource } from "./fact-source.js";

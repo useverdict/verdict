@@ -2,7 +2,7 @@ import { testPostgresAdapter } from "../testing/adapter.js";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import pg from "pg";
 import { PGlite } from "@electric-sql/pglite";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 import type { Condition } from "@useverdict/engine";
 
 const embedded = process.env.VERDICT_PG_TEST_URL ? null : new PGlite();
@@ -25,7 +25,7 @@ beforeAll(async () => {
 });
 afterAll(() => (embedded ? embedded.close() : (client as pg.Client).end()));
 it("retains public duplicate bindings", async () => {
-  const evaluator = createPostgresPolicyEvaluator(
+  const evaluator = createPostgresProgramEvaluator(
     {
       rules: [
         { head: { name: "allowed", terms: [who] }, body: call("left") },
@@ -91,7 +91,7 @@ it("plans aliased transitivity for checks, bindings and proofs", async () => {
   await executor.query("BEGIN");
   try {
     const sources = await createParitySources(executor, fixture.facts);
-    const evaluation = createPostgresPolicyEvaluator(
+    const evaluation = createPostgresProgramEvaluator(
       { rules },
       { sources, adapter: testPostgresAdapter(executor) },
     );
@@ -165,7 +165,7 @@ for (const original of CORPUS.filter(
         const sources = await createParitySources(executor, fixture.facts);
         const definition = { rules: fixture.rules, key: fixture.programId };
         const evaluations = [
-          createPostgresPolicyEvaluator(definition, {
+          createPostgresProgramEvaluator(definition, {
             sources,
             adapter: testPostgresAdapter(executor),
           }),

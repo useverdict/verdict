@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { PGlite } from "@electric-sql/pglite";
 import pg from "pg";
 import { testPostgresAdapter } from "../testing/adapter.js";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 /** A mapped application table cannot supply values for the engine-owned operation clock. */
 it("excludes persisted reserved clock sources while retaining captured clock rows", async () => {
   const embedded = process.env.VERDICT_PG_TEST_URL ? null : new PGlite();
@@ -17,7 +17,7 @@ it("excludes persisted reserved clock sources while retaining captured clock row
   try {
     await executor.query("CREATE TEMP TABLE stored_clock(value bigint NOT NULL)", []);
     await executor.query("INSERT INTO stored_clock VALUES(999)", []);
-    const evaluation = createPostgresPolicyEvaluator(
+    const evaluation = createPostgresProgramEvaluator(
       {
         rules: [{ head: { name: "now", terms: [{ kind: "runtime", name: "current_unix_time" }] } }],
       },

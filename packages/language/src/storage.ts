@@ -6,12 +6,12 @@ import type { Span } from "./span.js";
 import type {
   WhereExpr,
   LogicalSourceTerm,
-  PolicyFactSource,
+  ProgramFactSource,
   SourceProvenance,
   FactSourcePhysicalTypes,
   ContextDeclaration,
 } from "@useverdict/engine";
-export type { LogicalSourceTerm, PolicyFactSource, ContextDeclaration } from "@useverdict/engine";
+export type { LogicalSourceTerm, ProgramFactSource, ContextDeclaration } from "@useverdict/engine";
 export type FactSourceDeclaration = {
   readonly predicate: string;
   readonly terms: readonly { readonly type: LogicalSourceTerm }[];
@@ -19,7 +19,7 @@ export type FactSourceDeclaration = {
 
 export type StorageMetadata = {
   database?: DatabaseDialect;
-  sources: PolicyFactSource[];
+  sources: ProgramFactSource[];
   contextDeclarations: ContextDeclaration[];
 };
 
@@ -29,6 +29,7 @@ export type StorageMetadata = {
  * @param external Logical declarations from the supplied table mappings.
  * @param locate Optional conversion from source offsets to policy positions.
  * @param definitions Scalar definitions visible in this scope, including inherited constants.
+ * @param logicalOnly Retain context declarations and omit physical mappings.
  * @returns Storage metadata and source-located static errors.
  */
 export function compileStorage(
@@ -36,10 +37,11 @@ export function compileStorage(
   external: readonly FactSourceDeclaration[] = [],
   locate?: (offset: number) => SourceProvenance,
   definitions: ReturnType<typeof scalarScope> = scalarScope(program),
+  logicalOnly = false,
 ): StorageMetadata & { errors: ValidationError[] } {
-  const { database } = program;
+  const database = logicalOnly ? undefined : program.database;
   const errors: ValidationError[] = [];
-  const sources: PolicyFactSource[] = [];
+  const sources: ProgramFactSource[] = [];
   const contextDeclarations: ContextDeclaration[] = [];
   const covered = new Set(
     external.map((source) =>
@@ -67,9 +69,13 @@ export function compileStorage(
     }
     if (invalidIdentifier(node.column))
       fail("invalid-table-identifier", "Invalid @where column identifier", node.span);
+    const ordered = node.op !== "==" && node.op !== "!=";
     const cmp = { kind: node.kind, column: node.column, op: node.op };
     let term = node.value;
-    if (!term) return { ...cmp, null: true };
+    if (!term) {
+      if (ordered) fail("invalid-null-comparison", "Only == and != accept null", node.span);
+      return { ...cmp, null: true };
+    }
     if (term.kind === "runtime") {
       const def = definitions.get(term.name);
       if (!def || def.kind === "declare") {
@@ -92,6 +98,8 @@ export function compileStorage(
       }
       term = def.value;
     }
+    if (ordered && term.kind === "boolean")
+      fail("invalid-boolean-comparison", "Only == and != accept booleans", term.span);
     if (term.kind === "string" && term.value.includes("\0"))
       fail("invalid-constant", "@where strings cannot contain NUL bytes", term.span);
     return {
@@ -102,7 +110,8 @@ export function compileStorage(
   for (const fact of program.factDeclarations) {
     const terms = fact.types.map(logicalType);
     for (const annotation of fact.annotations ?? []) {
-      if (!database) {
+      if (logicalOnly && annotation.kind === "table") continue;
+      if (!database && !logicalOnly) {
         fail("invalid-database", `@${annotation.kind} requires @database`, annotation.span);
         continue;
       }
@@ -148,6 +157,7 @@ export function compileStorage(
                 "integer",
                 "bigint",
                 "boolean",
+                "timestamptz",
                 "timestamptz:s",
                 "timestamptz:ms",
               ];
@@ -160,11 +170,13 @@ export function compileStorage(
         const term = terms[i];
         if (!term) return;
         const expected =
-          term.kind === "identity" || term.valueType === "string"
-            ? ["text", "varchar", "uuid"]
-            : term.valueType === "number"
-              ? ["integer", "bigint", "timestamptz:s", "timestamptz:ms"]
-              : ["boolean"];
+          fact.types[i]?.kind === "timestamptz"
+            ? ["timestamptz"]
+            : term.kind === "identity" || term.valueType === "string"
+              ? ["text", "varchar", "uuid"]
+              : term.valueType === "number"
+                ? ["integer", "bigint", "timestamptz:s", "timestamptz:ms"]
+                : ["boolean"];
         if (!expected.includes(column.physicalType))
           fail(
             "table-type-mismatch",
@@ -182,7 +194,7 @@ export function compileStorage(
           column,
           physicalType: (physicalType === "varchar"
             ? "text"
-            : physicalType) as PolicyFactSource["terms"][number]["physicalType"],
+            : physicalType) as ProgramFactSource["terms"][number]["physicalType"],
           type: terms[i]!,
           ...(locate && span ? { provenance: locate(span.start) } : {}),
         })),
@@ -217,11 +229,11 @@ export function compileStorage(
 export function createFactSources<Database extends keyof FactSourcePhysicalTypes>(
   document: StorageMetadata,
   database?: Database,
-): readonly PolicyFactSource<Database>[] {
+): readonly ProgramFactSource<Database>[] {
   if (!document.database) throw new TypeError("Source generation requires @database");
   if (database !== undefined && document.database !== database)
     throw new TypeError("Policy database dialect does not match source dialect");
-  const mappings = new Map<string, PolicyFactSource>();
+  const mappings = new Map<string, ProgramFactSource>();
   for (const source of document.sources) {
     const { provenance: _source, terms, ...relation } = source;
     const mapping = {
@@ -232,11 +244,12 @@ export function createFactSources<Database extends keyof FactSourcePhysicalTypes
   }
   return [...mappings.entries()]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([, source]) => source) as readonly PolicyFactSource<Database>[];
+    .map(([, source]) => source) as readonly ProgramFactSource<Database>[];
 }
 
 /** Preserve correlated signatures and literal restrictions in normalized source metadata. */
 function logicalType(declaration: FactDeclarationType): LogicalSourceTerm | null {
+  if (declaration.kind === "timestamptz") return { kind: "constant", valueType: "string" };
   if (declaration.kind === "identity") return { kind: "identity", type: declaration.name };
   if (declaration.kind === "int" || declaration.kind === "string" || declaration.kind === "boolean")
     return {

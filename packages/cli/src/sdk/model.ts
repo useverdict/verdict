@@ -19,8 +19,8 @@ import {
   type Operation,
   type TypeScriptTargetConfig,
 } from "./config.js";
-import { actionDomain, logicalType, positionalTypes, sample, termType } from "./policy.js";
-import type { ColumnType } from "./policy.js";
+import { actionDomain, logicalType, positionalTypes, sample, termType } from "./program.js";
+import type { ColumnType } from "./program.js";
 
 type Compiler = ReturnType<typeof createPostgresCompiler>;
 type Statement = ReturnType<Compiler["compile"]>["statements"][number];

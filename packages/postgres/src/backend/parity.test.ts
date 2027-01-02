@@ -19,7 +19,7 @@ import {
 } from "../../../../test/test-fixtures/src/compiler/corpus.js";
 import type { BoundQuery, Query, Rule } from "@useverdict/engine";
 import { stringifyValues } from "@useverdict/values";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 import { publicResultCases } from "../testing/public-result-fixtures.js";
 import { createParitySources, adaptPublicFactArity } from "../testing/parity-fixtures.js";
 
@@ -238,7 +238,7 @@ for (const mode of ["mapped"] as const)
             };
             if (fixture.queries.every((q) => q.expected.kind !== "success")) {
               const construct = () =>
-                createPostgresPolicyEvaluator(definition, {
+                createPostgresProgramEvaluator(definition, {
                   sources,
                   adapter: testPostgresAdapter(executor),
                 });
@@ -251,7 +251,7 @@ for (const mode of ["mapped"] as const)
                 return;
               }
             }
-            const evaluation = createPostgresPolicyEvaluator(definition, {
+            const evaluation = createPostgresProgramEvaluator(definition, {
               sources,
               adapter: testPostgresAdapter(executor),
             });

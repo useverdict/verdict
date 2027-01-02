@@ -43,13 +43,19 @@ export function extractSemanticDiagnostics(
  * @returns Nothing; appends scope diagnostics to the supplied collection.
  */
 function checkScopeDiagnostics(scope: SyntaxNode, diagnostics: Diagnostic[]): void {
-  const clauses = scope.namedChildren.filter((node) => node.type === "clause");
-  const statements = scope.namedChildren.filter((node) =>
+  const statementsInScope = (node: SyntaxNode): SyntaxNode[] =>
+    node.namedChildren.flatMap((child) =>
+      child.type === "tag_block" ? statementsInScope(child) : [child],
+    );
+  const children = statementsInScope(scope);
+  const clauses = children.filter((node) => node.type === "clause");
+  const statements = children.filter((node) =>
     [
       "clause",
       "fact_declaration",
       "query_statement",
       "assertion_statement",
+      "data_invariant",
       "assume_statement",
       "commit_block",
       "delete_statement",
@@ -388,6 +394,7 @@ function collectAllPredicates(statement: SyntaxNode): SyntaxNode[] {
   const predicates: SyntaxNode[] = [];
   if (
     statement.type === "assertion_statement" ||
+    statement.type === "data_invariant" ||
     statement.type === "assume_statement" ||
     statement.type === "commit_block"
   ) {
@@ -565,7 +572,9 @@ export async function extractAssumptionDiagnostics(
   if (!parsed.ok) return [];
   const { program } = parsed;
   const blocks = program.verifications?.filter(
-    (block) => program.assumptions?.length || block.statements.some((s) => s.kind === "assume"),
+    (block) =>
+      program.assumptions?.some((s) => !s.dataInvariant) ||
+      block.statements.some((s) => s.kind === "assume"),
   );
   if (!blocks?.length) return [];
   const { Z3Solver, checkAssumptions } = await import("@useverdict/verify");

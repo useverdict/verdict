@@ -5,7 +5,7 @@ import type {
   ClauseProgram,
   SqlCompositionShape,
 } from "@useverdict/engine/internal";
-import { createPostgresCapabilities, createPostgresPolicyPreparation } from "./preparation.js";
+import { createPostgresCapabilities, createPostgresProgramPreparation } from "./preparation.js";
 import type { PostgresCompilationOptions } from "./preparation.js";
 import type { PostgresCapabilities } from "./backend.js";
 import { typeTag } from "./config.js";
@@ -74,7 +74,7 @@ export function createPostgresStaticCompiler(
   options: PostgresCompilationOptions,
 ): PostgresStaticCompiler {
   const baseCapabilities = createPostgresCapabilities(options);
-  const preparation = createPostgresPolicyPreparation(definition);
+  const preparation = createPostgresProgramPreparation(definition);
   const queryCompiler = createQueryCompiler(preparation, () => baseCapabilities);
   const contextDeclarations = new Set(
     [...(definition.contextDeclarations ?? []), ...(options.contextDeclarations ?? [])].map(

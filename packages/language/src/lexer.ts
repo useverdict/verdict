@@ -19,7 +19,11 @@ export class LexError extends Error {
  * @param comments Optional collector for actual line comments, excluding string contents.
  * @returns Tokens ending in EOF; collected comments retain source spans.
  */
-export function lex(source: string, comments?: { text: string; span: Span }[]): Token[] {
+export function lex(
+  source: string,
+  comments?: { text: string; span: Span }[],
+  programSyntax = false,
+): Token[] {
   const tokens: Token[] = [];
   let pos = 0;
 
@@ -40,6 +44,15 @@ export function lex(source: string, comments?: { text: string; span: Span }[]): 
       continue;
     }
 
+    if (programSyntax && ch === "@") {
+      const directive = /^@[ \t\r\n]+([a-zA-Z_][a-zA-Z0-9_]*)/.exec(source.slice(pos));
+      if (directive) {
+        const end = pos + directive[0].length;
+        tokens.push({ kind: "DIRECTIVE", text: "@" + directive[1], span: { start: pos, end } });
+        pos = end;
+        continue;
+      }
+    }
     const token = readToken(source, pos);
     tokens.push(token);
     pos = token.span.end;
@@ -51,6 +64,22 @@ export function lex(source: string, comments?: { text: string; span: Span }[]): 
 
 function readToken(source: string, start: number): Token {
   const ch = source[start];
+
+  if (ch === "#") {
+    const key = /^#[a-zA-Z_][a-zA-Z0-9_-]*/.exec(source.slice(start));
+    if (!key) throw new LexError("Expected tag key", start);
+    let end = start + key[0].length;
+    if (source[end] === ":") {
+      end++;
+      if (source[end] === '"') end = readString(source, end).span.end;
+      else {
+        const value = /^[a-zA-Z0-9_.-]+/.exec(source.slice(end));
+        if (!value) throw new LexError("Expected tag value", end);
+        end += value[0].length;
+      }
+    }
+    return tok("TAG", start, end, source);
+  }
 
   // Single-character punctuation
   switch (ch) {
@@ -149,11 +178,18 @@ function readString(source: string, start: number): Token {
       throw new LexError(`Unterminated string: newline inside string literal`, pos);
     }
     if (ch === "\\") {
+      if (!'"\\nrtu'.includes(source[pos + 1])) throw new LexError("Invalid string escape", pos);
       pos += 2; // skip escape sequence (\ + next char)
       continue;
     }
     if (ch === '"') {
-      return tok("STRING", start, pos + 1, source); // include closing "
+      const token = tok("STRING", start, pos + 1, source);
+      try {
+        if (!JSON.parse(token.text).isWellFormed()) throw new Error();
+      } catch {
+        throw new LexError("Invalid string escape or Unicode scalar", start);
+      }
+      return token; // include closing "
     }
     pos++;
   }

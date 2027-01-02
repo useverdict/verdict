@@ -44,12 +44,17 @@ export type QualifiedVariableNode = {
 
 export type GroundLiteralNode = ConstantNode | IdentityNode;
 
-export type ScalarDefinition = { name: string; span: Span } & (
+export type ScalarDefinition = { label?: string; name: string; span: Span } & (
   | { kind: "declare"; type: string }
   | { kind: "const"; value: GroundLiteralNode }
 );
 
-export type ScalarAssignment = { name: string; value: GroundLiteralNode; span: Span };
+export type ScalarAssignment = {
+  label?: string;
+  name: string;
+  value: GroundLiteralNode;
+  span: Span;
+};
 
 export type RuntimeNode = { kind: "runtime"; name: string; span: Span };
 
@@ -129,6 +134,7 @@ export type BodyNode = PredicateNode | NotNode | AndNode | OrNode | ComparisonNo
 
 /** A declarative head with an optional body; ground bodyless clauses assert facts. */
 export type ClauseNode = {
+  tags?: string[];
   kind: "clause";
   label: string | undefined;
   head: PredicateNode;
@@ -137,12 +143,15 @@ export type ClauseNode = {
 };
 
 export type VerifyStatement = {
+  label?: string;
   kind: "assume" | "assert";
+  dataInvariant?: { id: string; rationale?: string };
   constraint: BodyNode;
   body?: BodyNode;
   span: Span;
 };
 export type VerifyBlockNode = {
+  label?: string;
   kind: "verify-block";
   name: string;
   statements: VerifyStatement[];
@@ -151,6 +160,7 @@ export type VerifyBlockNode = {
 
 /** A test has ordinary local declarations and imperative statements. */
 export type TestBlockNode = {
+  label?: string;
   kind: "test-block";
   name: string;
   scope: ProgramNode;
@@ -167,6 +177,7 @@ export type QueryBlockNode = {
 
 /** A predicate-set assertion; projection markers do not change comparison semantics. */
 export type ProgramAssertionNode = {
+  label?: string;
   kind: "assertion";
   predicate: PredicateNode;
   comparison: "nonempty" | "equals" | "contains";
@@ -177,9 +188,10 @@ export type ProgramAssertionNode = {
 
 /** One atomic asserted-fact transition, applied as deletions before insertions. */
 export type ProgramMutationNode = {
+  label?: string;
   kind: "commit" | "delete";
-  inserts: PredicateNode[];
-  deletes: PredicateNode[];
+  inserts: (PredicateNode & { label?: string; tags?: string[] })[];
+  deletes: (PredicateNode & { label?: string; tags?: string[] })[];
   span: Span;
 };
 
@@ -188,11 +200,12 @@ export type ProgramMutationNode = {
  */
 export type FactDeclarationType = (
   | { kind: "identity"; name: string; span: Span }
-  | { kind: "int" | "string" | "boolean" | "primitive" | "any"; span: Span }
+  | { kind: "int" | "string" | "boolean" | "timestamptz" | "primitive" | "any"; span: Span }
   | { kind: "literal"; term: ConstantNode | IdentityNode; span: Span }
 ) & { variableName?: string };
 
 export type FactDeclarationNode = {
+  label?: string;
   kind: "fact-declaration";
   annotations?: FactDeclarationAnnotation[];
   name: string;
@@ -239,7 +252,7 @@ export type WhereNode =
       kind: "cmp";
       column: string;
       span: Span;
-      op: "==" | "!=";
+      op: "==" | "!=" | "<" | "<=" | ">" | ">=";
       value: ConstantNode | RuntimeNode | null;
     };
 export type FactDeclarationAnnotation =

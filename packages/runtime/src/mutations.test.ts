@@ -198,3 +198,126 @@ it("validates and runs headerless policy tests under the same authorization prof
     tests: [{ assertions: [{ passed: true }, { passed: true }] }],
   });
 });
+
+it("keeps independent owners and matches repeated variables by typed value", () => {
+  const output = runSource(
+    `
+    @tag(#_program) { p(1, 1); }
+    commit { @tag(#a) { p(2, 2) #b; p(2, 3); } }
+    delete p(x: int, x) #a;
+    assert p(2, 2);
+    delete #b;
+    delete p(x, x);
+    p(x, y)?;
+  `,
+    { protectedTags: ["_program"] },
+  );
+  expect(output.results).toEqual([
+    {
+      label: "0",
+      predicate: "p",
+      rows: [
+        [1, 1],
+        [2, 3],
+      ],
+    },
+  ]);
+});
+
+it("removes bare and tagged root assertions while preserving protected program ownership", () => {
+  const output = runSource(
+    `
+    @tag(#_program) { p(1); }
+    p(1) #sync;
+    p(2);
+    p(3) #sync;
+    p(4) #sync;
+    p(4);
+    delete #sync;
+    p(x)?;
+    delete p(_);
+    p(x)?;
+  `,
+    { protectedTags: ["_program"] },
+  );
+  expect(output.results).toEqual([
+    { label: "0", predicate: "p", rows: [[1], [2], [4]] },
+    { label: "1", predicate: "p", rows: [[1]] },
+  ]);
+});
+
+it("removes the last rule owner before evaluating later snapshots", () => {
+  const result = runSource(
+    `
+ @tag(#_program) { stable(x) if p(x) #a; }
+ p(1);
+ active(x) if p(x) #a #b;
+ delete #a;
+ assert active(1);
+ commit { delete #b; }
+ assert not active(1);
+ query { assert not active(1); assert stable(1); }
+ `,
+    { protectedTags: ["_program"] },
+  );
+  expect(result.assertions?.every((item) => item.passed)).toBe(true);
+});
+
+it("deletes untagged facts inside tagged commits and honors explicit tag selectors", () => {
+  const output = runSource(`
+    commit { p(1); p(3) #old; }
+    @tag(#batch) { delete #old; p(4); }
+    commit { @tag(#batch) { delete p(1); p(2); } }
+    p(x)?;
+    delete #batch;
+    p(x)?;
+  `);
+  expect(output.results).toEqual([
+    { label: "0", predicate: "p", rows: [[2], [4]] },
+    { label: "1", predicate: "p", rows: [] },
+  ]);
+});
+
+it("removes ordinary policy and program tags in standalone scripts and tests", () => {
+  const source = `
+    @tag(#policy) { p(1); derived(x) if p(x); }
+    p(2) #program;
+    commit { p(3) #policy; }
+    delete #policy;
+    delete #program;
+    assert not p(x);
+    assert not derived(1);
+  `;
+  expect(runSource(source).assertions?.every((item) => item.passed)).toBe(true);
+  expect(testSource('test "local" { ' + source + " }").passed).toBe(true);
+});
+
+it.each([
+  "commit { p(1) #_program; }",
+  "delete #_program;",
+  "delete p(1) #_program;",
+  "commit { @tag(#_other) { p(1); } }",
+  "delete #_other;",
+])("rejects protected mutation %s only with host protection", (source) => {
+  expect(() => runSource(source)).not.toThrow();
+  expect(() => runSource(source, { protectedTags: ["_program"] })).toThrow(/protected|reserved/i);
+});
+
+it("checks the entire batch before applying a deletion with a protected insert", () => {
+  const batches: unknown[] = [];
+  const program = parseAndCompileScript("p(1); commit { delete p(1); p(2) #base; }");
+  expect(() =>
+    executeProgram(
+      program,
+      {
+        fork: () => {
+          throw new Error("Unexpected scope");
+        },
+        createProgram: () => ({ query: () => [] }),
+        store: { batch: (inserts, deletes) => batches.push([inserts, deletes]) },
+      },
+      { protectedTags: ["base"] },
+    ),
+  ).toThrow(/protected/i);
+  expect(batches).toEqual([[program.facts, []]]);
+});

@@ -4,7 +4,7 @@ import type { GroundType, ClauseProgram, TermType } from "./planning/query-types
 import type { ParameterReference, SqlBackendTypes } from "./planning/contracts.js";
 import type { EvaluationOptions, GroundTerm, Query } from "./index.js";
 import { qualifierType, sameTermType } from "./type-symbols.js";
-import type { PolicyPreparation } from "./query-preparation.js";
+import type { ProgramPreparation } from "./query-preparation.js";
 import type { PreparedSql } from "./planning/execution/execute.js";
 import { isFailure } from "./planning/execution/execute.js";
 
@@ -130,7 +130,7 @@ export function compileSqlComposition<
   T extends SqlPhysicalType,
   D extends "postgres" | "sqlite",
 >(
-  assembly: PolicyPreparation<B>,
+  assembly: ProgramPreparation<B>,
   target: B["capabilities"],
   dialect: D,
   request: SqlCompositionRequest<T>,
@@ -296,7 +296,7 @@ function resolveColumnType<T extends SqlPhysicalType>(
 
 /** Validate the free output and prepare the backend's selected query shape. */
 function prepareComposition<B extends SqlBackendTypes, T extends SqlPhysicalType>(
-  assembly: PolicyPreparation<B>,
+  assembly: ProgramPreparation<B>,
   target: B["capabilities"],
   request: ResolvedCompositionRequest<T>,
   hasMappedAllow: boolean,

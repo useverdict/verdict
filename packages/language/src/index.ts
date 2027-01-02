@@ -1,8 +1,8 @@
 import { inlineScalarConstants, scalarScope } from "./scalars.js";
 import type { ScalarDefinition } from "./ast.js";
-import type { FactSourcePhysicalTypes, PolicyFactSource } from "@useverdict/engine";
+import type { FactSourcePhysicalTypes, ProgramFactSource } from "@useverdict/engine";
 export type {
-  PolicyFactSource,
+  ProgramFactSource,
   LogicalSourceTerm,
   ContextDeclaration,
   StorageMetadata,
@@ -20,6 +20,8 @@ export {
 // Compiles programs and scripts into logical rules, facts, and queries.
 
 export { primitiveQualifierType, reservedIdentityTypeMessage } from "@useverdict/engine";
+export type { DataInvariantDescription } from "./invariants.js";
+export { describeProgram, type ProgramDescription } from "./describe.js";
 export { lex, LexError } from "./lexer.js";
 export { parse, parseProgram, parseQuery, ParseError } from "./parser.js";
 export { compile, CompileError } from "./compiler.js";
@@ -84,10 +86,15 @@ import {
   type Rule,
   type Condition,
 } from "@useverdict/engine";
-import type { ProgramNode, FactDeclarationNode, FactDeclarationType } from "./ast.js";
+import type {
+  PredicateNode,
+  ProgramNode,
+  FactDeclarationNode,
+  FactDeclarationType,
+} from "./ast.js";
 import type { Span } from "./span.js";
 import { parse, parseProgram, ParseError } from "./parser.js";
-import { compile, compileBody } from "./compiler.js";
+import { compile, compileBody, compilePredicate } from "./compiler.js";
 import { buildRuleProvenance } from "./provenance.js";
 import { validateProgramDeclarations, validateScript, type ValidationError } from "./validate.js";
 
@@ -149,9 +156,10 @@ export function parseAndCompileProgramRules(
   source: string,
   options: ProgramValidationOptions = {},
 ): Rule[] {
-  return parseAndCompileProgram(source, options).clauses.map(({ head, body }) => ({
+  return parseAndCompileProgram(source, options).clauses.map(({ head, body, ...extra }) => ({
     head,
     body,
+    ...("tags" in extra ? { tags: extra.tags } : {}),
   }));
 }
 
@@ -170,7 +178,10 @@ export function parseAndCompileProgram(
   source: string,
   options: ProgramValidationOptions & { readonly sourceProvenance?: boolean } = {},
 ): CompiledProgram {
-  const result = parseProgram(source);
+  const result = parseProgram(source, {
+    skipVerification: options.hostMode !== undefined,
+    programSyntax: options.hostMode !== undefined,
+  });
   if (!result.ok) throw result.error;
 
   return compileProgram(
@@ -185,17 +196,17 @@ export function parseAndCompileProgram(
 export function createFactSources(
   source: string,
   options?: ProgramValidationOptions & { readonly sourceProvenance?: boolean },
-): readonly PolicyFactSource[];
+): readonly ProgramFactSource[];
 export function createFactSources<Database extends keyof FactSourcePhysicalTypes>(
   document: StorageMetadata,
   database?: Database,
-): readonly PolicyFactSource<Database>[];
+): readonly ProgramFactSource<Database>[];
 export function createFactSources(
   input: string | StorageMetadata,
   options?:
     | (ProgramValidationOptions & { readonly sourceProvenance?: boolean })
     | keyof FactSourcePhysicalTypes,
-): readonly PolicyFactSource[] {
+): readonly ProgramFactSource[] {
   if (typeof input === "string") {
     return sortedFactSources(
       parseAndCompileProgram(input, typeof options === "object" ? options : undefined),
@@ -220,7 +231,7 @@ export function compileProgram(
   const errors = validateProgramDeclarations(program, options);
   if (errors.length > 0) throw new ProgramValidationError(errors);
 
-  const { errors: _storageErrors, ...storage } = compileStorage(
+  const { errors: storageErrors, ...storage } = compileStorage(
     program,
     options.sources,
     sourceForProvenance === undefined
@@ -229,7 +240,10 @@ export function compileProgram(
           const lines = sourceForProvenance.slice(0, offset).split(/\r\n|\r|\n/);
           return { line: lines.length, column: lines.at(-1)!.length + 1 };
         },
+    undefined,
+    options.hostMode === "managed" || options.hostMode === "test",
   );
+  if (storageErrors.length) throw new ProgramValidationError(storageErrors);
   const definitions = scalarScope(program);
   const runtimeTypes = declaredRuntimeTypes(definitions);
   const inlined = inlineScalarConstants(program, definitions);
@@ -287,16 +301,16 @@ export type CompiledQueryBlock = {
 /** One ground fact batch; the store applies deletions before insertions atomically. */
 export type CompiledMutation = {
   readonly kind: "commit" | "delete";
-  readonly inserts: Query[];
-  readonly deletes: Query[];
+  readonly inserts: (Query & { tags?: string[] })[];
+  readonly deletes: (Query & { tags?: string[] })[];
   readonly span: Span;
 };
 
 /** A validated script with ground facts separated from executable rules. */
 export type CompiledScript = {
   readonly profile: ValidationProfile;
-  readonly rules: Rule[];
-  readonly facts: Fact[];
+  readonly rules: (Rule & { tags?: string[] })[];
+  readonly facts: (Fact & { tags?: string[] })[];
   readonly queries: CompiledScriptQuery[];
   readonly queryBlocks: CompiledQueryBlock[];
   readonly assertions: CompiledAssertion[];
@@ -355,26 +369,39 @@ function compileScriptScope(
   const definitions = scalarScope(scope, inherited);
   const runtimeTypes = declaredRuntimeTypes(definitions);
   scope = inlineScalarConstants(scope, definitions);
-  const rules: Rule[] = [];
-  const facts = new Map<string, Fact>();
+  const rules: (Rule & { tags?: string[] })[] = [];
+  const facts = new Map<string, Fact & { tags?: string[] }>();
+  const compileItem = (head: PredicateNode & { tags?: string[] }) => ({
+    ...compilePredicate(head, runtimeTypes),
+    ...(head.tags && { tags: head.tags }),
+  });
   for (const node of scope.clauses) {
     const rule = compile(node, runtimeTypes);
     if (
       !rule.body &&
       rule.head.terms.every((term) => term.kind === "identity" || term.kind === "constant")
     ) {
-      const fact = rule.head as Fact;
-      facts.set(buildFactKey(fact), fact);
-    } else rules.push(rule);
+      const fact = { ...rule.head, ...(node.tags && { tags: node.tags }) } as Fact & {
+        tags?: string[];
+      };
+      // A bare assertion owns the tuple independently of any tagged assertions.
+      const key = (node.tags?.length ? "tagged:" : "bare:") + buildFactKey(fact);
+      const previous = facts.get(key);
+      if (previous?.tags && node.tags)
+        fact.tags = [...new Set([...previous.tags, ...node.tags])].sort();
+      facts.set(key, fact);
+    } else rules.push({ ...rule, ...(node.tags && { tags: node.tags }) });
   }
   return {
     profile,
-    ...(scope.assumptions?.length && {
-      assumptions: scope.assumptions.map(({ span, constraint, body }) => ({
-        span,
-        constraint: compileBody(constraint, runtimeTypes),
-        body: body && compileBody(body, runtimeTypes),
-      })),
+    ...(scope.assumptions?.some((item) => !item.dataInvariant) && {
+      assumptions: scope.assumptions
+        .filter((item) => !item.dataInvariant)
+        .map(({ span, constraint, body }) => ({
+          span,
+          constraint: compileBody(constraint, runtimeTypes),
+          body: body && compileBody(body, runtimeTypes),
+        })),
     }),
     scalarAssignments: scope.scalarAssignments.map(({ name, value, span }) => ({
       name,
@@ -397,26 +424,14 @@ function compileScriptScope(
         .head,
       comparison,
       negated,
-      expected: expected.map(
-        (head) =>
-          compile({ kind: "clause", head, body: undefined, label: undefined, span: head.span })
-            .head,
-      ),
+      expected: expected.map(compileItem),
       span,
       text: source.slice(span.start, span.end),
     })),
     mutations: scope.mutations.map(({ kind, inserts, deletes, span }) => ({
       kind,
-      inserts: inserts.map(
-        (head) =>
-          compile({ kind: "clause", head, body: undefined, label: undefined, span: head.span })
-            .head,
-      ),
-      deletes: deletes.map(
-        (head) =>
-          compile({ kind: "clause", head, body: undefined, label: undefined, span: head.span })
-            .head,
-      ),
+      inserts: inserts.map(compileItem),
+      deletes: deletes.map(compileItem),
       span,
     })),
     queryBlocks: scope.queryBlocks.map(({ label, scope, span }) => ({
@@ -490,6 +505,8 @@ function compileFactDeclarationType(declaration: FactDeclarationType): CompiledF
       return { kind: "identity", type: declaration.name, span: declaration.span };
     case "int":
       return { kind: "constant", valueType: "number", span: declaration.span };
+    case "timestamptz":
+      return { kind: "constant", valueType: "string", span: declaration.span };
     case "string":
     case "boolean":
       return { kind: "constant", valueType: declaration.kind, span: declaration.span };
@@ -507,3 +524,8 @@ function declaredRuntimeTypes(
     if (definition.kind === "declare") types.set(name, definition.type);
   return types;
 }
+
+/** @deprecated Use ProgramFactSource instead. */
+export type PolicyFactSource<
+  Database extends keyof FactSourcePhysicalTypes = keyof FactSourcePhysicalTypes,
+> = ProgramFactSource<Database>;

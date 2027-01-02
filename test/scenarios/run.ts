@@ -3,7 +3,7 @@ import { isBoundQuery, SqliteSplitFactStore } from "@useverdict/engine";
 import type { Bindings, Fact, ProgramDefinition, ProgramRuntime } from "@useverdict/engine";
 import {
   createQueryCompiler,
-  createSqlitePolicyPreparation,
+  createSqliteProgramPreparation,
   createSqliteProgramEvaluation,
 } from "@useverdict/engine/internal";
 import type { ParameterReference, TraceEvidence } from "@useverdict/engine/internal";
@@ -170,7 +170,7 @@ function openSqlite(definition: ProgramDefinition, facts: Fact[], executed?: Sta
     store.batch(facts, []);
     const capabilities = store.getCapabilities();
     const compiler = createQueryCompiler(
-      createSqlitePolicyPreparation(definition),
+      createSqliteProgramPreparation(definition),
       () => capabilities,
     );
     if (executed) {

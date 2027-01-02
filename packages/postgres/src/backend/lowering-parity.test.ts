@@ -6,7 +6,7 @@ import {
   parseAndCompileProgram,
 } from "@useverdict/language";
 import { createPostgresCompiler } from "../compile.js";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 import { testPostgresAdapter } from "../testing/adapter.js";
 
 const db = new PGlite();
@@ -43,7 +43,7 @@ it("lowers timestamptz:s and timestamptz:ms comparisons, projections, out-of-ran
   const compiled = parseAndCompileProgram(source);
   const sources = createFactSources(compiled, "postgres");
   const compiler = createPostgresCompiler({ rules: compiled.clauses }, { sources });
-  const evaluator = createPostgresPolicyEvaluator(
+  const evaluator = createPostgresProgramEvaluator(
     { rules: compiled.clauses },
     { sources, adapter },
   );
@@ -149,7 +149,7 @@ it("binds native $N::uuid and $N::uuid[] parameters with canonical lowercase val
     { rules: compiled.clauses, contextDeclarations: compiled.contextDeclarations },
     { sources },
   );
-  const evaluator = createPostgresPolicyEvaluator(
+  const evaluator = createPostgresProgramEvaluator(
     { rules: compiled.clauses, contextDeclarations: compiled.contextDeclarations },
     { sources, adapter },
   );
@@ -319,7 +319,7 @@ it("prunes dead helper columns inside a join without breaking relational schema 
   `;
   const compiled = parseAndCompileProgram(source);
   const sources = createFactSources(compiled, "postgres");
-  const evaluator = createPostgresPolicyEvaluator(
+  const evaluator = createPostgresProgramEvaluator(
     { rules: compiled.clauses },
     { sources, adapter },
   );
@@ -358,7 +358,7 @@ it("preserves column IDs when splitting storage variants joined with an existing
   `;
   const compiled = parseAndCompileProgram(source);
   const sources = createFactSources(compiled, "postgres");
-  const evaluator = createPostgresPolicyEvaluator(
+  const evaluator = createPostgresProgramEvaluator(
     { rules: compiled.clauses },
     { sources, adapter },
   );
@@ -382,7 +382,7 @@ it("quotes INT64_MIN policy literals safely in PostgreSQL", async () => {
   `;
   const compiled = parseAndCompileProgram(source);
   const sources = createFactSources(compiled, "postgres");
-  const evaluator = createPostgresPolicyEvaluator(
+  const evaluator = createPostgresProgramEvaluator(
     { rules: compiled.clauses },
     { sources, adapter },
   );

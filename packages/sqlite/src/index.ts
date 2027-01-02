@@ -16,7 +16,7 @@ import type {
 import {
   createSqliteProgramEvaluation,
   compileSqlComposition,
-  createSqlitePolicyPreparation,
+  createSqliteProgramPreparation,
   readCapabilities,
   createSqliteProgramEvaluationAsync,
 } from "@useverdict/engine/internal";
@@ -164,11 +164,11 @@ function compositionProgram(
     ...definition,
     runtimeConstants: definition.runtimeConstants && [...definition.runtimeConstants],
   };
-  let preparation: ReturnType<typeof createSqlitePolicyPreparation> | undefined;
+  let preparation: ReturnType<typeof createSqliteProgramPreparation> | undefined;
   return {
     compileSql: (request) =>
       compileSqlComposition(
-        (preparation ??= createSqlitePolicyPreparation(captured, options)),
+        (preparation ??= createSqliteProgramPreparation(captured, options)),
         capabilities,
         "sqlite",
         request,
