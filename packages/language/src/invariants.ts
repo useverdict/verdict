@@ -9,6 +9,8 @@ import type {
 } from "./ast.js";
 import type { ValidationError } from "./validate.js";
 import type { ValidationProfile } from "./validation-directives.js";
+import type { DataInvariant } from "@useverdict/engine";
+import { compileBody } from "./compiler.js";
 import { lowerAttributeAccess } from "./attribute-lowering.js";
 
 export type DataInvariantDescription = {
@@ -66,19 +68,64 @@ export function describeInvariants(program: ProgramNode): DataInvariantDescripti
   });
 }
 
+/** Keep source citations independent of scalar substitution and attribute expansion. */
+export function compileInvariants(original: ProgramNode, program: ProgramNode): DataInvariant[] {
+  if (!program.assumptions?.some((a) => a.dataInvariant)) return [];
+  const descriptions = describeInvariants(original);
+  const signatures = declarations(program);
+  let index = 0;
+  return (program.assumptions ?? []).flatMap((statement) => {
+    if (!statement.dataInvariant) return [];
+    const { id, label, rule, rationale } = descriptions[index++];
+    const source = { id, rule, ...(label && { label }), ...(rationale && { rationale }) };
+    const { negative, premises, conclusion } = invariantParts(statement);
+    return premises.flatMap((premise) => {
+      const branch = lower([...premise, ...conclusion]);
+      const variants = assignments(branch, signatures, new Map());
+      const seen = new Set<string>();
+      return variants
+        .filter((vars) => {
+          const id = JSON.stringify([...vars]);
+          if (seen.has(id)) return false;
+          seen.add(id);
+          return true;
+        })
+        .map((variables) => {
+          const atoms = branch.map(({ atom, negative: negated }) => {
+            const condition = compileBody(atom);
+            if (condition.kind !== "predicate") throw new Error("Expected invariant atom");
+            const predicate = condition.predicate;
+            return {
+              predicate: {
+                ...predicate,
+                terms: predicate.terms.map((t) =>
+                  t.kind === "variable" && variables.has(t.name)
+                    ? { ...t, qualifier: variables.get(t.name) }
+                    : t,
+                ),
+              },
+              negated,
+            };
+          });
+          const split = atoms.length - conclusion.length;
+          return {
+            source,
+            negative,
+            premise: atoms.slice(0, split),
+            conclusion: atoms.slice(split).map((a) => a.predicate),
+          };
+        });
+    });
+  });
+}
+
 /** Validate each disjunct independently, retaining only consistent signature assignments. */
 export function validateInvariants(
   program: ProgramNode,
   profile: ValidationProfile,
 ): ValidationError[] {
   const errors: ValidationError[] = [];
-  const signatures = new Map<string, string[][]>();
-  for (const decl of program.factDeclarations) {
-    const key = decl.name + "/" + decl.types.length;
-    const variants = signatures.get(key) ?? [];
-    variants.push(decl.types.map(declarationType));
-    signatures.set(key, variants);
-  }
+  const signatures = declarations(program);
   const derived = new Set(
     program.clauses.filter((c) => c.body).map((c) => c.head.name + "/" + c.head.args.length),
   );
@@ -144,7 +191,7 @@ export function validateInvariants(
             const name = variable(term);
             if (name && !bound.has(name)) throw new Error("Unbound invariant variable " + name);
           }
-        if (!hasAssignment(atoms, signatures, qualifiers))
+        if (!assignments(atoms, signatures, qualifiers).length)
           throw new Error("No matching invariant declaration or comparison type");
       }
     } catch (error) {
@@ -285,11 +332,22 @@ function declarationType(type: FactDeclarationType): string {
 }
 
 /** Search overloaded signatures without mixing choices from distinct branches. */
-function hasAssignment(
+function declarations(program: ProgramNode) {
+  const signatures = new Map<string, string[][]>();
+  for (const decl of program.factDeclarations) {
+    const key = decl.name + "/" + decl.types.length;
+    const variants = signatures.get(key) ?? [];
+    variants.push(decl.types.map(declarationType));
+    signatures.set(key, variants);
+  }
+  return signatures;
+}
+
+function assignments(
   atoms: Branch,
   signatures: Map<string, string[][]>,
   qualifiers: Map<string, string>,
-): boolean {
+): Map<string, string>[] {
   let choices = [qualifiers];
   for (const { atom } of atoms) {
     if (atom.kind !== "predicate") continue;
@@ -309,7 +367,7 @@ function hasAssignment(
       }
     choices = next;
   }
-  return choices.some((vars) => {
+  return choices.filter((vars) => {
     let size = -1;
     while (size !== vars.size) {
       size = vars.size;

@@ -182,7 +182,10 @@ function parseScope(
       throw new ParseError("Unexpected statement in tag block", cursor.peek().span.start);
     if (cursor.peek().kind === "DIRECTIVE") {
       const annotations: FactDeclarationAnnotation[] = [];
-      while (cursor.peek().kind === "DIRECTIVE" && cursor.peek().text !== "@tag") {
+      while (
+        cursor.peek().kind === "DIRECTIVE" &&
+        !["@tag", "@data_invariant"].includes(cursor.peek().text)
+      ) {
         const directive = cursor.advance();
         if (directive.text === "@database" || directive.text === "@profile") {
           const isDatabase = directive.text === "@database";

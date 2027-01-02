@@ -35,6 +35,9 @@ export type {
   ProofEvidence,
   ProofContext,
   ProgramDefinition,
+  Assumption,
+  DataInvariant,
+  ContextModes,
 } from "./public-contract.js";
 
 export type {
@@ -50,6 +53,7 @@ export type {
 export { SqliteFactStoreAsync } from "./store/sqlite-async.js";
 export type { SqlAdapterAsync } from "./store/adapter-async.js";
 
+export type { Optimization } from "./planning/invariant.js";
 export { partitionStaticFacts, validateProgramDefinition } from "./static-facts.js";
 export {
   primitiveQualifierType,

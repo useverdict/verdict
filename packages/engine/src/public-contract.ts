@@ -1,10 +1,24 @@
-import type { GroundTerm, BoundQuery, Rule } from "./types.js";
+import type { GroundTerm, BoundQuery, Rule, Predicate } from "./types.js";
 import type { ExecutionScope, TraceEvidence } from "./planning/contracts.js";
 import type { ContextDeclaration } from "./fact-source.js";
 import type { Immutable } from "./planning/query-types.js";
 
-/** A program snapshot captured by the supported SQLite evaluation runtime. */
+/** Source citation retained across specialization and proof decoding. */
+export type Assumption = { id: string; label?: string; rationale?: string; rule: string };
+export type DataInvariant = {
+  source: Assumption;
+  negative: boolean;
+  premise: { predicate: Predicate; negated: boolean }[];
+  conclusion: Predicate[];
+};
+export type ContextModes = Readonly<Record<string, "dynamic" | "present" | "absent">>;
+
+/** A program snapshot captured by the SQL evaluation runtime. */
 export type ProgramDefinition = {
+  readonly dataInvariants?: readonly DataInvariant[];
+  readonly contextModes?: ContextModes;
+  readonly templateOnly?: boolean;
+  readonly audit?: boolean;
   rules: Rule[];
   readonly contextDeclarations?: readonly ContextDeclaration[];
   /** Names inlined by the language compiler and reserved against request overrides. */

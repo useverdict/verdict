@@ -324,6 +324,8 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     const def = plan.definitions.get(id)!;
     if (request.scans.has(key(def)) || !request.profile.useNativeLayouts || plan.components.has(id))
       return null;
+    const declared = layouts.get(id)?.[i]?.tag;
+    if (def.id!.includes("#") && declared) return declared;
     const tags = new Set(
       request.context
         .filter((f) => f.name === def.name && f.tags.length === def.arity)
@@ -557,10 +559,17 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       rows.push(row);
     }
     for (const fact of def.facts) rows.push({ ...empty(), terms: fact.terms.map(ground) });
+    const typed = def.id!.includes("#") && def.context.length > 0;
+    const tags = Array.from({ length: def.arity }, (_, i) => layout(def.id!, i));
     const contextRows =
       def.id!.includes("#") && !def.context.length
         ? []
-        : request.context.filter((f) => f.name === def.name && f.tags.length === def.arity);
+        : request.context.filter(
+            (f) =>
+              f.name === def.name &&
+              f.tags.length === def.arity &&
+              (!typed || tags.every((t, i) => !t || t === f.tags[i])),
+          );
     const runtime = def.name.startsWith("verdict_runtime_")
       ? `runtime:${def.name.slice("verdict_runtime_".length)}`
       : undefined;
@@ -603,7 +612,15 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         const origin = `context-array:${key(def)}:${i}`;
         const physical = physicalFor(type ?? undefined);
         if (!type) fields.push({ name: `t${i}`, physical: "text", input: bind(`${origin}:tag`) });
-        fields.push({ name: `v${i}`, physical, input: bind(`${origin}:value`) });
+        fields.push({
+          name: `v${i}`,
+          physical,
+          input: bind(
+            typed
+              ? "typed-context:" + JSON.stringify([def.name, tags, i, "value"])
+              : `${origin}:value`,
+          ),
+        });
         row.terms.push({
           tag: type ? tag(type) : column(name, `t${i}`),
           value: column(name, `v${i}`),
@@ -618,7 +635,13 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       const name = freshAlias("a");
       const row = empty();
       row.from.push({
-        source: { op: "arrayScan", input: bind("array:" + key(def)), alias: name },
+        source: {
+          op: "arrayScan",
+          input: bind(
+            typed ? "typed-array:" + JSON.stringify([def.name, tags]) : "array:" + key(def),
+          ),
+          alias: name,
+        },
         on: [],
       });
       row.terms = Array.from({ length: def.arity }, (_, i) => ({
@@ -656,6 +679,7 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         if (
           fact.name !== def.name ||
           fact.tags.length !== def.arity ||
+          (typed && !contextRows.includes(fact)) ||
           fact.tags.some((t, i) => demand[i]?.tag && demand[i].tag !== t)
         )
           continue;
@@ -751,6 +775,18 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     )
       return;
     if (native) {
+      // A mapped UUID key can use its index when the other side is text.
+      // The safe conversion rejects noncanonical strings without raising a cast error.
+      if (
+        left.physical === "uuid" &&
+        right.physical === "text" &&
+        left.value.op === "mappedColumn" &&
+        right.value.op !== "bind" &&
+        right.value.op !== "literal"
+      ) {
+        row.tests.push(compare(left.value, asPhysical(right, "uuid")));
+        return;
+      }
       const target =
         left.value.op === "bind" || left.value.op === "literal"
           ? (right.physical ?? left.physical)
@@ -842,7 +878,9 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         right = { op: "orderedTimestamp", input: right, physical: a.physical };
       else if (b.physical?.startsWith("timestamptz:") && a.physical === "bigint")
         left = { op: "orderedTimestamp", input: left, physical: b.physical };
-      else if (a.physical === "text" || b.physical === "text") {
+      else if (a.physical === "uuid" && b.physical === "text" && (op === "eq") !== negated) {
+        right = asPhysical(b, "uuid");
+      } else if (a.physical === "text" || b.physical === "text") {
         left = asPhysical(a, "text");
         right = asPhysical(b, "text");
       } else if (a.physical?.startsWith("timestamptz:") || b.physical?.startsWith("timestamptz:")) {
@@ -1625,6 +1663,12 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
         );
       }
       if (proof) {
+        for (const { source, predicate } of clause.evidence ?? []) {
+          const terms = predicate?.terms.map(resolve) ?? [];
+          children.push(
+            witness(JSON.stringify([source, predicate?.name]), -6, terms, new Map(), []),
+          );
+        }
         row.witness = witness(def.name, clause.index, row.terms, bound, children);
       }
       return row;
@@ -2693,7 +2737,14 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
       ((!root.clauses.length && root.sources.length > 0) || plan.recursive.has(plan.root)) &&
       request.mode === "bindings";
     result.push({
-      body: select(row, projected, (request.distinct || setScan) && row.from.length > 0),
+      body: select(
+        row,
+        projected,
+        (request.distinct || setScan) &&
+          row.from.length > 0 &&
+          !plan.uniqueProjection &&
+          !(plan.hasInvariants && separateDeny && rows.length > allowedCount),
+      ),
       notes: [...notes(root.clauses[result.length]), ...(!result.length ? inlineNotes : [])],
     });
   }
@@ -2823,6 +2874,29 @@ export function buildSqlPlan(plan: ClausePlan, request: PlanRequest): SqlPlan {
     body.block.projection = [literal(1)];
   if (request.comments && result.length === 1 && result[0].notes.length)
     body = { op: "compound", arms: result, distinct: false };
+  if (plan.audit) {
+    const arms = result.map((arm) =>
+      arm.body.op === "select"
+        ? {
+            ...arm,
+            body: {
+              ...arm.body,
+              block: { ...arm.body.block, projection: [alias(literal(1), "v0")], distinct: false },
+            },
+          }
+        : arm,
+    );
+    body = arms.length === 1 ? arms[0].body : { op: "compound", arms, distinct: false };
+    if (body.op !== "select")
+      body = select(
+        {
+          ...empty(),
+          from: [{ source: { op: "derived", body, alias: "violations", columns: ["v0"] }, on: [] }],
+        },
+        [alias(literal(1), "v0")],
+      );
+    if (body.op === "select") body.block.limit = 1;
+  }
   let validation: SqlPlan["validation"];
   if (validations.length && !request.fragment && !request.projection) {
     const markerColumn = "invalid_identity_operand";

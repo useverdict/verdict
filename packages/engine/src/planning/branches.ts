@@ -288,8 +288,8 @@ export function simplifyTests(tests: Expr[]): Expr[] {
   });
   for (const test of normalized.flatMap((t) => (t.op === "and" ? t.args : [t]))) {
     if (test.op === "compare") {
-      strict.add(id(test.left));
-      strict.add(id(test.right));
+      strict.add(id(test.left.op === "cast" ? test.left.input : test.left));
+      strict.add(id(test.right.op === "cast" ? test.right.input : test.right));
     } else if (test.op === "in" && test.input.op !== "collate") strict.add(id(test.input));
   }
   return normalized.filter((test) => {

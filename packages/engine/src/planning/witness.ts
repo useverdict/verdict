@@ -66,6 +66,19 @@ export function decodeWitness<B extends SqlBackendTypes = SqliteBackendTypes>(
       }
       const id = String(nodes.length);
       const fact = { name, terms: tuple.map(term) };
+      if (index === -6) {
+        const [assumption, predicate] = JSON.parse(name);
+        nodes.push({
+          id,
+          status: "matched",
+          supports: [],
+          assumption,
+          claim: predicate
+            ? { kind: "fact", fact: { ...fact, name: predicate }, factId: null }
+            : { kind: "and" },
+        });
+        return id;
+      }
       if (index === -2 || index === -3) {
         nodes.push({
           id,

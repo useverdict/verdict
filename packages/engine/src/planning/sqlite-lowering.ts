@@ -1,3 +1,4 @@
+import { contextShape, contextDeclarations } from "./invariant.js";
 import type { ProgramDefinition } from "../public-contract.js";
 import { isRuntimePredicate, expandRuntimeRules } from "../runtime-context.js";
 import { sqlitePreparationBackend } from "../store/sqlite-preparation.js";
@@ -74,6 +75,7 @@ export function createSqliteLowering(
       baseStrategy.renderer +
       (renderer === undefined ? "" : JSON.stringify(renderer)) +
       enumeration +
+      contextShape(definition, capabilities.contextFacts ?? []) +
       JSON.stringify(
         capabilities.contextFacts?.map((f) => [
           f.name,
@@ -120,9 +122,12 @@ export function createSqliteLowering(
           enumeration === "typed-set"),
       rules: plan.rules ?? rules,
       sources,
-      context: definition.contextDeclarations?.map((d) => ({
+      context: contextDeclarations(definition, capabilities.contextFacts ?? []).map((d) => ({
         ...d,
         terms: d.terms.map((t, i) =>
+          !definition.dataInvariants?.length &&
+          d.terms.length > 0 &&
+          definition.contextDeclarations?.filter((x) => x.predicate === d.predicate).length === 1 &&
           capabilities.contextFacts?.some(
             (f) =>
               f.name === d.predicate &&
@@ -177,6 +182,19 @@ export function createSqliteLowering(
       const id = `${fact.name}/${fact.terms.length}`;
       const def = definitions.get(id);
       if (!def) continue;
+      if (
+        definition.contextDeclarations?.some(
+          (d) => d.predicate === fact.name && d.terms.length === fact.terms.length,
+        ) &&
+        def.context.some((d) =>
+          d.terms.every((t, i) =>
+            t.kind === "identity" || t.kind === "constant"
+              ? logicalTag(t) === literalStorage(fact.terms[i]).tag
+              : true,
+          ),
+        )
+      )
+        continue;
       // A matching mapped source already supplies this layout. Introducing a
       // second variant would repeat the enclosing join for the same tags.
       if (
@@ -260,7 +278,10 @@ export function createSqliteLowering(
           otherLiteral,
           outer,
         })),
-        plan.result.kind === "proof" ? undefined : context,
+        context,
+        definition,
+        plan.result.kind === "proof",
+        !!shape.setOutput,
       ),
     );
     if (!linearizeClosure(selected, context))
@@ -286,7 +307,13 @@ export function createSqliteLowering(
         projection: !!membership || composition?.kind === "enumerate",
         membership: membership ? { op: "external", path: membership } : undefined,
         fragment: !membership && composition?.kind === "exists",
-        distinct: composition?.kind === "enumerate" || enumeration === "typed-set",
+        distinct:
+          (!!definition.dataInvariants?.length &&
+            !!shape.setOutput &&
+            !composition &&
+            args.some((a) => a.variable)) ||
+          composition?.kind === "enumerate" ||
+          enumeration === "typed-set",
         setOutput: shape.setOutput,
       }),
     );
@@ -303,6 +330,16 @@ export function createSqliteLowering(
       };
     const parameters = sqlPlan.origins.map((origin): ParameterReference => {
       const [kind, first, second] = origin.split(":");
+      if (kind === "typed-array") {
+        const [predicate, tags] = JSON.parse(origin.slice(12));
+        return {
+          kind: "context-array",
+          predicate,
+          tags,
+          argumentPosition: 0,
+          arrayComponent: "unit",
+        };
+      }
       if (kind === "array") {
         const predicate = origin.slice(6);
         const arity = Number(predicate.split("/").at(-1));
@@ -329,6 +366,13 @@ export function createSqliteLowering(
       kind: "ok",
       executable: {
         version: 1,
+        ...(definition.dataInvariants?.length &&
+          shape.setOutput &&
+          !sqlPlan.validation &&
+          (sqlPlan.body.op === "except" ||
+            selected.uniqueProjection ||
+            (sqlPlan.body.op === "select" && sqlPlan.body.block.distinct) ||
+            (sqlPlan.body.op === "compound" && sqlPlan.body.distinct)) && { distinctOutput: true }),
         ...(sources.length &&
         (!composition || composition.kind === "enumerate") &&
         plan.result.kind !== "proof" &&
@@ -359,6 +403,7 @@ export function createSqliteLowering(
                 nodes: [{ node: plan.root, ruleIndex: null, columns: { steps: "proof_steps" } }],
               }
             : null,
+        optimizations: selected.optimizations,
         strategy: strategyFor(capabilities),
         diagnostics: [],
         decode:

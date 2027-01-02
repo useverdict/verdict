@@ -5,6 +5,7 @@ import {
   createProgramPreparation,
   createQueryCompiler,
   contextCapabilities,
+  contextShape,
   deriveSemanticCacheIdentity,
 } from "@useverdict/engine/internal";
 import { stringifyValues } from "@useverdict/values";
@@ -116,6 +117,7 @@ export function createPostgresProgramPreparation(
         contextUuidTags,
         key: JSON.stringify([
           base.key,
+          contextShape({ ...definition, contextDeclarations: declarations }, facts),
           // postgresSqlIdentity and executable validation share this capability key.
           ...(base.outerRow ? [base.outerRow] : []),
           contextUuidTags,
@@ -149,6 +151,7 @@ export function createPostgresCompiler(
   return createQueryCompiler(
     createPostgresProgramPreparation(definition, runtimeOptions),
     getCapabilities,
+    (next) => createPostgresProgramPreparation(next, runtimeOptions),
   );
 }
 

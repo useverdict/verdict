@@ -256,7 +256,11 @@ export function synthesizePostgres1to1Policy(bundle: SemanticBundle, schemaName:
   for (const rawLine of bundle.renderedPolicyVd.split(/\r?\n/)) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
-    if (trimmed.startsWith("declare ") || trimmed.startsWith("@")) continue;
+    if (
+      trimmed.startsWith("declare ") ||
+      (trimmed.startsWith("@") && !trimmed.startsWith("@data_invariant"))
+    )
+      continue;
     lines.push(rawLine);
   }
 

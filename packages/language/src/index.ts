@@ -81,6 +81,7 @@ import { stringifyValues } from "@useverdict/values";
 import {
   buildFactKey,
   type Fact,
+  type DataInvariant,
   type GroundTerm,
   type Query,
   type Rule,
@@ -95,6 +96,7 @@ import type {
 import type { Span } from "./span.js";
 import { parse, parseProgram, ParseError } from "./parser.js";
 import { compile, compileBody, compilePredicate } from "./compiler.js";
+import { compileInvariants } from "./invariants.js";
 import { buildRuleProvenance } from "./provenance.js";
 import { validateProgramDeclarations, validateScript, type ValidationError } from "./validate.js";
 
@@ -122,6 +124,7 @@ export type CompiledFactDeclaration = {
 export type CompiledProgram = StorageMetadata & {
   readonly profile: ValidationProfile;
   readonly clauses: Rule[];
+  readonly dataInvariants: readonly DataInvariant[];
   readonly runtimeConstants: readonly string[];
   readonly factDeclarations: readonly CompiledFactDeclaration[];
 };
@@ -250,6 +253,7 @@ export function compileProgram(
   const commentSource = sourceText ?? sourceForProvenance;
   return {
     ...storage,
+    dataInvariants: compileInvariants(program, inlined),
     profile: resolveValidationOptions(program, { ...options, mode: "program" }).profile,
     clauses: inlined.clauses.map((clause, index) => {
       const rule = compile(clause, runtimeTypes);
@@ -310,6 +314,7 @@ export type CompiledMutation = {
 export type CompiledScript = {
   readonly profile: ValidationProfile;
   readonly rules: (Rule & { tags?: string[] })[];
+  readonly dataInvariants?: readonly DataInvariant[];
   readonly facts: (Fact & { tags?: string[] })[];
   readonly queries: CompiledScriptQuery[];
   readonly queryBlocks: CompiledQueryBlock[];
@@ -368,6 +373,7 @@ function compileScriptScope(
 ): CompiledScript {
   const definitions = scalarScope(scope, inherited);
   const runtimeTypes = declaredRuntimeTypes(definitions);
+  const originalScope = scope;
   scope = inlineScalarConstants(scope, definitions);
   const rules: (Rule & { tags?: string[] })[] = [];
   const facts = new Map<string, Fact & { tags?: string[] }>();
@@ -394,6 +400,9 @@ function compileScriptScope(
   }
   return {
     profile,
+    ...(scope.assumptions?.some((item) => item.dataInvariant) && {
+      dataInvariants: compileInvariants(originalScope, scope),
+    }),
     ...(scope.assumptions?.some((item) => !item.dataInvariant) && {
       assumptions: scope.assumptions
         .filter((item) => !item.dataInvariant)

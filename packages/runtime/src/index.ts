@@ -97,6 +97,7 @@ export function executeTests(
         ...test.program,
         facts: [...program.facts, ...test.program.facts],
         rules: [...program.rules, ...test.program.rules],
+        dataInvariants: [...(program.dataInvariants ?? []), ...(test.program.dataInvariants ?? [])],
       };
       const checks = fixtureChecks(program.assumptions ?? [], record.warnings);
       executeScope(
@@ -191,7 +192,10 @@ function executeScope(
     const active = activeRules();
     const rules =
       program.profile === "authorization" ? composeAuthorizationRules(active, "authorize") : active;
-    return dependencies.createProgram({ rules: checks ? [...rules, ...checks.rules] : rules });
+    return dependencies.createProgram({
+      dataInvariants: program.dataInvariants,
+      rules: checks ? [...rules, ...checks.rules] : rules,
+    });
   };
   let evaluation = createEvaluator();
   const store = new Map<string, OwnedFact>();
@@ -240,7 +244,14 @@ function executeScope(
         const child = dependencies.fork();
         try {
           executeScope(
-            { ...operation.program, rules: [...activeRules(), ...operation.program.rules] },
+            {
+              ...operation.program,
+              dataInvariants: [
+                ...(program.dataInvariants ?? []),
+                ...(operation.program.dataInvariants ?? []),
+              ],
+              rules: [...activeRules(), ...operation.program.rules],
+            },
             child.dependencies,
             record,
             failFast,

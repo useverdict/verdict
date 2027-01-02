@@ -1,3 +1,4 @@
+import type { Assumption } from "../../public-contract.js";
 import { literalStorage } from "../storage.js";
 import { stringifyValues } from "@useverdict/values";
 import type { Condition, GroundTerm, Predicate, Rule, Term, Variable } from "../../types.js";
@@ -10,6 +11,7 @@ type Input = {
   proofSeed?: { name: string; index: number; terms: Term[] };
 };
 export type Clause = {
+  evidence?: { source: Assumption; predicate?: Predicate }[];
   head: Predicate;
   index: number;
   synthetic: boolean;

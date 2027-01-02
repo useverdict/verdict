@@ -38,7 +38,8 @@ export function proofResult(proof: ProofResult): TargetOperationResult {
   const { nodes, roots } = proof.evidence.trace;
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const visited = new Set<string>();
-  const steps: GroundFact[] = [];
+  const steps: (GroundFact & { assumedBy?: string })[] = [];
+  const assumptions = new Map<string, NonNullable<(typeof nodes)[number]["assumption"]>>();
   let requiresDecisionCheck = false;
   function visit(id: string): boolean {
     if (visited.has(id)) return true;
@@ -46,10 +47,15 @@ export function proofResult(proof: ProofResult): TargetOperationResult {
     if (!node || node.status !== "matched") return false;
     if (!node.supports.every(visit)) return false;
     visited.add(id);
+    if (node.assumption) assumptions.set(node.assumption.id, node.assumption);
     const claim = node.claim;
     if (claim.kind === "fact" || claim.kind === "rule") {
       const fact = claim.kind === "fact" ? claim.fact : claim.head;
-      steps.push({ predicate: fact.name, terms: fact.terms.map(termToGroundValue) });
+      steps.push({
+        predicate: fact.name,
+        terms: fact.terms.map(termToGroundValue),
+        ...(node.assumption && { assumedBy: node.assumption.id }),
+      });
     } else if (claim.kind === "comparison") {
       if (!claim.left || !claim.right) return false;
       requiresDecisionCheck = true;
@@ -74,7 +80,22 @@ export function proofResult(proof: ProofResult): TargetOperationResult {
     throw new Error("Incomplete proof trace");
   // The wire format can replay only positive atoms. The oracle independently
   // checks the decision and rejects an empty certificate for a positive derivation.
-  return { kind: "proof", value: true, steps: requiresDecisionCheck ? [] : steps };
+  const unique = assumptions.size
+    ? steps.filter(
+        (step, i) =>
+          steps.findIndex(
+            (s) =>
+              s.predicate === step.predicate &&
+              JSON.stringify(s.terms) === JSON.stringify(step.terms),
+          ) === i,
+      )
+    : steps;
+  return {
+    kind: "proof",
+    value: true,
+    steps: requiresDecisionCheck ? [] : unique,
+    ...(assumptions.size && { assumptions: [...assumptions.values()] }),
+  };
 }
 
 export function pairedFragments<

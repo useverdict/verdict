@@ -1,3 +1,4 @@
+import type { QueryCompiler } from "@useverdict/engine/internal";
 import { createPostgresCapabilities, createPostgresProgramPreparation } from "./preparation.js";
 import type { Backend, Query } from "@useverdict/engine";
 import {
@@ -51,6 +52,7 @@ export type PostgresSqlCompilation = Omit<SqlCompilation<PostgresBackendTypes>, 
 };
 
 export type PostgresSqlCompilerProgram = PostgresSqlComposition & {
+  auditInvariant: QueryCompiler<PostgresBackendTypes>["auditInvariant"];
   compile(query: Query, options?: PostgresSqlCompilationOptions): PostgresSqlCompilation;
 };
 
@@ -85,9 +87,14 @@ export function createPostgresSqlCompiler(
   options: PostgresCompilationOptions,
 ): Backend<PostgresSqlCompilerProgram, PostgresFactSources, PostgresRuntimeOptions, "read-only"> {
   return assemblePostgres(options, (_definition, preparation, capabilities) => {
-    const compiler = createQueryCompiler(preparation, () => capabilities);
+    const compiler = createQueryCompiler(
+      preparation,
+      () => capabilities,
+      createPostgresProgramPreparation,
+    );
     const prepareProof = createProofPreparation(preparation.stages);
     return {
+      auditInvariant: compiler.auditInvariant,
       compile(query: Query, request?: PostgresSqlCompilationOptions): PostgresSqlCompilation {
         const { result, ...inputs } = request ?? {};
         if (result !== "proof") return compiler.compile(query, { ...inputs, result });

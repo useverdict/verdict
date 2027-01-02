@@ -1,3 +1,4 @@
+import { literalStorage } from "../planning/storage.js";
 import { createEvaluationTermCodec } from "./identity-codec.js";
 import { qualifierType } from "../type-symbols.js";
 import { normalizeInteger } from "@useverdict/values";
@@ -35,7 +36,14 @@ export const sqlitePreparationBackend: SqlBackend = {
     const facts = capabilities.contextFacts ?? [];
 
     const rows = facts
-      .filter((f) => f.name === reference.predicate && f.terms.length === reference.tags.length)
+      .filter(
+        (f) =>
+          f.name === reference.predicate &&
+          f.terms.length === reference.tags.length &&
+          f.terms.every(
+            (t, i) => reference.tags[i] === null || reference.tags[i] === literalStorage(t).tag,
+          ),
+      )
       .map((f) =>
         f.terms.flatMap((t) => {
           const value = codec.encode(t);
