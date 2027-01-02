@@ -1,5 +1,14 @@
 # @useverdict/verify
 
+## 0.5.0-alpha.5
+
+### Patch Changes
+
+- Updated dependencies [b9467f0]
+- Updated dependencies [75cb592]
+- Updated dependencies [dbf5efc]
+  - @useverdict/language@0.5.0-alpha.4
+
 ## 0.5.0-alpha.4
 
 ### Patch Changes

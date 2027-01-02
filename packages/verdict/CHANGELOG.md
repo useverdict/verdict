@@ -1,5 +1,38 @@
 # @useverdict/verdict
 
+## 0.4.0-alpha.4
+
+### Minor Changes
+
+- 75cb592: Added data invariant optimizations and proof citations, isolated context overloads and cardinalities, and added invariant audits and context modes to SQL compilation.
+
+### Patch Changes
+
+- 53a0bf6: Mapped queries now specialize rule alternatives and recursive walks for the requested inputs. Authorization checks can reuse a shared source or skip SQL when the policy rules out a match. PostgreSQL preserves the signed minimum when projecting integer resource IDs.
+
+  Generated clients return a constant denial without querying PostgreSQL when the check has no parameters.
+
+- dbf5efc: Use `#key` and `#key:value` on facts and rules, or apply tags to a group with nested `@tag` blocks. The parser and formatter support these tags, pattern deletes and tag-only deletes. Language validation now accepts a host mode for checking database mappings and script statements.
+
+  In scripts and tests, `delete #sync;` removes that tag across all facts. A fact stays visible while another tag or an untagged insert owns it. Bare facts remain removable. All tags are mutable by default, including `#policy` and `#program`. To protect root facts and rules tagged `#_program`, pass `protectedTags: ["_program"]` to `runSource` or `runProgram`. With protection enabled, mutation tags cannot start with an underscore or match a protected tag.
+
+  Use `<`, `<=`, `>`, and `>=` in `@where` filters and the engine’s `WhereExpr` type to compare integers and strings. Managed and test modes retain context declarations and omit physical table mappings. Set `ignoreDatabaseDirectives: true` to accept database directives in managed mode.
+
+  Label declarations, assumptions, verification blocks, tests, and script operations with `name:`. Use `@data_invariant` before a root assumption to validate its fact signatures and include its canonical rule in `describeProgram`.
+
+  Each `delete` accepts at most one tag. A tag-only delete removes that tag from facts and rules. A rule stays active while it has another owner.
+
+  Use `ProgramFactSource`, `ProgramPreparation`, and `PostgresProgramEvaluator` for program inputs and evaluation. The corresponding `Policy` names remain available as deprecated aliases.
+
+- Updated dependencies [b9467f0]
+- Updated dependencies [75cb592]
+- Updated dependencies [53a0bf6]
+- Updated dependencies [b5d6114]
+- Updated dependencies [dbf5efc]
+  - @useverdict/language@0.5.0-alpha.4
+  - @useverdict/engine@0.4.0-alpha.4
+  - @useverdict/postgres@0.4.0-alpha.4
+
 ## 0.4.0-alpha.3
 
 ### Patch Changes
