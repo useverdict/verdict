@@ -8,4 +8,6 @@ allowBuilds:
 minimumReleaseAgeExclude:
   - "@useverdict/conformance@0.2.1 || 0.4.0 || 0.5.0"
   - "@useverdict/conformance@0.6.0"
+  - "@useverdict/conformance@0.7.0"
   - "@useverdict/oracle@0.2.0"
+  - "@useverdict/oracle@0.3.0"

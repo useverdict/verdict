@@ -3,7 +3,8 @@ import { spawnSync, execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { reconcileCampaign } from "../test/conformance-worker/campaigns.mjs";
 import {
   classifySeeds,
   buildConformanceReport,
@@ -223,6 +224,57 @@ function runSuite(id, label, requested, args, names, compileError) {
   ];
 }
 
+// The frontend and scripts commands return issue lists instead of per-worker scores.
+function runCampaign(id, label, requested, args, cases, compileError) {
+  console.log("\n==> " + label + " (" + requested + " requested)");
+  const start = performance.now();
+  const result = compileError
+    ? { error: compileError }
+    : spawnSync(executable, [...cliArgs, ...args, "--json"], {
+        cwd: repoRoot,
+        encoding: "utf8",
+        maxBuffer: 256 * 1024 * 1024,
+      });
+  const diagnostics = [result.stderr, result.error?.message].filter(Boolean);
+  let summary;
+  try {
+    summary = JSON.parse(result.stdout);
+    if (!Array.isArray(summary.issues) || result.status !== Number(summary.fatal))
+      throw new Error("Invalid campaign result or exit status");
+  } catch (error) {
+    diagnostics.push(String(error));
+    summary = { completed: 0, issues: [], fatal: true };
+  }
+  const scores = reconcileCampaign(id, requested, summary, baseline, cases);
+  const fatal = scores.fatal || !!result.error || !!result.signal;
+  const targets = scores.targets.map((target) => ({ ...target, suiteId: id, suiteLabel: label }));
+  return {
+    id,
+    label,
+    requested,
+    completed: summary.completed,
+    elapsedMs: performance.now() - start,
+    exitCode: fatal ? 1 : 0,
+    fatal,
+    diagnostics: [...diagnostics, ...scores.diagnostics],
+    targets,
+  };
+}
+
+const selected = process.env.CONFORMANCE_SUITES?.split(",");
+const enabled = (id) => !selected || selected.includes(id);
+const frontendSeeds = 200;
+const frontendCases =
+  enabled("frontend-pg") || enabled("frontend-sqlite")
+    ? (
+        await import(
+          cliArgs.length
+            ? pathToFileURL(join(dirname(resolve(conformance)), "index.js")).href
+            : "@useverdict/conformance"
+        )
+      ).frontendCases(frontendSeeds)
+    : [];
+
 function runPass(pass, compileError) {
   const start = performance.now();
   const full = pass === "full";
@@ -372,14 +424,71 @@ function runPass(pass, compileError) {
     ]);
   }
   const suites = [];
-  for (const args of definitions) suites.push(...runSuite(...args, compileError));
+  for (const args of definitions) {
+    if (enabled(args[0])) suites.push(...runSuite(...args, compileError));
+  }
+  for (const dialect of ["pg", "sqlite"]) {
+    const id = "frontend-" + dialect;
+    if (!enabled(id)) continue;
+    const args = [
+      "frontend",
+      "--dialect",
+      dialect,
+      "--seeds",
+      String(frontendSeeds),
+      "--worker",
+      "ts-lang=node ./test/conformance-worker/dist/frontend.js",
+      "--syntax-only-worker",
+      "ts-treesitter=node ./test/conformance-worker/dist/frontend.js --syntax-only-worker",
+    ];
+    suites.push(
+      runCampaign(
+        id,
+        "Frontend " + dialect,
+        frontendCases.length,
+        args,
+        frontendCases,
+        compileError,
+      ),
+    );
+  }
+  const scriptSeeds = full ? 100 : 25;
+  for (const id of ["scripts", "scripts-mutable-rules"]) {
+    if (!enabled(id)) continue;
+    const mutable = id === "scripts-mutable-rules";
+    const args = [
+      "scripts",
+      "--seeds",
+      String(scriptSeeds),
+      "--worker",
+      "vdrt=node ./test/conformance-worker/dist/scripts.js",
+      "--out-dir",
+      join(outDir, id),
+      ...(mutable ? ["--allow-mutable-rules"] : []),
+    ];
+    suites.push(
+      runCampaign(
+        id,
+        mutable ? "Scripts with mutable rules" : "Scripts",
+        scriptSeeds,
+        args,
+        [],
+        compileError,
+      ),
+    );
+  }
+  if (selected?.some((id) => !suites.some((suite) => suite.id === id)))
+    throw new Error("Unknown conformance suite");
   const report = buildConformanceReport({
     mode: pass,
     headSha: process.env.GITHUB_SHA,
     prNumber: prNumber(),
     elapsedMs: performance.now() - start,
     suites,
-    ...summarizeBaseline(suites, baseline),
+    ...summarizeBaseline(
+      suites,
+      selected ? baseline.filter((entry) => enabled(entry.suite)) : baseline,
+    ),
   });
   if (reportDir) {
     mkdirSync(reportDir, { recursive: true });
