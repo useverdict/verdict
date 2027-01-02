@@ -40,11 +40,13 @@ function formatProgram(node: SyntaxNode): string {
       node.child(i)!.type === "clause" ||
       node.child(i)!.type === "query_statement" ||
       node.child(i)!.type === "assertion_statement" ||
+      node.child(i)!.type === "tag_block" ||
       node.child(i)!.type === "commit_block" ||
       node.child(i)!.type === "query_block" ||
       node.child(i)!.type === "delete_statement" ||
       node.child(i)!.type === "test_block" ||
       node.child(i)!.type === "verify_block" ||
+      node.child(i)!.type === "data_invariant" ||
       node.child(i)!.type === "assume_statement" ||
       node.child(i)!.type === "fact_declaration" ||
       isScalarStatement(node.child(i)!)
@@ -73,11 +75,13 @@ function formatProgram(node: SyntaxNode): string {
       child.type === "clause" ||
       child.type === "query_statement" ||
       child.type === "assertion_statement" ||
+      child.type === "tag_block" ||
       child.type === "commit_block" ||
       child.type === "query_block" ||
       child.type === "delete_statement" ||
       child.type === "test_block" ||
       child.type === "verify_block" ||
+      child.type === "data_invariant" ||
       child.type === "assume_statement" ||
       child.type === "fact_declaration" ||
       isScalarStatement(child)
@@ -122,6 +126,11 @@ function formatAnnotation(node: SyntaxNode): string {
   }
   return `@where(${expression(node.namedChild(0)!)})`;
 }
+function labelPrefix(node: SyntaxNode): string {
+  const label = findChildByType(node, "label");
+  return label ? label.text + ": " : "";
+}
+
 function formatFactDeclaration(node: SyntaxNode): string {
   const annotations = node.namedChildren
     .filter(isNode)
@@ -145,7 +154,11 @@ function formatFactDeclaration(node: SyntaxNode): string {
     else part.namedChildren.filter(isNode).forEach(collect);
   };
   collect(node);
-  return [...comments, ...annotations, `declare ${name}(${constraints.join(", ")});`].join("\n");
+  return [
+    ...comments,
+    ...annotations,
+    `${labelPrefix(node)}declare ${name}(${constraints.join(", ")});`,
+  ].join("\n");
 }
 
 /** Format one statement using the same representation at root and in tests. */
@@ -156,13 +169,17 @@ function formatStatement(node: SyntaxNode): string {
     return `@profile(${findChildByType(node, "string")!.text})`;
   }
   if (node.type === "test_block" || node.type === "verify_block")
-    return formatBlock(node, `${node.firstChild!.text} ${findChildByType(node, "string")!.text}`);
-  if (node.type === "assume_statement") return formatAssume(node);
+    return formatBlock(
+      node,
+      `${labelPrefix(node)}${node.type === "test_block" ? "test" : "verify"} ${findChildByType(node, "string")!.text}`,
+    );
+  if (node.type === "assume_statement" || node.type === "data_invariant") return formatAssume(node);
   if (node.type === "query_block") {
     const label = findChildByType(node, "label")?.text;
     return formatBlock(node, `${label === undefined ? "" : `${label}: `}query`);
   }
-  if (node.type === "commit_block") return formatBlock(node, "commit");
+  if (node.type === "tag_block") return formatBlock(node, "@tag(" + tags(node).join(", ") + ")");
+  if (node.type === "commit_block") return formatBlock(node, labelPrefix(node) + "commit");
   if (node.type === "delete_statement") return formatDelete(node);
   if (node.type === "fact_declaration") return formatFactDeclaration(node);
   if (node.type === "assertion_statement") return formatAssertion(node);
@@ -189,11 +206,19 @@ function formatScalarStatement(node: SyntaxNode): string {
         ? [child]
         : child.namedChildren.filter(isNode).filter((part) => part.type === "comment"),
     );
-  const keyword = node.firstChild!.text;
+  const keyword =
+    node.type === "runtime_declaration"
+      ? "declare"
+      : node.type === "runtime_const_declaration"
+        ? "const"
+        : "let";
   const definition = type
     ? `${name}: ${type.text}`
     : `${name} = ${formatTerm(node.childForFieldName("value")!)}`;
-  return [...comments.map((comment) => comment.text), `${keyword} ${definition};`].join("\n");
+  return [
+    ...comments.map((comment) => comment.text),
+    `${labelPrefix(node)}${keyword} ${definition};`,
+  ].join("\n");
 }
 
 /**
@@ -206,7 +231,7 @@ function formatBlock(node: SyntaxNode, header: string): string {
   const lines = [`${header} {`];
   let lastEndRow = -1;
   for (const child of node.namedChildren.filter(isNode)) {
-    if (child.type === "string" || child.type === "label") continue;
+    if (child.type === "tag" || child.type === "string" || child.type === "label") continue;
     if (child.type === "comment") {
       const previous = child.previousSibling;
       if (
@@ -240,14 +265,27 @@ function formatBlock(node: SyntaxNode, header: string): string {
  * @param node Delete statement containing one predicate.
  * @returns Canonical deletion with embedded comments moved above the statement.
  */
+function tags(node: SyntaxNode): string[] {
+  return node.namedChildren
+    .filter(isNode)
+    .filter((child) => child.type === "tag")
+    .map((child) => child.text);
+}
+
 function formatDelete(node: SyntaxNode): string {
+  if (!findChildByType(node, "predicate"))
+    return labelPrefix(node) + "delete " + tags(node).join(" ") + ";";
   const predicate = findChildByType(node, "predicate")!;
   const formatted = formatPredicate(predicate);
   const comments = node.namedChildren
     .filter(isNode)
     .filter((child) => child.type === "comment")
     .map((child) => child.text);
-  return [...comments, ...formatted.hoistedComments, `delete ${formatted.text};`].join("\n");
+  return [
+    ...comments,
+    ...formatted.hoistedComments,
+    `${labelPrefix(node)}delete ${[formatted.text, ...tags(node)].join(" ")};`,
+  ].join("\n");
 }
 
 /**
@@ -269,7 +307,7 @@ function formatAssertion(node: SyntaxNode): string {
   const predicate = findChildByType(node, "predicate")!;
   const negated = node.children.filter(isNode).some((part) => part.type === "not");
   const queried = node.children.filter(isNode).some((part) => part.type === "?");
-  let statement = `assert ${negated ? "not " : ""}${formatPredicate(predicate).text}${queried ? "?" : ""}`;
+  let statement = `${labelPrefix(node)}assert ${negated ? "not " : ""}${formatPredicate(predicate).text}${queried ? "?" : ""}`;
   const comparison = findChildByType(node, "set_comparison");
   if (comparison) {
     const set = findChildByType(node, "predicate_set")!;
@@ -330,6 +368,7 @@ function formatClause(node: SyntaxNode): string {
     result += " if\n" + formatBody(body, 1);
   }
 
+  for (const tag of tags(node)) result += " " + tag;
   result += node.type === "query_statement" ? "?;" : ";";
   return result;
 }
@@ -338,7 +377,12 @@ function formatClause(node: SyntaxNode): string {
 function formatAssume(node: SyntaxNode): string {
   const constraint = node.childForFieldName("constraint")!;
   const condition = node.namedChildren.filter(isNode).filter((child) => child.type === "body")[1];
-  let statement = "assume " + formatBody(constraint, 0);
+  const rationale = findChildByType(node, "string");
+  const annotation =
+    node.type === "data_invariant"
+      ? "@data_invariant" + (rationale ? "(" + rationale.text + ")" : "") + " "
+      : "";
+  let statement = annotation + labelPrefix(node) + "assume " + formatBody(constraint, 0);
   if (condition) statement += " if\n" + formatBody(condition, 1);
   const comments = [
     ...node.namedChildren.filter(isNode).filter((child) => child.type === "comment"),

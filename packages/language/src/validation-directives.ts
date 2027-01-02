@@ -15,6 +15,11 @@ type ResolutionSource = "option" | "directive" | "detected";
 
 /** A requested host profile must agree with the file profile header. */
 export type ProgramValidationOptions = {
+  hostMode?: "" | "mapped" | "managed" | "test";
+  /** Allow managed policies to ignore physical database directives while retaining context. */
+  ignoreDatabaseDirectives?: boolean;
+  synthesizeUndeclaredFacts?: boolean;
+  dialect?: "postgres" | "sqlite";
   sources?: readonly FactSourceDeclaration[];
   mode?: ExecutionMode;
   profile?: ValidationProfile;

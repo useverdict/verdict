@@ -21,7 +21,7 @@ export type WhereValue = string | boolean | { readonly integer: string };
 export type WhereComparison = {
   readonly kind: "cmp";
   readonly column: string;
-  readonly op: "==" | "!=";
+  readonly op: "==" | "!=" | "<" | "<=" | ">" | ">=";
 } & (
   | { readonly null: true; readonly value?: never }
   | { readonly value: WhereValue; readonly null?: never }
@@ -53,11 +53,10 @@ export type FactSourcePhysicalTypes = {
 };
 type FactSourceDatabase = keyof FactSourcePhysicalTypes;
 
-export type PolicyFactSource<Database extends FactSourceDatabase = FactSourceDatabase> = FactSource<
-  FactSourceTerm & { readonly physicalType: FactSourcePhysicalTypes[Database] }
-> & {
-  readonly schema: string;
-};
+export type ProgramFactSource<Database extends FactSourceDatabase = FactSourceDatabase> =
+  FactSource<FactSourceTerm & { readonly physicalType: FactSourcePhysicalTypes[Database] }> & {
+    readonly schema: string;
+  };
 export type ContextDeclaration = {
   readonly predicate: string;
   readonly terms: readonly (LogicalSourceTerm | { readonly kind: "any" | "primitive" })[];
@@ -85,3 +84,7 @@ export class TableVerificationError extends Error {
     this.name = "TableVerificationError";
   }
 }
+
+/** @deprecated Use ProgramFactSource instead. */
+export type PolicyFactSource<Database extends FactSourceDatabase = FactSourceDatabase> =
+  ProgramFactSource<Database>;

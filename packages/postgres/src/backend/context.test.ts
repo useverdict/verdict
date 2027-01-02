@@ -2,7 +2,7 @@ import { testPostgresAdapter } from "../testing/adapter.js";
 import { afterAll, expect, it, vi } from "vitest";
 import pg from "pg";
 import { PGlite } from "@electric-sql/pglite";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 import type { Fact } from "@useverdict/engine";
 const embedded = process.env.VERDICT_PG_TEST_URL ? null : new PGlite();
 const client = embedded ?? new pg.Client({ connectionString: process.env.VERDICT_PG_TEST_URL });
@@ -25,7 +25,7 @@ const fact = (value: string): Fact => ({
   terms: [{ kind: "identity", type: "User", id: value }],
 });
 it("captures request facts and rebinds cached context parameters without persisting them", async () => {
-  const evaluation = createPostgresPolicyEvaluator(
+  const evaluation = createPostgresProgramEvaluator(
     { rules: [] },
     { sources: [], adapter: testPostgresAdapter(executor) },
   );
@@ -55,7 +55,7 @@ it("captures request facts and rebinds cached context parameters without persist
   ).rejects.toThrow();
 });
 it("rebinds explicit runtime values for rule and query terms", async () => {
-  const evaluation = createPostgresPolicyEvaluator(
+  const evaluation = createPostgresProgramEvaluator(
     { rules: [{ head: { name: "now", terms: [{ kind: "runtime", name: "current_unix_time" }] } }] },
     { sources: [], adapter: testPostgresAdapter(executor) },
   );
@@ -101,7 +101,7 @@ it("isolates captured query and context from caller mutation during asynchronous
     },
   };
   let seconds = 30;
-  const evaluation = createPostgresPolicyEvaluator(
+  const evaluation = createPostgresProgramEvaluator(
     { rules: [{ head: { name: "now", terms: [{ kind: "runtime", name: "current_unix_time" }] } }] },
     {
       sources: [],
@@ -130,12 +130,12 @@ it("rejects reserved clock predicates in policy and unused request facts", async
     terms: [{ kind: "constant", value: 1 }],
   };
   expect(() =>
-    createPostgresPolicyEvaluator(
+    createPostgresProgramEvaluator(
       { rules: [{ head: reserved }] },
       { sources: [], adapter: testPostgresAdapter(executor) },
     ),
   ).toThrow();
-  const evaluation = createPostgresPolicyEvaluator(
+  const evaluation = createPostgresProgramEvaluator(
     { rules: [] },
     { sources: [], adapter: testPostgresAdapter(executor) },
   );
@@ -145,13 +145,13 @@ it("rejects reserved clock predicates in policy and unused request facts", async
 it("rejects duplicate and invalid fixed policy facts before accessing a database", () => {
   const fixed: Fact = { name: "fixed", terms: [{ kind: "constant", value: "x" }] };
   expect(() =>
-    createPostgresPolicyEvaluator(
+    createPostgresProgramEvaluator(
       { rules: [{ head: fixed }, { head: structuredClone(fixed) }] },
       { sources: [], adapter: testPostgresAdapter(executor) },
     ),
   ).toThrow(expect.objectContaining({ code: "duplicate-policy-fact" }));
   expect(() =>
-    createPostgresPolicyEvaluator(
+    createPostgresProgramEvaluator(
       { rules: [{ head: { name: "invalid", terms: [] } }] },
       { sources: [], adapter: testPostgresAdapter(executor) },
     ),
@@ -160,7 +160,7 @@ it("rejects duplicate and invalid fixed policy facts before accessing a database
 
 it("validates named runtime bindings before PostgreSQL execution and binds identity inputs", async () => {
   const queryExecutor = { query: vi.fn(executor.query) };
-  const evaluation = createPostgresPolicyEvaluator(
+  const evaluation = createPostgresProgramEvaluator(
     { rules: [{ head: { name: "actor", terms: [{ kind: "runtime", name: "current_actor" }] } }] },
     { sources: [], adapter: testPostgresAdapter(queryExecutor) },
   );

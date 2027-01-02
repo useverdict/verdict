@@ -45,7 +45,7 @@ export type SqlCompilation<B extends SqlBackendTypes = SqliteBackendTypes> = {
 };
 
 /** Policy-owned preparation and request capture, with no executor dependency. */
-export type PolicyPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = {
+export type ProgramPreparation<B extends SqlBackendTypes = SqliteBackendTypes> = {
   readonly policy: ClauseProgram;
   readonly runtimeConstants?: readonly string[];
   readonly runtimeDependencies: (query: Query) => readonly string[];
@@ -76,7 +76,7 @@ export type QueryCompiler<B extends SqlBackendTypes = SqliteBackendTypes> = {
  * @param requestCapabilities Backend-specific request capability normalization.
  * @returns Shared policy, stages, and executor-independent request capture.
  */
-export function createPolicyPreparation<B extends SqlBackendTypes>(
+export function createProgramPreparation<B extends SqlBackendTypes>(
   definition: ProgramDefinition,
   producers: Omit<RuntimeDependencies<B>, "adapter" | "specialize" | "compileProgram">,
   options?: RuntimeOptions,
@@ -84,7 +84,7 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
     capabilities: B["capabilities"],
     facts: ReturnType<typeof captureEvaluationInput>["facts"],
   ) => B["capabilities"] = contextCapabilities,
-): PolicyPreparation<B> {
+): ProgramPreparation<B> {
   validateProgramDefinition(definition);
   const policy = captureProgram(
     compileProgram({ rules: definition.rules, programId: definition.key ?? "public" }),
@@ -130,7 +130,7 @@ export function createPolicyPreparation<B extends SqlBackendTypes>(
  * @returns Concrete-input compilation, with failures preserving engine classifications.
  */
 export function createQueryCompiler<B extends SqlBackendTypes>(
-  preparation: PolicyPreparation<B>,
+  preparation: ProgramPreparation<B>,
   getCapabilities: () => B["capabilities"],
 ): QueryCompiler<B> {
   const check = createCheckPreparation(preparation.stages);
@@ -173,3 +173,10 @@ export function createQueryCompiler<B extends SqlBackendTypes>(
     },
   };
 }
+
+/** @deprecated Use ProgramPreparation instead. */
+export type PolicyPreparation<B extends SqlBackendTypes = SqliteBackendTypes> =
+  ProgramPreparation<B>;
+
+/** @deprecated Use createProgramPreparation instead. */
+export const createPolicyPreparation: typeof createProgramPreparation = createProgramPreparation;

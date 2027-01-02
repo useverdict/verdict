@@ -7,7 +7,7 @@ import type { TargetRequestResult, TargetOperationResult } from "@useverdict/con
 import { randomBytes } from "node:crypto";
 import pg from "pg";
 import { createFactSources, parseAndCompileProgram } from "@useverdict/language";
-import type { PolicyFactSource } from "@useverdict/language";
+import type { ProgramFactSource } from "@useverdict/language";
 import type { BundleOperation, GroundValue, SemanticBundle } from "@useverdict/oracle";
 import { createPostgresBackend } from "@useverdict/postgres";
 import { createNodePostgresAdapter } from "@useverdict/postgres/adapters/node-postgres";
@@ -244,7 +244,7 @@ export async function evaluateWithPostgresMapped(
 async function evaluateOperation(
   client: PostgresMappedClient,
   conn: pg.Client,
-  sources: readonly PolicyFactSource<"postgres">[],
+  sources: readonly ProgramFactSource<"postgres">[],
   operation: BundleOperation,
   evalOpts: ReturnType<typeof buildEvaluationOptions>,
   reqOpts: ReturnType<typeof buildEvaluationOptions> & { conn: pg.Client },
@@ -423,7 +423,7 @@ async function evaluateOperation(
 async function inlineSql(
   generator: SqlGenerator,
   conn: pg.Client,
-  sources: readonly PolicyFactSource<"postgres">[],
+  sources: readonly ProgramFactSource<"postgres">[],
   op: Extract<BundleOperation, { kind: "sql.exists" | "sql.enumerate" }>,
   options: ReturnType<typeof buildEvaluationOptions>,
 ): Promise<TargetOperationResult> {
@@ -531,7 +531,7 @@ function postgresColumnDdl(sqlType: string): string {
  */
 function postgresHostPhysicalType(
   typeName: string,
-  sources: readonly PolicyFactSource<"postgres">[],
+  sources: readonly ProgramFactSource<"postgres">[],
 ): PostgresPhysicalType {
   const mapped = new Set<PostgresPhysicalType>();
   for (const source of sources) {
@@ -561,7 +561,7 @@ function postgresHostPhysicalType(
 }
 
 function matchesLogicalType(
-  termType: PolicyFactSource<"postgres">["terms"][number]["type"],
+  termType: ProgramFactSource<"postgres">["terms"][number]["type"],
   typeName: string,
 ): boolean {
   if (termType.kind === "identity") {

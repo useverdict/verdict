@@ -191,7 +191,7 @@ export function createClient<
     "database" in storage &&
     storage.database !== document.database
   )
-    throw new TypeError("Policy database dialect does not match backend dialect");
+    throw new TypeError("Program database dialect does not match backend dialect");
   const rules =
     profile === "authorization"
       ? composeAuthorizationRules(document.clauses, "authorize")

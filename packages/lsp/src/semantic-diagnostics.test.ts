@@ -204,9 +204,9 @@ describe("stored-only negation errors", () => {
 });
 
 describe("language parser diagnostics", () => {
-  it("reports lexical errors accepted by tree-sitter instead of throwing", () => {
+  it("reports lexical errors alongside tree-sitter syntax errors", () => {
     const tree = parser.parse('allow("first\nsecond");');
-    expect(tree.rootNode.hasError).toBe(false);
+    expect(tree.rootNode.hasError).toBe(true);
     expect(errorAndWarningDiagnostics(tree.rootNode)).toContainEqual(
       expect.objectContaining({
         code: "policy-syntax",
@@ -390,7 +390,6 @@ describe("fact transition diagnostics", () => {
     const tree = parser.parse(source);
     expect(tree.rootNode.hasError).toBe(false);
     expect(errorAndWarningDiagnostics(tree.rootNode).map((diagnostic) => diagnostic.code)).toEqual([
-      "non-ground-mutation",
       "non-ground-mutation",
     ]);
   });
@@ -606,3 +605,15 @@ verify "reach" { assert reach(User:b); }`;
   ]);
   expect(await extractAssumptionDiagnostics(source, 2)).toEqual([]);
 }, 30000);
+
+it("diagnoses an unbound variable in a labeled data invariant", () => {
+  const diagnostics = semanticDiagnosticsFor(
+    "d: declare p(int); @data_invariant guard: assume p(y) if p(x);",
+  );
+  expect(diagnostics).toContainEqual(
+    expect.objectContaining({
+      code: "invalid-data-invariant",
+      message: expect.stringContaining("Unbound invariant variable y"),
+    }),
+  );
+});

@@ -1,3 +1,5 @@
+import { DatabaseSync } from "node:sqlite";
+import { renderWhere } from "@useverdict/engine/internal";
 import { expect, it } from "vitest";
 import { createFactSources, parseAndCompileProgram } from "./index.js";
 
@@ -125,7 +127,7 @@ it.each([
   "@where(id == null)",
   '@table("docs",id:"text") @where(id == null) @where(id != null)',
   '@table("docs",id:"text") @where(id = null)',
-  '@table("docs",id:"text") @where(id > 1)',
+  '@table("docs",id:"text") @where(id > null)',
   '@table("docs",id:"text") @where(id == other)',
   '@table("docs",id:"text") @where("" == null)',
   '@table("docs",id:"varchar")',
@@ -207,4 +209,63 @@ it.each([
   expect(() =>
     parseAndCompileProgram(`@database("postgres") ${annotations} declare task(Task);`),
   ).toThrow();
+});
+
+it.each([
+  ["<", [-1]],
+  ["<=", [-1, 0]],
+  [">", [1]],
+  [">=", [0, 1]],
+] as const)("compiles and executes mapped %s filters", (op, expected) => {
+  const db = new DatabaseSync(":memory:");
+  try {
+    db.exec("CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (NULL),(-1),(0),(1)");
+    const program = parseAndCompileProgram(
+      `@database("sqlite") @table("items",id:"integer") @where(id ${op} $limit) declare p(int); const $limit = 0;`,
+      { hostMode: "mapped" },
+    );
+    const sql = renderWhere(program.sources[0].where!, "sqlite", "i");
+    expect(sql).toContain(" " + op + " ");
+    expect(
+      db
+        .prepare("SELECT id FROM items i WHERE " + sql + " ORDER BY id")
+        .all()
+        .map((row) => row.id),
+    ).toEqual(expected);
+    const strings = parseAndCompileProgram(
+      `@database("postgres") @table("items",name:"text") @where(name ${op} "b") declare p(string);`,
+    );
+    expect(renderWhere(strings.sources[0].where!, "postgres", "i")).toContain(" " + op + " ");
+    for (const literal of ["null", "true", "$flag"])
+      expect(() =>
+        parseAndCompileProgram(
+          `@database("sqlite") @table("items",id:"integer") @where(id ${op} ${literal}) declare p(int); const $flag = false;`,
+          { hostMode: "mapped" },
+        ),
+      ).toThrow();
+  } finally {
+    db.close();
+  }
+});
+
+it.each(["managed", "test"] as const)(
+  "keeps context but skips physical metadata in %s mode",
+  (hostMode) => {
+    const program = parseAndCompileProgram(
+      `@database("sqlite") @table("items",id:"integer") @where(id > 0) declare p(int); @context declare actor(User);`,
+      { hostMode, ignoreDatabaseDirectives: true },
+    );
+    expect(program.database).toBeUndefined();
+    expect(program.sources).toEqual([]);
+    expect(program.contextDeclarations).toEqual([
+      { predicate: "actor", terms: [{ kind: "identity", type: "User" }] },
+    ]);
+  },
+);
+
+it("requires explicit permission to ignore database directives in managed mode", () => {
+  const source = '@database("sqlite") @table("items",id:"integer") declare p(int);';
+  expect(() => parseAndCompileProgram(source, { hostMode: "managed" })).toThrow(
+    /ignoreDatabaseDirectives/,
+  );
 });

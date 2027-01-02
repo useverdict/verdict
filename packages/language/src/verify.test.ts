@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { parseProgram, validateProgramDeclarations } from "./index.js";
+import { describeProgram, parseProgram, validateProgramDeclarations } from "./index.js";
 
 it("parses quantified assertions and assumptions", () => {
   const parsed = parseProgram(
@@ -72,4 +72,93 @@ it("accepts synthetic authorization predicates", () => {
   );
   if (!parsed.ok) throw parsed.error;
   expect(validateProgramDeclarations(parsed.program)).toEqual([]);
+});
+
+it("registers labels across transparent tag blocks and skipped verification blocks", () => {
+  const source =
+    'a: declare p(int); b: const $n = 1; c: verify "v" { a: assume p(1); b: assert p(1); } d: test "t" { a: commit { a: p(1); b: delete p(1); } }';
+  expect(parseProgram(source).ok).toBe(true);
+  for (const tail of ["@tag(#a) { a: p(1); }", "c: p(1);", "d: p(1);"])
+    expect(parseProgram(source + tail, { skipVerification: true }).ok).toBe(false);
+});
+
+it("renders invariant metadata before constant substitution and counts bare assumptions", () => {
+  const result = parseProgram(
+    '@profile("general"); @context input: declare p(User); declare q(User); const $u = User:a; assume p(User:a); @data_invariant("reason") check: assume not not q(x: User) if p(x) and x = $u; @data_invariant assume not (p(x) and q(x));',
+  );
+  if (!result.ok) throw result.error;
+  expect(describeProgram(result.program, { hostMode: "test" }).dataInvariants).toEqual([
+    {
+      id: "check",
+      label: "check",
+      rule: "assume q(x:User) if p(x) and x = $u",
+      rationale: "reason",
+      predicates: ["p", "q"],
+      contextPredicates: ["p"],
+    },
+    {
+      id: "#assume_3",
+      rule: "assume not (p(x) and q(x))",
+      predicates: ["p", "q"],
+      contextPredicates: ["p"],
+    },
+  ]);
+});
+
+it.each([
+  "assume p(y) if p(x);",
+  "assume p(x) if p(x) or p(y);",
+  "assume p(x) if p(x) and x = $runtime;",
+  "assume p(x) if p(x) and x = true;",
+  "assume p(x) if p(x) and x < User:a;",
+  "assume p(x) if missing(x);",
+])("rejects invalid invariant %s", (rule) => {
+  const result = parseProgram("declare p(int); declare $runtime: int; @data_invariant " + rule);
+  if (!result.ok) throw result.error;
+  expect(validateProgramDeclarations(result.program, { hostMode: "managed" })).toContainEqual(
+    expect.objectContaining({ code: "invalid-data-invariant" }),
+  );
+});
+
+it("checks overloaded signatures and preserves dot attributes in canonical rules", () => {
+  const parsed = parseProgram(
+    '@profile("general"); declare p(User); declare p(int); declare has_attribute(User,string,int); @data_invariant assume x = User:"a b" if p(x) and x.age > 0;',
+  );
+  if (!parsed.ok) throw parsed.error;
+  expect(describeProgram(parsed.program).dataInvariants).toEqual([
+    {
+      id: "#assume_1",
+      rule: 'assume x = User:"a b" if p(x) and x.age > 0',
+      predicates: ["has_attribute", "p"],
+      contextPredicates: [],
+    },
+  ]);
+});
+
+it.each([
+  "assume p(x);",
+  "assume not (p(x) or p(y));",
+  "assume not (p(x) and not p(y));",
+  "assume p(x) and p(y) if p(x);",
+  "assume not p(x)",
+])("rejects malformed invariant syntax %s", (rule) => {
+  expect(parseProgram("declare p(int); @data_invariant " + rule).ok).toBe(false);
+});
+
+it("accepts bare assumptions and labeled verification items without semicolons", () => {
+  const source = `assume p(1)
+    verify "v" { ok: assert p(1) }
+    verify "w" { a1: assume p(1) if q(1) }`;
+  const parsed = parseProgram(source);
+  if (!parsed.ok) throw parsed.error;
+  expect(parsed.program.assumptions).toHaveLength(1);
+  expect(parsed.program.verifications?.map((block) => block.statements[0].label)).toEqual([
+    "ok",
+    "a1",
+  ]);
+  expect(
+    parsed.program.verifications?.map((block) =>
+      source.slice(block.statements[0].span.start, block.statements[0].span.end),
+    ),
+  ).toEqual(["assert p(1)", "assume p(1) if q(1)"]);
 });

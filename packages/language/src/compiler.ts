@@ -19,6 +19,7 @@ export function compile(source: ClauseNode, runtimeTypes?: ReadonlyMap<string, s
   const node = lowerAttributeAccess(source).clause;
   return {
     head: compilePredicate(node.head, runtimeTypes),
+    ...(node.tags && { tags: node.tags }),
     body: node.body ? compileBody(node.body, runtimeTypes) : undefined,
   };
 }
@@ -65,7 +66,7 @@ function compileComparison(
   };
 }
 
-function compilePredicate(
+export function compilePredicate(
   node: PredicateNode,
   runtimeTypes?: ReadonlyMap<string, string>,
 ): Predicate {

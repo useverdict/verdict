@@ -1,5 +1,5 @@
 import {
-  createSqlitePolicyPreparation,
+  createSqliteProgramPreparation,
   createQueryCompiler,
   captureSqliteCompilationCapabilities,
 } from "@useverdict/engine/internal";
@@ -60,7 +60,7 @@ export function createSqliteCompiler(
   const getCapabilities =
     "getCapabilities" in options ? options.getCapabilities : staticSqliteCapabilities(options);
   return createQueryCompiler(
-    createSqlitePolicyPreparation(definition, runtimeOptions),
+    createSqliteProgramPreparation(definition, runtimeOptions),
     getCapabilities,
   );
 }

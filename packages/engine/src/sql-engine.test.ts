@@ -4,7 +4,7 @@ import {
   createSqliteProgramEvaluationAsync,
   type RuntimeOptions,
 } from "./sql-engine.js";
-import { createQueryCompiler, createSqlitePolicyPreparation } from "./internal.js";
+import { createQueryCompiler, createSqliteProgramPreparation } from "./internal.js";
 import { withCompilerObserver } from "./planning/compiler-stages.js";
 import type { SqlPlan } from "./planning/sql-plan.js";
 import type { ProgramDefinition } from "./public-contract.js";
@@ -136,7 +136,7 @@ it("groups a wide policy with 130 live actions over a recursive CTE", async () =
     ],
   };
   const query = { name: "allow", terms: [alice, action, doc] };
-  const compiler = createQueryCompiler(createSqlitePolicyPreparation(policy), () =>
+  const compiler = createQueryCompiler(createSqliteProgramPreparation(policy), () =>
     store.getCapabilities(),
   );
   const [{ sql }] = compiler.compile(query, { parameterizedPositions: [1] }).statements;

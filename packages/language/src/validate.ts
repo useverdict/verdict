@@ -1,6 +1,7 @@
 import { inlineScalarConstants, scalarScope } from "./scalars.js";
 import type { ScalarDefinition } from "./ast.js";
 import { comparisonPredicates } from "./cacheable-negation.js";
+import { validateInvariants } from "./invariants.js";
 import { compileStorage } from "./storage.js";
 import { lowerProgramAttributes } from "./attribute-lowering.js";
 import { normalizeInteger } from "@useverdict/values";
@@ -57,6 +58,75 @@ export function validateProgramDeclarations(
       span,
     }),
   );
+  if (options.hostMode !== undefined) {
+    const mode = options.hostMode;
+    const logical = mode === "managed" || mode === "test";
+    const fail = (message: string, span = program.span) => errors.push({ message, span });
+    if (!["", "mapped", "managed", "test"].includes(mode)) fail("Unknown host mode");
+    if (mode === "mapped" && !program.database) fail("Mapped mode requires @database");
+    if (
+      mode === "managed" &&
+      !options.ignoreDatabaseDirectives &&
+      (program.database ||
+        program.factDeclarations.some((d) => d.annotations?.some((a) => a.kind === "table")))
+    )
+      fail("Physical mappings require ignoreDatabaseDirectives");
+    for (const declaration of program.factDeclarations) {
+      if (mode === "mapped" && !declaration.annotations?.length)
+        fail("Expected @table or @context", declaration.span);
+      for (const type of declaration.types)
+        if (type.variableName && type.kind === "any")
+          fail("Expected a declaration type", type.span);
+      for (const annotation of declaration.annotations ?? []) {
+        if (
+          !logical &&
+          annotation.kind === "table" &&
+          annotation.primaryKey &&
+          !annotation.columns.some((c) => c.column === annotation.primaryKey)
+        )
+          fail("Unknown primary key", annotation.span);
+      }
+    }
+    const graph = new Map<string, string[]>();
+    const negatives: [string, string, Span][] = [];
+    for (const clause of program.clauses) {
+      const key = clause.head.name + "/" + clause.head.args.length;
+      const edges = graph.get(key) ?? [];
+      graph.set(key, edges);
+      const visit = (body: BodyNode, negative = false): void => {
+        if (body.kind === "predicate") {
+          const target = body.name + "/" + body.args.length;
+          edges.push(target);
+          if (negative) negatives.push([key, target, body.span]);
+        } else if (body.kind === "not") visit(body.operand, !negative);
+        else if (body.kind === "and" || body.kind === "or")
+          body.operands.forEach((part) => visit(part, negative));
+      };
+      if (clause.body) visit(clause.body);
+    }
+    for (const [head, target, span] of negatives) {
+      const seen = new Set([target]);
+      for (const node of seen) for (const edge of graph.get(node) ?? []) seen.add(edge);
+      if (seen.has(head)) fail("Negative cycle", span);
+    }
+    for (const clause of program.clauses) {
+      const check = (term: TermNode) => {
+        if (term.kind === "variable" && term.name.startsWith("_"))
+          fail("Invalid variable", term.span);
+        if (term.kind === "qualified-variable" && term.variable.name.startsWith("_"))
+          fail("Invalid variable", term.span);
+      };
+      clause.head.args.forEach(check);
+      if (clause.body) visitBodyTerms(clause.body, check);
+    }
+    const policy = {
+      ...program,
+      tests: [],
+      assumptions: program.assumptions?.filter((item) => item.dataInvariant),
+      verifications: [],
+    };
+    return [...errors, ...validateDeclarations(policy, { ...options, mode: "program" }, false)];
+  }
   return [...errors, ...validateDeclarations(program, { ...options, mode: "program" }, false)];
 }
 
@@ -123,6 +193,7 @@ export function validateForTooling(
   program: ProgramNode,
   options: ProgramValidationOptions = {},
 ): ValidationError[] {
+  if (options.hostMode !== undefined) return validateProgramDeclarations(program, options);
   const { mode } = resolveValidationOptions(program, options);
   const settings = { ...options, mode };
   return mode === "script"
@@ -191,9 +262,23 @@ function validateScope(
   }
   for (const mutation of program.mutations) {
     for (const predicate of [...mutation.inserts, ...mutation.deletes]) {
-      checkPredicateTermCount(predicate, errors);
+      if (predicate.name) checkPredicateTermCount(predicate, errors);
+      if (mutation.deletes.includes(predicate))
+        checkVariableTypeConflicts(
+          {
+            kind: "clause",
+            head: predicate,
+            body: undefined,
+            label: undefined,
+            span: predicate.span,
+          },
+          errors,
+        );
       for (const term of predicate.args) {
-        if (!["identity", "integer", "string", "boolean", "runtime"].includes(term.kind))
+        if (
+          mutation.inserts.includes(predicate) &&
+          !["identity", "integer", "string", "boolean", "runtime"].includes(term.kind)
+        )
           errors.push({
             code: "non-ground-mutation",
             message: "Fact mutations must contain only ground predicates",
@@ -214,14 +299,24 @@ function validateScope(
     }
   }
   errors.push(...validateProgramProfiles(program, options));
-  const storageProgram = script
+  let storageProgram = script
     ? {
         ...program,
         factDeclarations: program.factDeclarations.filter(({ annotations }) => annotations?.length),
       }
     : program;
-  errors.push(...compileStorage(storageProgram, options.sources, undefined, definitions).errors);
+  if (
+    options.hostMode !== undefined &&
+    !storageProgram.database &&
+    storageProgram.factDeclarations.some((d) => d.annotations?.length)
+  )
+    storageProgram.database = options.dialect ?? "sqlite";
+  const logicalOnly = options.hostMode === "managed" || options.hostMode === "test";
+  errors.push(
+    ...compileStorage(storageProgram, options.sources, undefined, definitions, logicalOnly).errors,
+  );
   checkUndefinedPredicates(program, options, errors);
+  errors.push(...validateInvariants(program, resolveValidationOptions(program, options).profile));
   checkVerifyBlocks(program, options, definitions, errors);
   return errors;
 }
@@ -271,7 +366,7 @@ function checkVerifyBlocks(
       });
   }
   for (const statement of [
-    ...(program.assumptions ?? []),
+    ...(program.assumptions ?? []).filter((item) => !item.dataInvariant),
     ...(program.verifications ?? []).flatMap((block) => block.statements),
   ]) {
     const variableTypes = new Map<string, string>();
@@ -462,6 +557,7 @@ function checkUndefinedPredicates(
   options: ProgramValidationOptions,
   errors: ValidationError[],
 ): void {
+  if (options.synthesizeUndeclaredFacts) return;
   const sources = program.database ? (options.sources ?? []) : [];
   const defined = new Set([
     ...sources.map(({ predicate, terms }) => `${predicate}/${terms.length}`),

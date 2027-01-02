@@ -7,7 +7,7 @@ import {
   parseAndCompileProgram,
 } from "@useverdict/language";
 import { createPostgresCapabilities, createPostgresCompiler } from "../compile.js";
-import { createPostgresPolicyEvaluator } from "./evaluation.js";
+import { createPostgresProgramEvaluator } from "./evaluation.js";
 import type { PostgresFactSource } from "./config.js";
 
 it("binds Boolean query values through PostgreSQL's text parameter type", async () => {
@@ -93,7 +93,7 @@ it("compiles native PostgreSQL mappings and rebinds values without a database ad
   expect(first.statements[0].sql).toBe(second.statements[0].sql);
   expect(first.statements[0].parameters).toContain("alice");
   expect(second.statements[0].parameters).toContain("bob");
-  const evaluator = createPostgresPolicyEvaluator(definition, {
+  const evaluator = createPostgresProgramEvaluator(definition, {
     sources,
     adapter: testPostgresAdapter({
       async query(sql, parameters) {
@@ -205,7 +205,7 @@ it("preserves helper restrictions and request producers during membership planni
       kind: "predicate" as const,
       predicate: { name, terms },
     });
-    const program = createPostgresPolicyEvaluator(
+    const program = createPostgresProgramEvaluator(
       {
         rules: [
           ...policy.clauses,

@@ -484,3 +484,22 @@ describe("verify formatting", () => {
     expect(await format(expected)).toBe(expected);
   });
 });
+
+it("formats nested tags and delete patterns idempotently", async () => {
+  const source = "@tag(#a,#b:1){p(1)#x;} commit{delete p(x:int) #a;delete #b:1;}";
+  const result = await format(source);
+  expect(result).toBe(
+    "@tag(#a, #b:1) {\n  p(1) #x;\n}\ncommit {\n  delete p(x: int) #a;\n  delete #b:1;\n}\n",
+  );
+  expect(await format(result)).toBe(result);
+});
+
+it("preserves labels on declarations, invariants and nested operations", async () => {
+  const source =
+    '@context d: declare p(int); @data_invariant("why") a: assume not p(1); c: commit { i: p(1); r: delete #old; }';
+  const text = await format(source);
+  expect(text).toContain("d: declare p(int);");
+  expect(text).toContain("a: assume not p(1);");
+  expect(text).toContain("c: commit {\n  i: p(1);\n  r: delete #old;");
+  expect(await format(text)).toBe(text);
+});

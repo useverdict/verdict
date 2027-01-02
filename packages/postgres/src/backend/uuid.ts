@@ -29,7 +29,7 @@ export function uuidParameterValue(value: string): string | null {
  * Collects `identity:*` tags whose mapped sources all use `uuid` storage and
  * whose policy literals (if any) are all canonical lowercase UUIDs.
  */
-export function policyUuidTags(
+export function programUuidTags(
   sources: readonly PostgresFactSource[],
   literals: readonly { readonly value: GroundTerm }[] = [],
 ): ReadonlySet<string> {
@@ -175,3 +175,6 @@ export function compactUnusedParameters(
   out += sql.slice(last);
   return { sql: out, parameters: nextParameters };
 }
+
+/** @deprecated Use programUuidTags instead. */
+export const policyUuidTags: typeof programUuidTags = programUuidTags;

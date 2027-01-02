@@ -105,6 +105,10 @@
           "named": true
         },
         {
+          "type": "label",
+          "named": true
+        },
+        {
           "type": "predicate",
           "named": true
         },
@@ -135,11 +139,15 @@
       }
     },
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": false,
       "types": [
         {
           "type": "body",
+          "named": true
+        },
+        {
+          "type": "label",
           "named": true
         }
       ]
@@ -200,6 +208,10 @@
         {
           "type": "predicate",
           "named": true
+        },
+        {
+          "type": "tag",
+          "named": true
         }
       ]
     }
@@ -218,6 +230,14 @@
         },
         {
           "type": "insert_statement",
+          "named": true
+        },
+        {
+          "type": "label",
+          "named": true
+        },
+        {
+          "type": "tag_block",
           "named": true
         }
       ]
@@ -266,6 +286,40 @@
         },
         {
           "type": "variable",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "data_invariant",
+    "named": true,
+    "fields": {
+      "constraint": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "body",
+            "named": true
+          }
+        ]
+      }
+    },
+    "children": {
+      "multiple": true,
+      "required": false,
+      "types": [
+        {
+          "type": "body",
+          "named": true
+        },
+        {
+          "type": "label",
+          "named": true
+        },
+        {
+          "type": "string",
           "named": true
         }
       ]
@@ -341,11 +395,19 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
         {
+          "type": "label",
+          "named": true
+        },
+        {
           "type": "predicate",
+          "named": true
+        },
+        {
+          "type": "tag",
           "named": true
         }
       ]
@@ -380,6 +442,10 @@
         },
         {
           "type": "fact_declaration_annotation",
+          "named": true
+        },
+        {
+          "type": "label",
           "named": true
         },
         {
@@ -463,11 +529,19 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
         {
+          "type": "label",
+          "named": true
+        },
+        {
           "type": "predicate",
+          "named": true
+        },
+        {
+          "type": "tag",
           "named": true
         }
       ]
@@ -610,6 +684,10 @@
           "named": true
         },
         {
+          "type": "data_invariant",
+          "named": true
+        },
+        {
           "type": "database_directive",
           "named": true
         },
@@ -643,6 +721,10 @@
         },
         {
           "type": "runtime_declaration",
+          "named": true
+        },
+        {
+          "type": "tag_block",
           "named": true
         },
         {
@@ -706,6 +788,10 @@
         {
           "type": "runtime_assignment",
           "named": true
+        },
+        {
+          "type": "tag_block",
+          "named": true
         }
       ]
     }
@@ -765,6 +851,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "label",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -803,6 +899,16 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "label",
+          "named": true
+        }
+      ]
     }
   },
   {
@@ -829,12 +935,61 @@
           }
         ]
       }
+    },
+    "children": {
+      "multiple": false,
+      "required": false,
+      "types": [
+        {
+          "type": "label",
+          "named": true
+        }
+      ]
     }
   },
   {
     "type": "set_comparison",
     "named": true,
     "fields": {}
+  },
+  {
+    "type": "tag_block",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "clause",
+          "named": true
+        },
+        {
+          "type": "delete_statement",
+          "named": true
+        },
+        {
+          "type": "fact_declaration",
+          "named": true
+        },
+        {
+          "type": "runtime_const_declaration",
+          "named": true
+        },
+        {
+          "type": "runtime_declaration",
+          "named": true
+        },
+        {
+          "type": "tag",
+          "named": true
+        },
+        {
+          "type": "tag_block",
+          "named": true
+        }
+      ]
+    }
   },
   {
     "type": "test_block",
@@ -865,6 +1020,10 @@
           "named": true
         },
         {
+          "type": "label",
+          "named": true
+        },
+        {
           "type": "query_block",
           "named": true
         },
@@ -886,6 +1045,10 @@
         },
         {
           "type": "string",
+          "named": true
+        },
+        {
+          "type": "tag_block",
           "named": true
         }
       ]
@@ -924,6 +1087,10 @@
         },
         {
           "type": "assume_statement",
+          "named": true
+        },
+        {
+          "type": "label",
           "named": true
         },
         {
@@ -1110,6 +1277,10 @@
     "named": false
   },
   {
+    "type": "@data_invariant",
+    "named": false
+  },
+  {
     "type": "@database",
     "named": false
   },
@@ -1123,6 +1294,10 @@
   },
   {
     "type": "@table",
+    "named": false
+  },
+  {
+    "type": "@tag",
     "named": false
   },
   {
@@ -1228,6 +1403,10 @@
   },
   {
     "type": "string",
+    "named": true
+  },
+  {
+    "type": "tag",
     "named": true
   },
   {

@@ -1,6 +1,10 @@
 import { validateWhere } from "@useverdict/engine/internal";
 import { validateIdentityType } from "@useverdict/engine";
-import type { FactSourceTerm, FactSourcePhysicalTypes, PolicyFactSource } from "@useverdict/engine";
+import type {
+  FactSourceTerm,
+  FactSourcePhysicalTypes,
+  ProgramFactSource,
+} from "@useverdict/engine";
 import type { GroundType } from "@useverdict/engine/internal";
 
 /** Mapping for one column in a PostgreSQL table or view. */
@@ -8,7 +12,7 @@ export type PostgresTerm = FactSourceTerm & {
   readonly physicalType: FactSourcePhysicalTypes["postgres"];
 };
 /** Mapping for a PostgreSQL table or view. Duplicate rows represent the same fact. */
-export type PostgresFactSource = PolicyFactSource<"postgres">;
+export type PostgresFactSource = ProgramFactSource<"postgres">;
 export { PostgresBackendError } from "../errors.js";
 import { PostgresBackendError } from "../errors.js";
 /** Captures and validates the immutable mapping used by a policy evaluator. */

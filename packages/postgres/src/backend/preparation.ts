@@ -2,7 +2,7 @@ import { validateDeclaredContext } from "./context-array.js";
 import { groundTag } from "./fact-sources.js";
 import type { ContextDeclaration, GroundTerm, ProgramDefinition, Rule } from "@useverdict/engine";
 import {
-  createPolicyPreparation,
+  createProgramPreparation,
   createQueryCompiler,
   contextCapabilities,
   deriveSemanticCacheIdentity,
@@ -12,9 +12,9 @@ import { captureSources } from "./config.js";
 import type { PostgresFactSource } from "./config.js";
 import { createPostgresLowering, postgresBackend, postgresSqlIdentity } from "./backend.js";
 import type { PostgresBackendTypes, PostgresCapabilities } from "./backend.js";
-import type { PolicyPreparation, QueryCompiler } from "@useverdict/engine/internal";
+import type { ProgramPreparation, QueryCompiler } from "@useverdict/engine/internal";
 import type { PostgresRuntimeOptions } from "./evaluation.js";
-import { policyUuidTags, requestContextUuidTags } from "./uuid.js";
+import { programUuidTags, requestContextUuidTags } from "./uuid.js";
 
 /** Mappings and SQL legality constraints, independent of executor and transaction state. */
 export type PostgresCompilationOptions = {
@@ -85,13 +85,13 @@ function collectRuleLiterals(rules: readonly Rule[]): readonly { readonly value:
 }
 
 /** Assemble native PostgreSQL preparation once per policy, preserving request context type tags. */
-export function createPostgresPolicyPreparation(
+export function createPostgresProgramPreparation(
   definition: ProgramDefinition,
   runtimeOptions?: PostgresRuntimeOptions,
-): PolicyPreparation<PostgresBackendTypes> {
+): ProgramPreparation<PostgresBackendTypes> {
   const declared = structuredClone(definition.contextDeclarations ?? []);
   const ruleLiterals = collectRuleLiterals(definition.rules);
-  return createPolicyPreparation<PostgresBackendTypes>(
+  return createProgramPreparation<PostgresBackendTypes>(
     { ...definition, key: definition.key ?? "verdict-postgres" },
     {
       deriveSemanticCacheIdentity,
@@ -105,7 +105,7 @@ export function createPostgresPolicyPreparation(
       const declarations = [...(base.contextDeclarations ?? []), ...declared];
       validateDeclaredContext(declarations, facts);
       const capabilities = contextCapabilities(base, facts);
-      const allowedUuidTags = policyUuidTags(base.sources, ruleLiterals);
+      const allowedUuidTags = programUuidTags(base.sources, ruleLiterals);
       const contextUuidTags = requestContextUuidTags(
         allowedUuidTags,
         capabilities.contextFacts ?? [],
@@ -147,7 +147,7 @@ export function createPostgresCompiler(
   const getCapabilities =
     "getCapabilities" in options ? options.getCapabilities : staticPostgresCapabilities(options);
   return createQueryCompiler(
-    createPostgresPolicyPreparation(definition, runtimeOptions),
+    createPostgresProgramPreparation(definition, runtimeOptions),
     getCapabilities,
   );
 }
@@ -168,3 +168,7 @@ function staticPostgresCapabilities(
   const target = createPostgresCapabilities(options);
   return () => target;
 }
+
+/** @deprecated Use createPostgresProgramPreparation instead. */
+export const createPostgresPolicyPreparation: typeof createPostgresProgramPreparation =
+  createPostgresProgramPreparation;
