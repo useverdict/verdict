@@ -33,6 +33,19 @@ describe("DocumentState", () => {
     expect(state.getHover({ line: 1, character: 18 })).toBeNull();
   });
 
+  it("explains data invariant directives and their assume keywords", () => {
+    const state = new DocumentState(parser, '@data_invariant("reason") label:\n  assume p(a);');
+    for (const position of [
+      { line: 0, character: 3 },
+      { line: 1, character: 4 },
+    ]) {
+      expect(state.getHover(position)?.contents).toBe(
+        "@data_invariant declares a guarantee about your data that Verdict relies on to rewrite and optimize compiled queries. Because Verdict does not enforce it at runtime, your application or database must uphold it for results to remain correct.",
+      );
+    }
+    expect(state.getHover({ line: 0, character: 18 })).toBeNull();
+  });
+
   it("clears the inferred-settings diagnostic after the settings are declared", () => {
     const source = 'has_role(User:alice, "admin");';
     const state = new DocumentState(parser, source);

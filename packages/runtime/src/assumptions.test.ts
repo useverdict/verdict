@@ -150,3 +150,66 @@ it("requires a shared witness inside a negated conjunction", () => {
   expect(report.passed).toBe(true);
   expect(report.tests.map((test) => test.warnings.length)).toEqual([1, 0]);
 });
+
+it("fails once per data invariant across fixture transitions", () => {
+  const report = testSource(`@profile("general")
+    declare p(User); declare q(User);
+    @data_invariant("database constraint") required: assume p(u) if q(u);
+    test "initial" { q(User:a); }
+    test "commit" { commit { q(User:a); } commit { p(User:a); } delete p(User:a); }
+    test "delete" { p(User:a); q(User:a); delete p(User:a); }
+    test "clean" { commit { p(User:a); q(User:a); } }`);
+  expect(report.passed).toBe(false);
+  expect(report.tests.map((test) => test.passed)).toEqual([false, false, false, true]);
+  for (const test of report.tests.slice(0, 3)) {
+    expect(test.warnings).toEqual([]);
+    expect(test.diagnostics).toHaveLength(1);
+    expect(test.diagnostics[0].message).toMatch(/@data_invariant.*required.*database constraint/);
+  }
+});
+
+it("detects negative invariant violations without assuming the invariant", () => {
+  const report = testSource(`@profile("general")
+    declare contractor(User); declare admin(User);
+    @data_invariant assume not (contractor(u) and admin(u));
+    test "violation" { contractor(User:a); admin(User:a); }
+    test "clean" { contractor(User:a); admin(User:b); }`);
+  expect(report.passed).toBe(false);
+  expect(report.tests.map((test) => test.passed)).toEqual([false, true]);
+  expect(report.tests[0].diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining("@data_invariant") }),
+  ]);
+  expect(report.tests[1].diagnostics).toEqual([]);
+});
+
+it("detects equality invariant violations without assuming the invariant", () => {
+  const report = testSource(`@profile("general")
+    declare doc_org(Doc, Org);
+    @data_invariant assume a = b if doc_org(d, a) and doc_org(d, b);
+    test "violation" { doc_org(Doc:d, Org:a); doc_org(Doc:d, Org:b); }
+    test "clean" { doc_org(Doc:d, Org:a); }`);
+  expect(report.passed).toBe(false);
+  expect(report.tests.map((test) => test.passed)).toEqual([false, true]);
+  expect(report.tests[0].diagnostics).toEqual([
+    expect.objectContaining({ message: expect.stringContaining("@data_invariant") }),
+  ]);
+  expect(report.tests[1].diagnostics).toEqual([]);
+});
+
+it("refreshes fixture and query evaluators when a tagged rule is deleted", () => {
+  const report = testSource(`@profile("general")
+    declare source(User); declare p(User); declare q(User);
+    p(u) if source(u) #derived;
+    assume p(u) if q(u);
+    test "delete rule" {
+      source(User:a); q(User:a);
+      assert p(User:a);
+      delete #derived;
+      assert not p(User:a);
+    }`);
+  expect(report.passed).toBe(true);
+  expect(report.tests[0].assertions.map((assertion) => assertion.passed)).toEqual([true, true]);
+  expect(report.tests[0].warnings).toEqual([
+    expect.objectContaining({ message: expect.stringContaining("assume") }),
+  ]);
+});

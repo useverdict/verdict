@@ -99,7 +99,7 @@ export function executeTests(
         rules: [...program.rules, ...test.program.rules],
         dataInvariants: [...(program.dataInvariants ?? []), ...(test.program.dataInvariants ?? [])],
       };
-      const checks = fixtureChecks(program.assumptions ?? [], record.warnings);
+      const checks = fixtureChecks(program.assumptions ?? [], record);
       executeScope(
         promoted,
         scope.dependencies,
@@ -192,12 +192,14 @@ function executeScope(
     const active = activeRules();
     const rules =
       program.profile === "authorization" ? composeAuthorizationRules(active, "authorize") : active;
-    return dependencies.createProgram({
-      dataInvariants: program.dataInvariants,
-      rules: checks ? [...rules, ...checks.rules] : rules,
-    });
+    return {
+      evaluation: dependencies.createProgram({ dataInvariants: program.dataInvariants, rules }),
+      fixtureEvaluation: checks?.rules.length
+        ? dependencies.createProgram({ dataInvariants: [], rules: [...rules, ...checks.rules] })
+        : undefined,
+    };
   };
-  let evaluation = createEvaluator();
+  let { evaluation, fixtureEvaluation } = createEvaluator();
   const store = new Map<string, OwnedFact>();
   for (const [index, fact] of program.facts.entries()) {
     const key = buildFactKey(fact);
@@ -209,7 +211,7 @@ function executeScope(
     [...store.values()].map((entry) => entry.fact),
     [],
   );
-  checks?.evaluate(evaluation, runtimeBindings);
+  if (fixtureEvaluation) checks?.evaluate(fixtureEvaluation, runtimeBindings);
   let resultPosition = 0;
   const operations = [
     ...(program.scalarAssignments ?? []),
@@ -222,7 +224,7 @@ function executeScope(
     try {
       if ("value" in operation) {
         runtimeBindings[operation.name] = operation.value;
-        checks?.evaluate(evaluation, runtimeBindings);
+        if (fixtureEvaluation) checks?.evaluate(fixtureEvaluation, runtimeBindings);
         continue;
       }
       if ("inserts" in operation) {
@@ -234,8 +236,8 @@ function executeScope(
             if (entry.owners.delete(deletion.tags[0]) && !entry.owners.size) changed = true;
           }
         }
-        if (changed) evaluation = createEvaluator();
-        checks?.evaluate(evaluation, runtimeBindings);
+        if (changed) ({ evaluation, fixtureEvaluation } = createEvaluator());
+        if (fixtureEvaluation) checks?.evaluate(fixtureEvaluation, runtimeBindings);
         continue;
       }
       if ("program" in operation) {
